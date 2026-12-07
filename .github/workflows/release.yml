@@ -1,0 +1,79 @@
+# Masaüstü sürümü: v* etiketi itilince üç işletim sisteminde derler, paketlenmiş uygulamayı sınar, sürüme ekler.
+# Elle çalıştırılırsa (workflow_dispatch) sürüme yüklemez; çıktılar artifact olarak kalır. İmza anahtarı kullanılmaz.
+name: Sürüm
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            packaged: dist/Kumru-*.AppImage
+          - os: windows-latest
+            packaged: dist/win-unpacked/Kumru.exe
+          - os: macos-latest
+            packaged: dist/mac-arm64/Kumru.app/Contents/MacOS/Kumru
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Sunucu bağımlılıkları (yalnız üretim)
+        run: npm ci --omit=dev
+      - name: Masaüstü bağımlılıkları
+        working-directory: desktop
+        run: npm ci
+      - name: Ekransız sınama için Xvfb
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb
+      - name: Öz-denetim (paketlenmemiş)
+        working-directory: desktop
+        run: npm test
+      - name: Paketle
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          # Etiketle çalışıyorsa sürüm numarası etiketten gelir (v0.2.0 -> 0.2.0).
+          extra=()
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "Etiket vX.Y.Z biçiminde olmalı: $GITHUB_REF_NAME"; exit 1; }
+            extra=("-c.extraMetadata.version=${GITHUB_REF_NAME#v}")
+          fi
+          npx electron-builder --publish never "${extra[@]}"
+      - name: Öz-denetim (paketlenmiş)
+        working-directory: desktop
+        run: node self-test.js ${{ matrix.packaged }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kumru-${{ runner.os }}
+          if-no-files-found: error
+          path: |
+            desktop/dist/*.exe
+            desktop/dist/*.dmg
+            desktop/dist/*.AppImage
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Sürüme ekle
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --title "Kumru $GITHUB_REF_NAME" --generate-notes || gh release upload "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --clobber

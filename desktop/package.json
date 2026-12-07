@@ -1,0 +1,49 @@
+{
+  "name": "kumru-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Kumru masaüstü programı (Electron)",
+  "license": "MIT",
+  "author": "Kumru",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "demo": "electron . --demo",
+    "test": "node self-test.js",
+    "predist": "npm --prefix .. ci --omit=dev",
+    "dist": "electron-builder --publish never",
+    "dist:dir": "npm run dist -- --dir"
+  },
+  "devDependencies": {
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "dev.kumru.app",
+    "productName": "Kumru",
+    "artifactName": "Kumru-${version}-${os}-${arch}.${ext}",
+    "icon": "../web/icons/kumru-512.png",
+    "files": [
+      "main.js",
+      "package.json",
+      {
+        "from": "..",
+        "to": "kumru",
+        "filter": ["package.json", "LICENSE", "src/**", "web/**", "bin/**"]
+      },
+      {
+        "from": "../node_modules",
+        "to": "kumru/node_modules",
+        "filter": ["**/*", "!.bin", "!.package-lock.json"]
+      }
+    ],
+    "win": { "target": "nsis" },
+    "mac": {
+      "target": [{ "target": "dmg", "arch": ["arm64", "x64"] }],
+      "identity": "-",
+      "hardenedRuntime": false,
+      "category": "public.app-category.productivity"
+    },
+    "linux": { "target": "AppImage", "category": "Network;Email", "executableName": "kumru" }
+  }
+}
