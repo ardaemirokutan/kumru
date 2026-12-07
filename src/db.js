@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { detectCode } from './otp.js';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -63,7 +64,43 @@ export function openDb(file) {
   }
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
   db.exec(SCHEMA);
+  migrate(db);
   return db;
+}
+
+// Göçler: SCHEMA v0.1 tabanıdır (user_version 0) ve DEĞİŞTİRİLMEZ; her şema değişikliği buraya sıradaki işlev olarak eklenir.
+// Var olan veritabanı yalnız eksik adımları alır; her adım kendi işleminde yürür (yarıda kalırsa sürüm artmaz).
+export const MIGRATIONS = [
+  // 1 (v0.2): Gmail tekilleştirme, tembel ekler, doğrulama kodu, sessize alma, hatırlatma, kural sırası, şablonlar, kayıtlı aramalar.
+  (db) => {
+    db.exec(`
+      ALTER TABLE messages ADD COLUMN gm_msgid TEXT;
+      ALTER TABLE messages ADD COLUMN otp TEXT;
+      CREATE INDEX messages_gm ON messages(account_id, gm_msgid);
+      CREATE INDEX messages_from ON messages(from_email);
+      ALTER TABLE attachments ADD COLUMN part TEXT;
+      ALTER TABLE threads ADD COLUMN muted INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE threads ADD COLUMN reminded_at INTEGER;
+      ALTER TABLE rules ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE rules ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1;
+      UPDATE rules SET position = id;
+      CREATE TABLE reminders (id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+        msgid TEXT NOT NULL, subject TEXT NOT NULL DEFAULT '', due_at INTEGER NOT NULL, created_at INTEGER NOT NULL);
+      CREATE TABLE templates (id INTEGER PRIMARY KEY, name TEXT NOT NULL, subject TEXT NOT NULL DEFAULT '', text TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
+      CREATE TABLE saved_searches (id INTEGER PRIMARY KEY, name TEXT NOT NULL, query TEXT NOT NULL, created_at INTEGER NOT NULL);
+    `);
+    const set = db.prepare('UPDATE messages SET otp = ? WHERE id = ?');
+    for (const m of db.prepare('SELECT id, subject, text FROM messages').all()) { const c = detectCode(m.subject, m.text); if (c) set.run(c, m.id); }
+  },
+];
+
+export function migrate(db) {
+  let v = db.prepare('PRAGMA user_version').get().user_version;
+  if (v > MIGRATIONS.length) throw new Error(`Veritabanı daha yeni bir Kumru sürümüyle yazılmış (şema ${v}); bu sürüm ${MIGRATIONS.length} biliyor. Kumru'yu güncelleyin.`);
+  for (; v < MIGRATIONS.length; v++) {
+    db.exec('BEGIN');
+    try { MIGRATIONS[v](db); db.exec(`PRAGMA user_version = ${v + 1}`); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; }
+  }
 }
 
 // Wraps fn in a transaction; nested calls join the outer one.
