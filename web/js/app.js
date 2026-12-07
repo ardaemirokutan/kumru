@@ -26,7 +26,16 @@ export function applyPrefs() {
   setLang(s.language);
 }
 mqDark.addEventListener('change', () => applyPrefs());
-cmd.applyPrefs = () => { applyPrefs(); renderShell(); };
+// Ayar değişince yalnız gerekeni yeniden çiz: dil değiştiyse kabuğun tamamı, AI aç/kapa değiştiyse konuşma; yazılan arama ve kaydırma konumu korunur.
+let shown = '';
+const snapshot = () => `${lang()}|${JSON.stringify(S.ai)}`;
+cmd.applyPrefs = () => {
+  const [l0, ai0] = shown.split('|');
+  applyPrefs();
+  const [l1, ai1] = snapshot().split('|');
+  shown = snapshot();
+  if (l0 !== l1) renderShell(); else { renderSidebar(); if (ai0 !== ai1) cmd.renderThread(); }
+};
 
 // ---- yönlendirme ----
 const num = (v) => (v ? Number(v) : null);
@@ -97,6 +106,12 @@ export async function loadList({ silent, more } = {}) {
   if (my !== seq) return;
   S.loading = false; S.listLoaded = true;
   renderRows();
+  nearEnd();
+}
+// Liste sonuna yaklaşıldıysa (ya da ilk sayfa ekranı doldurmadıysa) sonraki sayfayı getir.
+function nearEnd() {
+  const el = $('#list');
+  if (el && S.cursor && !S.listError && el.scrollTop + el.clientHeight > el.scrollHeight - 600) loadList({ more: true });
 }
 cmd.loadList = loadList;
 const softReload = debounce(() => { loadList({ silent: true }); refreshCounts(); }, 150);
@@ -146,7 +161,7 @@ function renderShell() {
     h('main', { class: 'reader', id: 'reader', 'aria-label': t('reader') }),
     iconBtn('compose', t('compose'), () => cmd.openCompose(), 'fab'));
   renderSidebar(); renderListHead(); renderRows(); cmd.renderThread();
-  $('#list').addEventListener('scroll', (e) => { const el = e.currentTarget; if (el.scrollTop + el.clientHeight > el.scrollHeight - 600) loadList({ more: true }); }, { passive: true });
+  $('#list').addEventListener('scroll', nearEnd, { passive: true });
 }
 
 function navItem(label, ic, r, count, active) {
@@ -411,6 +426,7 @@ async function start() {
     S.folders = f.folders; S.counts = f.counts; S.accounts = a.accounts;
   } catch (e) { if (e.code === 'offline') return showOffline(); if (e.status === 401) return; throw e; }
   applyPrefs();
+  shown = snapshot();
   S.narrow = mqNarrow.matches;
   renderShell();
   if (!started) {

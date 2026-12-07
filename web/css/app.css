@@ -208,7 +208,7 @@ a.row-main:hover, button.row-main:hover { background: var(--bg); }
 .quote summary { cursor: pointer; font-size: 13px; color: var(--text-3); min-height: var(--hit); display: inline-flex; align-items: center; }
 .quote div { white-space: pre-wrap; padding-left: 12px; border-left: 2px solid var(--line-strong); color: var(--text-3); font-size: 14px; }
 .paper { background: var(--paper); border: 1px solid var(--line); border-radius: var(--r-m); overflow: hidden; }
-.msg-frame { display: block; width: 100%; border: 0; background: var(--paper); color-scheme: light; }
+.msg-frame { display: block; width: 100%; border: 0; background: var(--paper); color-scheme: light; transform-origin: 0 0; }
 .frame-foot { display: flex; justify-content: flex-end; }
 .files { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0 46px; }
 .file { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-height: max(36px, var(--hit)); padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--r-m); background: var(--surface); color: var(--text); text-decoration: none; font-size: 13.5px; }

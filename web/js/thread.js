@@ -118,9 +118,18 @@ function htmlFrame(m) {
   // sandbox yüzünden içerik ölçülemez: metin uzunluğundan kestirilir, kullanıcı büyütebilir.
   const est = Math.round(Math.min(1100, Math.max(280, 200 + (m.text || '').length * 0.55 + (m.remote_images ? 160 : 0))));
   const wrap = h('div', { class: 'paper' }, f);
-  const setH = () => { f.style.height = `${st.tall.has(m.id) ? Math.max(est * 2.2, 1400) : est}px`; tg.textContent = t(st.tall.has(m.id) ? 'thread.shrink' : 'thread.grow'); };
+  // Sabit genişlikli bültenler dar ekranda taşmasın: iframe postanın kendi genişliğinde çizilir ve sığacak kadar küçültülür.
+  const fixed = Math.max(0, ...[...m.html_view.matchAll(/(?<!max-|min-)width\s*[=:]\s*["']?(\d{3,4})(?![\d%])/gi)].map((x) => Number(x[1])).filter((n) => n <= 1200));
+  const setH = () => {
+    const cw = wrap.clientWidth, need = fixed + 40, k = fixed && cw && need > cw ? cw / need : 1;
+    const hh = st.tall.has(m.id) ? Math.max(est * 2.2, 1400) : est;
+    f.style.width = k < 1 ? `${need}px` : '100%'; f.style.transform = k < 1 ? `scale(${k})` : '';
+    f.style.height = `${hh}px`; wrap.style.height = k < 1 ? `${Math.round(hh * k)}px` : '';
+    tg.textContent = t(st.tall.has(m.id) ? 'thread.shrink' : 'thread.grow');
+  };
   const tg = h('button', { type: 'button', class: 'linkb', onclick: () => { st.tall.has(m.id) ? st.tall.delete(m.id) : st.tall.add(m.id); setH(); } });
   setH();
+  new ResizeObserver(setH).observe(wrap);
   f.srcdoc = m.html_view;
   return [wrap, h('div', { class: 'frame-foot' }, tg)];
 }

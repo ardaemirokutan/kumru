@@ -8,8 +8,10 @@ import { loadPlaywright, startDemo, ROOT } from './harness.mjs';
 
 const problems = [];
 let failed = 0;
+let current = '';
 async function step(name, fn) {
   const t0 = Date.now();
+  current = name;
   try { await fn(); console.log(`ok   ${name} (${Date.now() - t0} ms)`); }
   catch (e) {
     failed++; console.log(`FAIL ${name}\n     ${String(e.message).split('\n').join('\n     ')}`);
@@ -23,7 +25,7 @@ async function step(name, fn) {
 function watch(page, tag) {
   page.on('console', (m) => { if (m.type() === 'error') problems.push(`[${tag}] konsol: ${m.text()}`); });
   page.on('pageerror', (e) => problems.push(`[${tag}] sayfa hatası: ${e.message}`));
-  page.on('requestfailed', (r) => { if (!r.url().endsWith('/api/events')) problems.push(`[${tag}] istek başarısız: ${r.method()} ${r.url()} ${r.failure()?.errorText}`); });
+  page.on('requestfailed', (r) => { if (!r.url().endsWith('/api/events')) problems.push(`[${tag}] (${current}) istek başarısız: ${r.method()} ${r.url()} ${r.failure()?.errorText}`); });
   page.on('response', (r) => { if (r.status() >= 400) problems.push(`[${tag}] HTTP ${r.status()}: ${r.request().method()} ${r.url()}`); });
 }
 
@@ -116,10 +118,10 @@ try {
     await toastAction(page).click();
     await page.locator('.compose .c-text').waitFor();
     assert.match(await page.locator('.compose .c-text').inputValue(), /Olur, saat 10 uygun\./, 'geri alınan posta taslak olarak açılmalı');
-    await page.evaluate(() => fetch('/api/settings', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ undo_send_seconds: 1 }) }));
+    await page.evaluate(() => fetch('/api/settings', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ undo_send_seconds: 1 }) }).then((r) => r.text()));
     await page.locator('.compose .c-text').press('Control+Enter');
     await page.locator('#toasts .toast', { hasText: 'Gönderildi' }).waitFor({ timeout: 8000 });
-    await page.evaluate(() => fetch('/api/settings', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ undo_send_seconds: 10 }) }));
+    await page.evaluate(() => fetch('/api/settings', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ undo_send_seconds: 10 }) }).then((r) => r.text()));
   });
 
   await step('arama', async () => {
@@ -278,7 +280,7 @@ try {
     await page.keyboard.press('Escape');
     await page.locator('.t-subject').waitFor();
     assert.equal(await page.locator('#sum-btn, .ai-row').count(), 0, 'AI kapalıyken AI düğmesi görünmemeli');
-    await page.evaluate(() => fetch('/api/settings', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ai_provider: 'mock' }) }));
+    await page.evaluate(() => fetch('/api/settings', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ai_provider: 'mock' }) }).then((r) => r.text()));
     await side('Gelen kutuna sor').waitFor();
   });
 
@@ -335,6 +337,76 @@ try {
     await page.keyboard.press('Escape');
   });
 
+  await step('klavye: j/k ile gezinme, u ile listeye dönüş', async () => {
+    await side('Gelen Kutusu').click();
+    await page.keyboard.press('Escape');
+    await page.locator('#reader .reader-empty').waitFor();
+    await page.keyboard.press('j');
+    await page.locator('.t-subject').waitFor();
+    const first = await page.locator('.t-subject').innerText();
+    await page.keyboard.press('j');
+    await page.waitForFunction((s) => document.querySelector('.t-subject')?.textContent !== s, first);
+    await page.keyboard.press('k');
+    await page.waitForFunction((s) => document.querySelector('.t-subject')?.textContent === s, first);
+    await page.keyboard.press('u');
+    await page.locator('#reader .reader-empty').waitFor();
+  });
+
+  await step('uzun liste: aşağı kaydırınca sonraki sayfa yüklenir', async () => {
+    // Demo kutusu küçük olduğu için sayfa boyu isteği araya girilerek 8'e indirilir.
+    await page.route(/\/api\/threads\?/, (r) => r.continue({ url: r.request().url().replace(/limit=\d+/, 'limit=8') }));
+    await side('Tüm postalar').click();
+    await page.waitForFunction(() => document.querySelectorAll('#list .row').length >= 16);   // ekran dolana kadar kendiliğinden
+    const before = await page.locator('#list .row').count();
+    await page.locator('#list').evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await page.waitForFunction((n) => document.querySelectorAll('#list .row').length > n, before);
+    const ids = await page.locator('#list .row').evaluateAll((els) => els.map((e) => e.dataset.id));
+    assert.equal(new Set(ids).size, ids.length, 'sayfalar arasında yinelenen satır var');
+    await page.unroute(/\/api\/threads\?/);
+    await side('Gelen Kutusu').click();
+  });
+
+  await step('canlı güncelleme: başka sekmedeki değişiklik SSE ile listeye yansır', async () => {
+    const row = rowBySubject(page, 'Q4 raporu');
+    await row.waitFor();
+    const id = await row.getAttribute('data-id');
+    const p2 = await ctx.newPage();
+    await p2.goto(demo.origin);
+    await p2.waitForSelector('#list .row');
+    await p2.evaluate((x) => fetch('/api/actions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'star', thread_ids: [Number(x)] }) }).then((r) => r.text()), id);
+    await row.locator('.starred').waitFor();
+    await p2.evaluate((x) => fetch('/api/actions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'unstar', thread_ids: [Number(x)] }) }).then((r) => r.text()), id);
+    await row.locator('.starred').waitFor({ state: 'detached' });
+    await p2.close();
+  });
+
+  await step('PWA: manifest, simgeler, çevrimdışı kabuk; API yanıtı önbelleğe girmez', async () => {
+    const man = await page.evaluate(async () => (await fetch('/manifest.webmanifest')).json());
+    assert.equal(man.display, 'standalone');
+    for (const i of man.icons) assert.ok(fs.existsSync(path.join(ROOT, 'web', i.src)), `simge yok: ${i.src}`);
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    await page.reload();
+    await page.waitForSelector('#list .row');
+    const cached = await page.evaluate(async () => { const out = []; for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) out.push(new URL(r.url).pathname); return out; });
+    assert.ok(cached.includes('/js/app.js'), 'kabuk önbellekte olmalı');
+    assert.deepEqual(cached.filter((u) => u.startsWith('/api/') || u === '/img'), [], 'API yanıtı önbelleğe girmiş');
+    const off = await ctx.newPage();
+    await ctx.setOffline(true);
+    await off.goto(demo.origin);
+    await off.locator('.card-login', { hasText: 'ulaşılamıyor' }).waitFor();
+    await ctx.setOffline(false);
+    await off.close();
+  });
+
+  await step('oturum yokken giriş ekranı açıklama gösterir', async () => {
+    const anon = await browser.newContext({ locale: 'tr-TR' });
+    const ap = await anon.newPage();
+    await ap.goto(demo.origin);
+    await ap.locator('.card-login', { hasText: 'yeniden başlatın' }).waitFor();
+    assert.equal(await ap.locator('#list').count(), 0);
+    await anon.close();
+  });
+
   await step('390 px: tek sütun, konuşma, alt eylem çubuğu, taşma yok', async () => {
     const m = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'tr-TR', hasTouch: true, isMobile: true, storageState: await ctx.storageState() });
     m.setDefaultTimeout(8000);
@@ -352,6 +424,34 @@ try {
     assert.ok(await overflow() <= 0, 'konuşma yatay taşıyor');
     const small = await mp.evaluate(() => [...document.querySelectorAll('#reader button, #reader a')].filter((e) => e.offsetParent).map((e) => { const r = e.getBoundingClientRect(); return { t: e.getAttribute('aria-label') || e.textContent.trim().slice(0, 20), w: r.width, h: r.height }; }).filter((x) => x.h < 43.5 && !(x.w === 0)));
     assert.deepEqual(small, [], 'dokunma hedefi 44 px altında');
+    // sabit genişlikli HTML bülten telefonda sığacak kadar küçültülür
+    await mp.locator('.t-bar .back').tap();
+    await mp.locator('#tabs .tab', { hasText: 'Bülten' }).tap();
+    await rowBySubject(mp, 'yerel yapay zekâ').locator('.row-main').tap();
+    await mp.locator('.msg.open iframe.msg-frame').waitFor();
+    await mp.waitForFunction(() => document.querySelector('.msg-frame').style.transform.startsWith('scale('));
+    assert.ok(await overflow() <= 0, 'HTML posta yatay taşıyor');
+    await mp.locator('.t-bar .back').tap();
+    await mp.locator('#tabs .tab', { hasText: 'Önemli' }).tap();
+    // çekmece
+    await mp.locator('.list-bar .only-narrow').tap();
+    await mp.locator('#side .nav-i', { hasText: 'Yıldızlı' }).tap();
+    await mp.locator('.list-title', { hasText: 'Yıldızlı' }).waitFor();
+    await mp.locator('.list-bar .only-narrow').tap();
+    await mp.locator('#side .nav-i', { hasText: 'Gelen Kutusu' }).tap();
+    // sola kaydır: arşivle, sonra geri al
+    const sw = rowBySubject(mp, 'Hesabınız askıya');
+    await sw.waitFor();
+    await sw.evaluate((el) => {
+      const r = el.getBoundingClientRect(), y = r.top + r.height / 2;
+      const fire = (type, x) => { const t = new Touch({ identifier: 1, target: el, clientX: x, clientY: y }); el.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: type === 'touchend' ? [] : [t], changedTouches: [t] })); };
+      fire('touchstart', 320); fire('touchmove', 290); fire('touchmove', 180); fire('touchmove', 120); fire('touchend', 120);
+    });
+    await sw.waitFor({ state: 'detached' });
+    await mp.locator('#toasts .toast-act').tap();
+    await sw.waitFor();
+    await rowBySubject(mp, 'Q4 raporu').locator('.row-main').tap();
+    await mp.locator('.t-dock').waitFor();
     await mp.locator('.t-bar .back').tap();
     await mp.locator('#reader').waitFor({ state: 'hidden' });
     await mp.locator('.fab').tap();
