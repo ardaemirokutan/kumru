@@ -274,18 +274,21 @@ export function suggestContacts(db, q, limit) {
   const mine = myEmails(db), found = new Map();
   const bump = (name, email, weight, date) => {
     if (!email || mine.has(email)) return;
-    const c = found.get(email) || found.set(email, { name: '', email, score: 0, date: 0 }).get(email);
+    const c = found.get(email) || found.set(email, { name: '', email, score: 0, date: 0, written: 0 }).get(email);
     if (name && !c.name) c.name = name;
     c.score += weight; c.date = Math.max(c.date, date);
+    if (weight === 3) c.written = 1; // kullanıcının kendisinin yazdığı adres
   };
   for (const r of db.prepare("SELECT m.to_json, m.cc_json, m.date FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'sent'").all()) {
     for (const a of [...JSON.parse(r.to_json), ...JSON.parse(r.cc_json)]) bump(a.name, a.email, 3, r.date);
   }
-  for (const r of db.prepare("SELECT from_name n, from_email e, COUNT(*) c, MAX(date) d FROM messages WHERE category IN ('important','other') AND screen IS NULL GROUP BY from_email").all()) bump(r.n, r.e, r.c, r.d);
+  // Spam ve çöpteki postalar sayılmaz: benzer görünen sahte adres öneriye giremesin.
+  for (const r of db.prepare(`SELECT m.from_name n, m.from_email e, COUNT(*) c, MAX(m.date) d FROM messages m JOIN folders f ON f.id = m.folder_id
+    WHERE m.category IN ('important','other') AND m.screen IS NULL AND COALESCE(f.role, '') NOT IN ('spam', 'trash') GROUP BY m.from_email`).all()) bump(r.n, r.e, r.c, r.d);
   const fold = (x) => String(x || '').toLocaleLowerCase('tr').replace(/ı/g, 'i'); // "SIRKET" de "sirket" de eşleşsin
   const needle = fold(q);
   return [...found.values()].filter((c) => !needle || fold(`${c.name} ${c.email}`).includes(needle))
-    .sort((a, b) => b.score - a.score || b.date - a.date).slice(0, Math.min(Math.max(Number(limit) || 8, 1), 20)).map(({ name, email }) => ({ name, email }));
+    .sort((a, b) => b.written - a.written || b.score - a.score || b.date - a.date).slice(0, Math.min(Math.max(Number(limit) || 8, 1), 20)).map(({ name, email }) => ({ name, email }));
 }
 
 export function messageRefs(db, messageId) {

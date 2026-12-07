@@ -360,7 +360,7 @@ Yanıt:
 - `POST /api/outbox/:id/retry` - başarısız gönderimi yeniden dene → `{"ok": true}`
 
 ### `GET /api/contacts?q=eli&limit=8` - alıcı önerisi
-Alıcı kutusuna yazarken öneri için. Kullanıcının yazdığı kişiler (ağırlıklı) ve ona yazan gerçek kişiler; sık ve yakın zamanda yazışılan önce. `q` ad ya da adreste geçen metin (büyük/küçük harf duyarsız; boşsa en sık yazışılanlar), `limit` 1-20 (varsayılan 8). Otomatik göndericiler (bülten, bildirim, fatura), onay bekleyen/reddedilmiş göndericiler ve kullanıcının kendi adresleri dönmez.
+Alıcı kutusuna yazarken öneri için. Önce kullanıcının kendisinin posta yazdığı adresler, ardından yalnız ona yazmış gerçek kişiler; her grupta sık ve yakın zamanda yazışılan önce. `q` ad ya da adreste geçen metin (büyük/küçük harf duyarsız; boşsa en sık yazışılanlar), `limit` 1-20 (varsayılan 8). Otomatik göndericiler (bülten, bildirim, fatura), onay bekleyen/reddedilmiş göndericiler, spam ve çöp klasöründeki postaların göndericileri ve kullanıcının kendi adresleri dönmez.
 ```json
 {"contacts": [{"name": "Elif Kaya", "email": "elif@example.net"}]}
 ```

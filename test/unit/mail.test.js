@@ -285,3 +285,13 @@ test('screener: kabul geri alınabilir (yeniden onaya düşer); ret, kabul edilm
   screenerDecide(app, { email: 'yeni@example.org', decision: 'pending' }); // reddi geri al
   assert.equal(msg(a).screen, 'pending');
 });
+
+test('kişi önerisi: spam/çöp göndericileri önerilmez; kullanıcının yazdığı adresler önce gelir', async () => {
+  const { suggestContacts } = await import('../../src/store.js');
+  const { app, add } = await makeApp();
+  await add({ folder: 'spam', from: 'Elif Kaya <elif@exarnple.net>', subject: 'sahte' }); // benzer görünen adres
+  await add({ folder: 'trash', from: 'Elif Çöp <elif@cop.example.net>', subject: 'silinmiş' });
+  for (let i = 0; i < 5; i++) await add({ from: 'Elif Gelen <elif.gelen@example.org>', subject: `gelen ${i}` }); // çok yazan ama hiç yazmadığım
+  await add({ folder: 'sent', from: 'ben@example.com', to: 'Elif Kaya <elif@example.net>', subject: 'yazdım' });
+  assert.deepEqual(suggestContacts(app.db, 'elif').map((c) => c.email), ['elif@example.net', 'elif.gelen@example.org']);
+});
