@@ -165,7 +165,7 @@ cmd.openWizard = async ({ first } = {}) => {
     };
     clear(body, steps(1), h('div', { class: 'wiz-cols' },
       h('form', { class: 'stack', onsubmit: submit },
-        field(t('wiz.email'), f.email), field(t('wiz.password'), f.password, other ? '' : t('wiz.password.h')), field(t('wiz.name'), f.name, t('wiz.name.h')),
+        field(t('wiz.email'), f.email), field(t(other ? 'wiz.password.other' : 'wiz.password'), f.password, other ? t('wiz.password.other.h') : t('wiz.password.h')), field(t('wiz.name'), f.name, t('wiz.name.h')),
         other ? h('fieldset', { class: 'srv' }, h('legend', {}, t('wiz.incoming')), h('div', { class: 'grid3' }, field(t('wiz.host'), imap.host), field(t('wiz.port'), imap.port), field(t('wiz.security'), imap.security))) : null,
         other ? h('fieldset', { class: 'srv' }, h('legend', {}, t('wiz.outgoing')), h('div', { class: 'grid3' }, field(t('wiz.host'), smtp.host), field(t('wiz.port'), smtp.port), field(t('wiz.security'), smtp.security))) : null,
         other ? field(t('wiz.username'), user, t('wiz.username.h')) : null,

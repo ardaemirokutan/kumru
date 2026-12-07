@@ -131,6 +131,7 @@ export const D = {
   'wiz.steps': ['Kurulum adımları', 'Setup steps'], 'wiz.s1': ['Sağlayıcı', 'Provider'], 'wiz.s2': ['Giriş bilgileri', 'Sign-in details'], 'wiz.s3': ['Bitti', 'Done'],
   'wiz.other': ['Diğer (IMAP)', 'Other (IMAP)'], 'wiz.other.h': ['Sunucu bilgilerini kendiniz yazın', 'Enter the server details yourself'],
   'wiz.email': ['E-posta adresi', 'Email address'], 'wiz.password': ['Uygulama şifresi', 'App password'], 'wiz.password.h': ['Normal şifreniz değil; yandaki adımlarla aldığınız özel şifre.', 'Not your normal password; the special one from the steps alongside.'],
+  'wiz.password.other': ['Şifre', 'Password'], 'wiz.password.other.h': ['Sağlayıcınız uygulama şifresi veriyorsa onu kullanın.', 'If your provider offers app passwords, use one.'],
   'wiz.name': ['Adınız', 'Your name'], 'wiz.name.h': ['Gönderdiğiniz postalarda görünür (isteğe bağlı).', 'Shown on mail you send (optional).'],
   'wiz.incoming': ['Gelen posta (IMAP)', 'Incoming mail (IMAP)'], 'wiz.outgoing': ['Giden posta (SMTP)', 'Outgoing mail (SMTP)'], 'wiz.host': ['Sunucu', 'Server'], 'wiz.port': ['Port', 'Port'], 'wiz.security': ['Güvenlik', 'Security'],
   'wiz.username': ['Kullanıcı adı', 'User name'], 'wiz.username.h': ['Boş bırakırsanız e-posta adresiniz kullanılır.', 'Leave empty to use your email address.'],
