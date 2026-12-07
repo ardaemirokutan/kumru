@@ -2,7 +2,7 @@
 import { HttpError } from './http-error.js';
 import { PROVIDERS, UNSUPPORTED } from './providers.js';
 import { listAccounts, testAccount, addAccount, updateAccount, deleteAccount } from './accounts.js';
-import { listThreads, getThread, listFolders } from './store.js';
+import { listThreads, getThread, listFolders, suggestContacts } from './store.js';
 import { applyAction, undo, snooze, screenerList, screenerDecide, setSenderImages, unsubscribe } from './mail.js';
 import { queueSend, listOutbox, cancelOutbox, retryOutbox, saveDraft, listDrafts, saveUpload, composePrefill } from './outbox.js';
 import { CATEGORIES, ruleMatches, validateRule } from './classify.js';
@@ -78,7 +78,7 @@ export const routes = [
   }],
   ['DELETE', '/api/uploads/:id', ({ app, params }) => { app.db.prepare('DELETE FROM uploads WHERE id = ?').run(int(params.id, 'id')); return { ok: true }; }],
 
-  ['GET', '/api/compose/prefill', ({ app, query }) => composePrefill(app, { mode: query.get('mode'), message_id: query.get('message_id') })],
+  ['GET', '/api/compose/prefill', ({ app, query }) => composePrefill(app, { mode: query.get('mode'), message_id: query.get('message_id'), tz: query.get('tz') })],
   ['GET', '/api/drafts', ({ app }) => ({ drafts: listDrafts(app) })],
   ['POST', '/api/drafts', async ({ app, json }) => saveDraft(app, null, await json())],
   ['PUT', '/api/drafts/:id', async ({ app, params, json }) => saveDraft(app, int(params.id, 'id'), await json())],
@@ -88,6 +88,7 @@ export const routes = [
   ['DELETE', '/api/outbox/:id', ({ app, params }) => cancelOutbox(app, params.id)],
   ['POST', '/api/outbox/:id/retry', ({ app, params }) => retryOutbox(app, params.id)],
 
+  ['GET', '/api/contacts', ({ app, query }) => ({ contacts: suggestContacts(app.db, query.get('q'), query.get('limit')) })],
   ['GET', '/api/screener', ({ app }) => ({ senders: screenerList(app.db), blocked: app.db.prepare("SELECT email FROM contacts WHERE screen = 'blocked' ORDER BY email").all().map((r) => r.email) })],
   ['POST', '/api/screener', async ({ app, json }) => screenerDecide(app, await json())],
   ['POST', '/api/senders/images', async ({ app, json }) => setSenderImages(app, await json())],

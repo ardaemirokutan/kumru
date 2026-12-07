@@ -67,9 +67,12 @@ export function queueSend(app, p) {
   return { id, send_at: sendAt, status: 'queued' };
 }
 
+// Arayüzün ek adlarını gösterebilmesi için yükleme bilgisi (silinmiş yüklemeler listede yer almaz).
+const attachmentFiles = (db, ids) => (ids || []).map((id) => db.prepare('SELECT id, filename, size, mime FROM uploads WHERE id = ?').get(Number(id))).filter(Boolean).map((r) => ({ ...r }));
+
 export function listOutbox(app) {
   return app.db.prepare("SELECT * FROM outbox WHERE status IN ('queued','sending','failed') ORDER BY send_at").all()
-    .map((r) => { const d = JSON.parse(r.data); return { id: r.id, account_id: r.account_id, send_at: r.send_at, status: r.status, error: r.error, to: d.to, subject: d.subject }; });
+    .map((r) => { const d = JSON.parse(r.data); return { id: r.id, account_id: r.account_id, send_at: r.send_at, status: r.status, error: r.error, to: d.to, subject: d.subject, attachment_files: attachmentFiles(app.db, d.attachments) }; });
 }
 
 // Cancel = "undo send" / unschedule. The message comes back as a draft.
@@ -169,7 +172,7 @@ export function saveDraft(app, id, body) {
   return { id: Number(app.db.prepare('INSERT INTO drafts (account_id, data, updated_at) VALUES (?, ?, ?)').run(body.account_id ?? null, data, Date.now()).lastInsertRowid) };
 }
 export function listDrafts(app) {
-  return app.db.prepare('SELECT * FROM drafts ORDER BY updated_at DESC').all().map((d) => ({ id: d.id, updated_at: d.updated_at, ...JSON.parse(d.data) }));
+  return app.db.prepare('SELECT * FROM drafts ORDER BY updated_at DESC').all().map((d) => { const data = JSON.parse(d.data); return { id: d.id, updated_at: d.updated_at, ...data, attachment_files: attachmentFiles(app.db, data.attachments) }; });
 }
 
 // ---- uploads ----
@@ -182,14 +185,17 @@ export function saveUpload(app, { filename, mime, content }) {
 
 // ---- reply / forward prefill ----
 const RE = /^(re|ynt|yanıt|aw|sv)\s*:\s*/i, FW = /^(fwd?|ilt|wg|tr)\s*:\s*/i;
-export function composePrefill(app, { mode, message_id }) {
+export function composePrefill(app, { mode, message_id, tz }) {
   const m = app.db.prepare('SELECT * FROM messages WHERE id = ?').get(Number(message_id));
   if (!m) throw new HttpError(404, 'not_found', 'posta yok');
   const acc = account(app, m.account_id);
   const mine = new Set(app.db.prepare('SELECT lower(email) e FROM accounts').all().map((r) => r.e));
   const replyTo = JSON.parse(m.reply_to_json);
   const fromMe = mine.has(m.from_email);
-  const when = new Date(m.date).toISOString().replace('T', ' ').slice(0, 16);
+  // tz: istemcinin Date#getTimezoneOffset() değeri (dakika). Sunucu saat dilimi tahmin etmez; verilmezse saat UTC diye etiketlenir.
+  const off = tz == null || tz === '' ? null : Number(tz);
+  if (off !== null && !(Number.isInteger(off) && Math.abs(off) <= 900)) throw new HttpError(400, 'bad_request', 'tz dakika cinsinden tam sayı olmalı');
+  const when = new Date(m.date - (off || 0) * 60000).toISOString().replace('T', ' ').slice(0, 16) + (off === null ? ' UTC' : '');
   const quote = `\n\n${when}, ${m.from_name || m.from_email} <${m.from_email}>:\n` + m.text.split('\n').map((l) => `> ${l}`).join('\n');
   if (mode === 'reply' || mode === 'reply_all') {
     let to = fromMe ? JSON.parse(m.to_json) : replyTo.length ? replyTo : [{ name: m.from_name, email: m.from_email }];
@@ -198,12 +204,12 @@ export function composePrefill(app, { mode, message_id }) {
       const seen = new Set([...mine, ...to.map((a) => a.email)]);
       cc = [...JSON.parse(m.to_json), ...JSON.parse(m.cc_json)].filter((a) => !seen.has(a.email) && seen.add(a.email));
     }
-    return { account_id: acc.id, to, cc, bcc: [], subject: RE.test(m.subject) ? m.subject : `Re: ${m.subject}`, text: quote, reply_to_message_id: m.id, signature: acc.signature };
+    return { account_id: acc.id, to, cc, bcc: [], subject: RE.test(m.subject) ? m.subject : `Re: ${m.subject}`, text: quote, reply_to_message_id: m.id, signature: acc.signature, quoted_date: m.date };
   }
   if (mode === 'forward') {
     const atts = app.db.prepare('SELECT id, filename, size FROM attachments WHERE message_id = ? AND inline = 0').all(m.id);
     const head = `\n\n---------- İletilen ileti / Forwarded message ----------\nFrom: ${m.from_name} <${m.from_email}>\nDate: ${when}\nSubject: ${m.subject}\n\n`;
-    return { account_id: acc.id, to: [], cc: [], bcc: [], subject: FW.test(m.subject) ? m.subject : `Fwd: ${m.subject}`, text: head + m.text, forward_attachment_ids: atts.map((a) => a.id), forward_attachments: atts, signature: acc.signature };
+    return { account_id: acc.id, to: [], cc: [], bcc: [], subject: FW.test(m.subject) ? m.subject : `Fwd: ${m.subject}`, text: head + m.text, forward_attachment_ids: atts.map((a) => a.id), forward_attachments: atts, signature: acc.signature, quoted_date: m.date };
   }
   throw new HttpError(400, 'bad_request', "mode 'reply', 'reply_all' ya da 'forward' olmalı");
 }

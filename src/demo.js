@@ -35,8 +35,8 @@ ${paras.map((p) => `<p style="line-height:1.5;color:#333">${p}</p>`).join('\n')}
 const MAIL = [
   // --- kişisel: kişiler ---
   { k: 'kahvalti', a: 1, h: 2, from: elif, s: 'Cumartesi kahvaltı?', t: 'Selam Deniz,\n\nCumartesi sabahı Kordon\'da kahvaltı yapalım mı? Saat 10 sana uyar mı?\nCan da gelebilir, ona da soracağım.\n\nElif' },
-  { k: 'bayram', a: 1, h: 26, from: anne, s: 'Bayram planı', t: 'Denizciğim,\n\nBayramda bize geliyor musunuz? Babaannen de burada olacak. Hangi gün geleceğinizi yazarsan ona göre hazırlık yaparım.\n\nÖptüm, annen' },
-  { k: 'surpriz', a: 1, h: 50, seen: 1, star: 1, from: P('Zeynep Arslan', 'zeynep@example.net'), s: 'Doğum günü sürprizi (Elif\'e söyleme)', t: 'Elif\'in doğum günü 14\'ünde. Akşam 8\'de bizim evde toplanıyoruz, pastayı ben alıyorum. Sen balonları getirebilir misin?' },
+  { k: 'bayram', a: 1, h: 26, from: anne, s: 'Bayram planı', t: 'Denizciğim,\n\nBayramda sizi bekliyoruz, babaannen de burada olacak. İlk gün öğle yemeğine gelirsiniz diye düşündüm.\n\nÖptüm, annen' },
+  { k: 'surpriz', a: 1, h: 50, seen: 1, star: 1, from: P('Zeynep Arslan', 'zeynep@example.net'), s: 'Doğum günü sürprizi (Elif\'e söyleme)', t: 'Elif\'in doğum günü 14\'ünde. Akşam 8\'de bizim evde toplanıyoruz, pastayı ben alıyorum, balonlar da sende.' },
   { k: 'foto', a: 1, h: 75, seen: 1, from: P('Mehmet Öz', 'mehmet@example.net'), s: 'Geçen haftaki fotoğraflar', t: 'Fotoğraflar ekte, en güzeli ilki bence.',
     html: '<p>Fotoğraflar ekte, en güzeli ilki bence:</p><p><img src="cid:kapak@demo" width="200" alt="kapak"></p><p>Mehmet</p>',
     att: [{ filename: 'kapak.png', content: DEMO_PNG, cid: 'kapak@demo', contentDisposition: 'inline' }, { filename: 'sahil-1.png', content: DEMO_PNG }, { filename: 'sahil-2.png', content: DEMO_PNG }] },
@@ -108,7 +108,7 @@ const MAIL = [
   { k: 'intro', a: 2, h: 27, from: P('Priya Nair', 'priya@partner.example.com'), s: 'Intro call next week?', t: 'Hi Deniz,\n\nAlex suggested we connect. I lead onboarding on our side. Are you free for a 30 minute call next Tuesday or Wednesday afternoon?\n\nPriya' },
   { k: 'is1', a: 2, h: 13, seen: 1, from: P('İş Takip', 'noreply@isler.example.com'), s: '[PRJ-142] Durum değişti: İnceleniyor', t: 'PRJ-142 "Giriş ekranı hatası" kaydının durumu İnceleniyor olarak değişti.' },
   { k: 'is2', a: 2, h: 3, from: P('İş Takip', 'noreply@isler.example.com'), s: '[PRJ-157] Size atandı: Rapor dışa aktarma', t: 'PRJ-157 "Rapor dışa aktarma PDF\'te bozuk" kaydı size atandı. Öncelik: Yüksek.' },
-  { k: 'masraf', a: 2, h: 110, seen: 1, from: P('Muhasebe', 'muhasebe@sirket.example.com'), s: 'Ekim masraf formu eksik', t: 'Merhaba, Ekim ayı masraf formunda iki fiş eksik görünüyor. Cuma gününe kadar iletebilir misiniz?', att: [{ filename: 'masraf-formu.pdf', content: PDF, contentType: 'application/pdf' }] },
+  { k: 'masraf', a: 2, h: 110, seen: 1, from: P('Muhasebe', 'muhasebe@sirket.example.com'), s: 'Ekim masraf formu eksik', t: 'Merhaba, Ekim ayı masraf formunda iki fiş eksik görünüyor. Cuma gününe kadar iletmenizi rica ederiz.', att: [{ filename: 'masraf-formu.pdf', content: PDF, contentType: 'application/pdf' }] },
   { k: 'ci', a: 2, h: 16, from: P('Build Bot', 'ci@derleme.example.com'), s: 'Build failed: main #482', t: 'Pipeline #482 failed on main.\nStage: test\n2 tests failed in report-export.spec.js', hdr: { 'Auto-Submitted': 'auto-generated' } },
   { k: 'weekly', a: 2, h: 36, seen: 1, from: P('Product Weekly', 'weekly@product.example.com'), s: 'Product Weekly: roadmaps that survive contact', t: 'This week: roadmaps, pricing pages and a teardown of a great onboarding flow.',
     html: news('Roadmaps that survive contact', ['Why quarterly roadmaps break and what to do instead.', 'A teardown of an onboarding flow that converts.'], 'https://track.example.com/open/pw-88.gif'),

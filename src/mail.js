@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { tx } from './db.js';
 import { safeRequest } from './net-guard.js';
 import { parseListUnsubscribe } from './unsubscribe.js';
+import { screenFor } from './store.js';
 import { HttpError } from './http-error.js';
 
 export const ACTIONS = ['read', 'unread', 'star', 'unstar', 'archive', 'trash', 'spam', 'not_spam', 'inbox', 'move'];
@@ -148,15 +149,22 @@ export function screenerList(db) {
 }
 
 export function screenerDecide(app, { email, decision }) {
-  if (!['accept', 'block'].includes(decision)) throw new HttpError(400, 'bad_request', "decision 'accept' ya da 'block' olmalı");
+  if (!['accept', 'block', 'pending'].includes(decision)) throw new HttpError(400, 'bad_request', "decision 'accept', 'block' ya da 'pending' olmalı");
   const e = String(email || '').toLowerCase();
   if (!e.includes('@')) throw new HttpError(400, 'bad_request', 'email gerekli');
-  const screen = decision === 'accept' ? 'accepted' : 'blocked';
   tx(app.db, () => {
+    if (decision === 'pending') {
+      // Kararı geri al: gönderici yeniden değerlendirilir (screener açıksa ve yazışılmamışsa onaya düşer).
+      app.db.prepare('UPDATE contacts SET screen = NULL WHERE email = ?').run(e);
+      for (const m of app.db.prepare("SELECT m.id, m.date FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.from_email = ? AND f.role = 'inbox'").all(e)) {
+        app.db.prepare('UPDATE messages SET screen = ? WHERE id = ?').run(screenFor(app, e, 'inbox', m.date), m.id);
+      }
+      return;
+    }
+    const screen = decision === 'accept' ? 'accepted' : 'blocked';
     app.db.prepare('INSERT INTO contacts (email, screen) VALUES (?, ?) ON CONFLICT(email) DO UPDATE SET screen = excluded.screen').run(e, screen);
-    // Kabul, daha önce verilmiş bir reddi de geri alır.
-    app.db.prepare("UPDATE messages SET screen = ? WHERE from_email = ? AND screen IN ('pending', 'blocked')")
-      .run(decision === 'accept' ? null : 'blocked', e);
+    // Karar göndericinin bütün postalarına uygulanır; böylece kabul de ret de sonradan değiştirilebilir.
+    app.db.prepare('UPDATE messages SET screen = ? WHERE from_email = ?').run(decision === 'accept' ? null : 'blocked', e);
   });
   app.emit('mail', {});
   return { ok: true };

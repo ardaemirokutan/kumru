@@ -185,7 +185,9 @@ function threadSummary(db, threadId, box, sortKey) {
     id: threadId, account_id: latest.account_id, subject: uniq[0]?.subject || latest.subject, snippet: latest.snippet,
     participants: people, count: uniq.length, unread: uniq.some((m) => !m.seen), flagged: uniq.some((m) => m.flagged),
     has_attachments: uniq.some((m) => m.has_attachments), date: latest.date, sort_date: sortKey,
-    category: lead.category, needs_reply: !!lead.needs_reply, snoozed_until: Math.max(0, ...uniq.map((m) => m.snoozed_until || 0)) || null,
+    category: lead.category,
+    // Yanıt bekliyor: son gelen posta soru soruyor, yanıtlanmamış ve konuşmada son sözü kullanıcı söylememiş.
+    needs_reply: !!lead.needs_reply && !lead.answered && !myEmails(db).has(latest.from_email), snoozed_until: Math.max(0, ...uniq.map((m) => m.snoozed_until || 0)) || null,
     woke: !!lead.woke_at, folder_roles: [...new Set(uniq.map((m) => m.role).filter(Boolean))],
   };
 }
@@ -264,6 +266,26 @@ export function listFolders(app) {
   counts.outbox = db.prepare("SELECT COUNT(*) n FROM outbox WHERE status IN ('queued','failed')").get().n;
   counts.drafts = db.prepare('SELECT COUNT(*) n FROM drafts').get().n;
   return { folders: folders.map((f) => ({ ...f, synced: !!f.synced })), counts };
+}
+
+// Alıcı önerisi: yazdığım kişiler (ağırlıklı) ve bana yazan gerçek kişiler; otomatik göndericiler ve onaysızlar hariç.
+// shortcut: her çağrıda tüm postalar taranır; on binlerce postada yavaşlarsa contacts tablosuna sayaç eklenmeli.
+export function suggestContacts(db, q, limit) {
+  const mine = myEmails(db), found = new Map();
+  const bump = (name, email, weight, date) => {
+    if (!email || mine.has(email)) return;
+    const c = found.get(email) || found.set(email, { name: '', email, score: 0, date: 0 }).get(email);
+    if (name && !c.name) c.name = name;
+    c.score += weight; c.date = Math.max(c.date, date);
+  };
+  for (const r of db.prepare("SELECT m.to_json, m.cc_json, m.date FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'sent'").all()) {
+    for (const a of [...JSON.parse(r.to_json), ...JSON.parse(r.cc_json)]) bump(a.name, a.email, 3, r.date);
+  }
+  for (const r of db.prepare("SELECT from_name n, from_email e, COUNT(*) c, MAX(date) d FROM messages WHERE category IN ('important','other') AND screen IS NULL GROUP BY from_email").all()) bump(r.n, r.e, r.c, r.d);
+  const fold = (x) => String(x || '').toLocaleLowerCase('tr').replace(/ı/g, 'i'); // "SIRKET" de "sirket" de eşleşsin
+  const needle = fold(q);
+  return [...found.values()].filter((c) => !needle || fold(`${c.name} ${c.email}`).includes(needle))
+    .sort((a, b) => b.score - a.score || b.date - a.date).slice(0, Math.min(Math.max(Number(limit) || 8, 1), 20)).map(({ name, email }) => ({ name, email }));
 }
 
 export function messageRefs(db, messageId) {

@@ -180,7 +180,7 @@ Yanıt:
 ```
 - Sıra: en yeni üstte (`sort_date`; ertelemeden dönenler dönüş anına göre başa gelir ve `woke: true` taşır).
 - `next_cursor` `null` ise son sayfadır. Sonsuz kaydırmada aynı parametreler + `cursor` ile çağırın.
-- `needs_reply`: "yanıt bekliyor" işareti. `count`: konuşmadaki posta sayısı. `folder_roles`: konuşmanın postalarının bulunduğu klasör rolleri.
+- `needs_reply`: "yanıt bekliyor" işareti: son gelen posta bir kişiden ve soru içeriyor, yanıtlanmamış ve konuşmada son postayı kullanıcı yazmamış. `count`: konuşmadaki posta sayısı. `folder_roles`: konuşmanın postalarının bulunduğu klasör rolleri.
 - `box=inbox` ertelenmiş, onay bekleyen (screener) ve reddedilmiş göndericilerin postalarını **içermez**. `box=all` çöp ve spam dışındaki her şeydir.
 - Yerel taslaklar ayrı uçtadır (`/api/drafts`); `box=drafts` yalnız sunucudaki Taslaklar klasörünü gösterir.
 
@@ -300,15 +300,16 @@ Yanıt:
 
 ## 9. Yazma, taslak, ek, gönderim kuyruğu
 
-### `GET /api/compose/prefill?mode=reply|reply_all|forward&message_id=25`
-Yazma penceresini dolduracak alanları döner:
+### `GET /api/compose/prefill?mode=reply|reply_all|forward&message_id=25&tz=-180`
+Yazma penceresini dolduracak alanları döner. `tz`: tarayıcının `new Date().getTimezoneOffset()` değeri (dakika; Türkiye için `-180`). Alıntı başlığındaki saat buna göre yazılır; **arayüz her çağrıda göndermelidir**. Verilmezse saat UTC'dir ve yanında `UTC` yazar.
+
 ```json
 {"account_id": 1, "to": [{"name": "Elif Kaya", "email": "elif@example.net"}], "cc": [], "bcc": [],
  "subject": "Re: Cumartesi kahvaltı?",
  "text": "\n\n2026-12-07 17:34, Elif Kaya <elif@example.net>:\n> Selam Deniz,\n> ...",
- "reply_to_message_id": 62, "signature": "Deniz"}
+ "reply_to_message_id": 62, "signature": "Deniz", "quoted_date": 1796664840000}
 ```
-`forward` kipinde `reply_to_message_id` yoktur; onun yerine `"forward_attachment_ids": [4, 5]` ve gösterim için `"forward_attachments": [{"id": 4, "filename": "sahil-1.png", "size": 70}]` gelir. `signature` gövdeye eklenmemiştir; arayüz alıntının üstüne yerleştirir. Yeni posta için prefill çağrılmaz.
+`quoted_date`: alıntılanan postanın tarihi (epoch ms; arayüz başlığı kendi biçimiyle yazmak isterse). `forward` kipinde `reply_to_message_id` yoktur; onun yerine `"forward_attachment_ids": [4, 5]` ve gösterim için `"forward_attachments": [{"id": 4, "filename": "sahil-1.png", "size": 70}]` gelir. `signature` gövdeye eklenmemiştir; arayüz alıntının üstüne yerleştirir. Yeni posta için prefill çağrılmaz.
 
 ### Yazma gövdesi (taslak ve gönderimde ortak)
 ```json
@@ -324,7 +325,7 @@ Yazma penceresini dolduracak alanları döner:
 Adresler metin (`"Ad <adres>"`, virgülle birden çok) ya da nesne olabilir. `attachments`: yükleme id'leri. `reply_to_message_id` verilirse `In-Reply-To`/`References` başlıklarını sunucu kurar ve posta gidince asıl posta `answered` olur. Gövde düz metindir (`text`); isteğe bağlı `html` alanı da kabul edilir ama v0.1 arayüzü düz metin yazmalıdır.
 
 ### Taslaklar (yalnız yerelde saklanır)
-- `GET /api/drafts` → `{"drafts": [{"id": 1, "updated_at": 1796671690683, "account_id": 1, "to": [...], "subject": "Hediye fikri", "text": "..."}]}` (kaydedilen gövde aynen döner)
+- `GET /api/drafts` → `{"drafts": [{"id": 1, "updated_at": 1796671690683, "account_id": 1, "to": [...], "subject": "Hediye fikri", "text": "..."}]}` (kaydedilen gövde aynen döner; ek olarak `"attachment_files": [{"id": 3, "filename": "rapor.pdf", "size": 48213, "mime": "application/pdf"}]` gelir: `attachments` içindeki yüklemelerin adı/boyutu/türü. Salt okunurdur; kaydederken gönderilmesi gerekmez, gönderilirse yok sayılır)
 - `POST /api/drafts` (yazma gövdesi; her alan isteğe bağlı) → `{"id": 2}`
 - `PUT /api/drafts/:id` (gövdenin tamamı) → `{"id": 2}`
 - `DELETE /api/drafts/:id` → `{"ok": true}`
@@ -350,13 +351,19 @@ Yanıt:
 - Gönderim sonucu `outbox` olayıyla gelir (`sent` ya da `failed`). Gönderilen posta Gönderilenler'e düşer (demo modunda yalnız yerel Gönderilenler'e).
 
 ### Gönderim kuyruğu
-- `GET /api/outbox` → `{"outbox": [{"id": 1, "account_id": 2, "send_at": 1796736490498, "status": "queued", "error": null, "to": [{"name": "", "email": "burak@sirket.example.com"}], "subject": "Haftalık durum özeti"}]}`
+- `GET /api/outbox` → `{"outbox": [{"id": 1, "account_id": 2, "send_at": 1796736490498, "status": "queued", "error": null, "to": [{"name": "", "email": "burak@sirket.example.com"}], "subject": "Haftalık durum özeti", "attachment_files": []}]}`
   `status`: `queued`, `sending`, `failed`. `failed` iken `error` nedeni taşır; arayüz şu üç değeri tanıyıp açıklamalı, diğerlerini (SMTP sunucusunun hata metni) olduğu gibi göstermelidir:
   - `rejected: a@example.net, b@example.net` - **kısmi teslim**: posta diğer alıcılara gitti, sunucu bu adresleri reddetti. Kayıttaki `to` artık yalnız reddedilen alıcılardır; "yeniden dene" yalnız onlara gönderir, vazgeçmek için `DELETE` (taslağa döner).
   - `attachment_missing` - eklerden biri silinmiş; posta hiç gönderilmedi. `DELETE` ile taslağa alıp eki yeniden ekletin.
   - `interrupted` - süreç gönderim sırasında kapandı; posta gitmiş olabilir, yeniden denemeden önce kullanıcıya sorun.
-- `DELETE /api/outbox/:id` - **gönderimi geri al / zamanlamayı iptal et**. Posta taslağa döner: `{"ok": true, "draft_id": 7}`. Gönderilmiş ya da gönderilmekteyse `409 too_late`.
+- `DELETE /api/outbox/:id` - **gönderimi geri al / zamanlamayı iptal et**. Posta taslağa döner: `{"ok": true, "draft_id": 7}` (taslak `GET /api/drafts` içinde `attachment_files` ile birlikte gelir). Gönderilmiş ya da gönderilmekteyse `409 too_late`.
 - `POST /api/outbox/:id/retry` - başarısız gönderimi yeniden dene → `{"ok": true}`
+
+### `GET /api/contacts?q=eli&limit=8` - alıcı önerisi
+Alıcı kutusuna yazarken öneri için. Kullanıcının yazdığı kişiler (ağırlıklı) ve ona yazan gerçek kişiler; sık ve yakın zamanda yazışılan önce. `q` ad ya da adreste geçen metin (büyük/küçük harf duyarsız; boşsa en sık yazışılanlar), `limit` 1-20 (varsayılan 8). Otomatik göndericiler (bülten, bildirim, fatura), onay bekleyen/reddedilmiş göndericiler ve kullanıcının kendi adresleri dönmez.
+```json
+{"contacts": [{"name": "Elif Kaya", "email": "elif@example.net"}]}
+```
 
 ## 10. Erteleme (snooze)
 
@@ -374,8 +381,8 @@ Yanıt:
    "blocked": ["spamci@example.org"]}
   ```
   Bu göndericilerin postaları: `GET /api/threads?box=screener`. `blocked`: reddedilmiş adresler (ayarlarda "reddedilenler" listesi için).
-- `POST /api/screener` - İstek: `{"email": "satis@firsat.example.net", "decision": "accept" | "block"}` → `{"ok": true}`.
-  `accept`: bekleyen postaları gelen kutusuna girer, gönderici bundan sonra doğrudan gelir. `block`: bu göndericinin şimdiki ve gelecekteki postaları gelen kutusuna, `box=all` listesine ve aramaya hiç girmez (silinmez; yalnız `box=folder` klasör görünümünde durur). Reddedilmiş bir adres için sonradan `accept` göndermek reddi geri alır.
+- `POST /api/screener` - İstek: `{"email": "satis@firsat.example.net", "decision": "accept" | "block" | "pending"}` → `{"ok": true}`.
+  `accept`: bekleyen postaları gelen kutusuna girer, gönderici bundan sonra doğrudan gelir. `block`: bu göndericinin şimdiki ve gelecekteki postaları gelen kutusuna, `box=all` listesine ve aramaya hiç girmez (silinmez; yalnız `box=folder` klasör görünümünde durur). Karar göndericinin bütün postalarına uygulanır ve her zaman değiştirilebilir: `accept` ↔ `block` doğrudan geçer; **`pending` kararı geri alır** (gönderici yeniden "Onay bekleyenler"e düşer). "Geri al" bildirimi için karardan sonra aynı adresle `pending` gönderin.
 
 Demo modunda screener açık gelir ve 3 gönderici onay bekler.
 

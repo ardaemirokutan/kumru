@@ -167,3 +167,26 @@ test('kısmi teslim: reddedilen alıcılar bildirilir, yeniden deneme yalnız on
   assert.deepEqual(backend.calls.filter((c) => c[0] === 'send').map((c) => c[2].to), [['ali@example.net', 'yok@example.net', 'veli@example.net'], ['yok@example.net']]);
   assert.equal(listOutbox(app).length, 0);
 });
+
+test('taslak ve kuyruk yanıtları ek bilgisini (ad, boyut, tür) taşır', async () => {
+  const { app } = await makeApp();
+  const up = saveUpload(app, { filename: 'rapor.pdf', mime: 'application/pdf', content: Buffer.from('12345') });
+  const info = [{ id: up.id, filename: 'rapor.pdf', size: 5, mime: 'application/pdf' }];
+  const d = saveDraft(app, null, { account_id: 1, subject: 'Taslak', attachments: [up.id, 999] });
+  assert.deepEqual(listDrafts(app).find((x) => x.id === d.id).attachment_files, info); // silinmiş ek (999) listede yok
+  const q = queueSend(app, { account_id: 1, to: ['ali@example.net'], subject: 'Ekli', text: 'x', attachments: [up.id] });
+  assert.deepEqual(listOutbox(app)[0].attachment_files, info);
+  const c = cancelOutbox(app, q.id);
+  const back = listDrafts(app).find((x) => x.id === c.draft_id);
+  assert.deepEqual([back.attachments, back.attachment_files], [[up.id], info]);
+});
+
+test('yanıt alıntısındaki saat istemcinin saat dilimiyle yazılır', async () => {
+  const { app, add } = await makeApp();
+  const id = await add({ from: 'Elif <elif@example.net>', subject: 'Saat', text: 'x', date: new Date('2026-12-07T18:13:00Z') });
+  assert.match(composePrefill(app, { mode: 'reply', message_id: id, tz: '-180' }).text, /^\n\n2026-12-07 21:13, Elif <elif@example\.net>:/); // UTC+3
+  assert.match(composePrefill(app, { mode: 'reply', message_id: id }).text, /^\n\n2026-12-07 18:13 UTC, Elif/); // dilim verilmezse UTC olduğu yazılır
+  assert.match(composePrefill(app, { mode: 'forward', message_id: id, tz: '300' }).text, /Date: 2026-12-07 13:13\n/);
+  assert.equal(composePrefill(app, { mode: 'reply', message_id: id }).quoted_date, Date.parse('2026-12-07T18:13:00Z'));
+  assert.throws(() => composePrefill(app, { mode: 'reply', message_id: id, tz: 'Europe/Istanbul' }), { code: 'bad_request' });
+});

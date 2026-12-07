@@ -250,3 +250,38 @@ test('abonelikten çık (mailto): gövde sabit, konu sınırlı, geri alma süre
   assert.ok(row.send_at >= t0 + 10000, 'geri alma süresi beklenir');
   assert.deepEqual([r.to, r.subject, r.send_at], ['kurban@example.org', q.subject, row.send_at]); // arayüz ne gideceğini gösterebilsin
 });
+
+test('"yanıt bekliyor": son sözü kullanıcı söylediyse ya da posta yanıtlandıysa etiket kalkar', async () => {
+  const { app, add, msg } = await makeApp();
+  const q = await add({ id: '<q1@example.net>', from: 'Elif <elif@example.net>', subject: 'Soru', text: 'Yarın geliyor musun?', date: new Date(Date.now() - 3600e3) });
+  const tid = msg(q).thread_id;
+  const flag = () => listThreads(app, { box: 'all' }).threads.find((t) => t.id === tid).needs_reply;
+  assert.equal(flag(), true);
+  const mine = await add({ folder: 'sent', from: 'ben@example.com', to: 'elif@example.net', subject: 'Re: Soru', text: 'Evet, geliyorum.', inReplyTo: '<q1@example.net>', references: '<q1@example.net>', date: new Date(Date.now() - 1800e3) });
+  assert.equal(msg(mine).thread_id, tid);
+  assert.equal(flag(), false, 'kullanıcı yanıtladıktan sonra etiket olmamalı');
+  await add({ id: '<q2@example.net>', from: 'Elif <elif@example.net>', subject: 'Re: Soru', text: 'Süper. Saat kaçta?', references: '<q1@example.net>', date: new Date(Date.now() - 600e3) });
+  assert.equal(flag(), true, 'yeni soru gelince geri döner');
+  app.db.prepare("UPDATE messages SET answered = 1 WHERE msgid = '<q2@example.net>'").run(); // başka istemciden yanıtlandı (\\Answered)
+  assert.equal(flag(), false);
+  const stmt = await add({ from: 'Can <can@example.net>', subject: 'Bilgi', text: 'Toplantı saat 3\'te, bilgin olsun.' });
+  assert.equal(listThreads(app, { box: 'all' }).threads.find((t) => t.id === msg(stmt).thread_id).needs_reply, false);
+});
+
+test('screener: kabul geri alınabilir (yeniden onaya düşer); ret, kabul edilmiş postaları da kapsar', async () => {
+  const { app, add, msg } = await makeApp();
+  app.settings.patch({ screener: true, screener_since: 0 });
+  const a = await add({ from: 'yeni@example.org', subject: 'ilk' });
+  screenerDecide(app, { email: 'yeni@example.org', decision: 'accept' });
+  assert.equal(msg(a).screen, null);
+  screenerDecide(app, { email: 'yeni@example.org', decision: 'pending' }); // kabulü geri al
+  assert.equal(msg(a).screen, 'pending');
+  assert.deepEqual(screenerList(app.db).map((s) => s.email), ['yeni@example.org']);
+  assert.equal(msg(await add({ from: 'yeni@example.org', subject: 'ikinci' })).screen, 'pending');
+  screenerDecide(app, { email: 'yeni@example.org', decision: 'accept' });
+  screenerDecide(app, { email: 'yeni@example.org', decision: 'block' }); // kabulden sonra ret
+  assert.equal(msg(a).screen, 'blocked');
+  assert.equal(listThreads(app, { box: 'inbox' }).threads.length, 0);
+  screenerDecide(app, { email: 'yeni@example.org', decision: 'pending' }); // reddi geri al
+  assert.equal(msg(a).screen, 'pending');
+});

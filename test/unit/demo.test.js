@@ -164,6 +164,26 @@ test('AI uçları (sahte sağlayıcı): durum, sınama, özet, taslak, sınıfla
   assert.equal((await s.post('/api/ai/summary', { thread_id: kap.id })).json.error.code, 'ai_not_configured');
 });
 
+test('kişi önerisi: yazışılan adresler, sık yazılan önce, q ile süzme', async () => {
+  const all = (await ok(s.get('/api/contacts'))).contacts;
+  assert.ok(all.length > 0 && all.length <= 8);
+  assert.ok(all.every((c) => typeof c.name === 'string' && /@/.test(c.email) && !/^deniz(\.yilmaz)?@example\.(com|org)$/.test(c.email)), 'kendi adreslerim önerilmez');
+  const e = (await ok(s.get('/api/contacts?q=eli'))).contacts;
+  assert.deepEqual(e[0], { name: 'Elif Kaya', email: 'elif@example.net' });
+  assert.ok(e.every((c) => /eli/i.test(c.name + c.email)));
+  assert.deepEqual((await ok(s.get('/api/contacts?q=SIRKET&limit=2'))).contacts.map((c) => c.email), ['selin@sirket.example.com', 'burak@sirket.example.com']);
+  assert.deepEqual((await ok(s.get('/api/contacts?q=zzzyok'))).contacts, []);
+  assert.ok(!(await ok(s.get('/api/contacts?q=no-reply&limit=20'))).contacts.length, 'otomatik göndericiler önerilmez');
+});
+
+test('HTML\'siz postada html_view alanı null olarak bulunur; demo Önemli sekmesinde etiket seyrek', async () => {
+  const m = (await ok(s.get('/api/threads/6'))).messages[0];
+  assert.ok('html_view' in m && m.html_view === null);
+  const imp = (await ok(s.get('/api/threads?box=inbox&tab=important&limit=100'))).threads;
+  const waiting = imp.filter((t) => t.needs_reply).length;
+  assert.ok(waiting >= 2 && waiting <= imp.length / 2, `${waiting}/${imp.length} konuşma "yanıt bekliyor"`);
+});
+
 test('SSE: değişiklikler canlı olay olarak gelir', async () => {
   const res = await fetch(`${s.base}/api/events`, { headers: { cookie: s.cookie } });
   assert.equal(res.headers.get('content-type'), 'text/event-stream; charset=utf-8');
