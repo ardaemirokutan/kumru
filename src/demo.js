@@ -152,7 +152,7 @@ export async function seedDemo(app, now = Date.now()) {
   // v0.2 örnekleri. Ana döngüden SONRA eklenir ki v0.1 postalarının kimlikleri (belgelerdeki ve testlerdeki) değişmesin.
   const day = (d) => new Date(now + d * 86400e3).toISOString().slice(0, 10).replace(/-/g, '');
   const ICS = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Kumru//Demo//TR', 'METHOD:REQUEST', 'BEGIN:VEVENT', 'UID:demo-toplanti@example.org',
-    `DTSTART:${day(3)}T110000Z`, `DTEND:${day(3)}T120000Z`, 'SUMMARY:Q4 raporu son okuma', 'LOCATION:Toplantı odası 2 (3. kat)',
+    `DTSTART:${day(3)}T110000Z`, `DTEND:${day(3)}T120000Z`, 'SUMMARY:Ürün yol haritası toplantısı', 'LOCATION:Toplantı odası 2 (3. kat)',
     'ORGANIZER;CN=Selin Aydın:mailto:selin@sirket.example.com', 'ATTENDEE;CN=Deniz Yılmaz:mailto:deniz.yilmaz@example.org', 'ATTENDEE;CN=Burak Şen:mailto:burak@sirket.example.com',
     'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
   const EXTRA = [
@@ -160,7 +160,7 @@ export async function seedDemo(app, now = Date.now()) {
     { k: 'sahte', a: 1, h: 30, seen: 1, from: P('PayPal Güvenlik', 'guvenlik@odeme-dogrulama.example.net'), s: 'Hesabınızda olağan dışı işlem',
       t: 'Hesabınız geçici olarak sınırlandırıldı. Sınırlamayı kaldırmak için 24 saat içinde kimliğinizi doğrulayın.',
       hdr: { 'Authentication-Results': 'mx.example.com; spf=fail smtp.mailfrom=odeme-dogrulama.example.net; dkim=none; dmarc=fail header.from=odeme-dogrulama.example.net' } },
-    { k: 'davet', a: 2, h: 20, seen: 1, from: selin, s: 'Davet: Q4 raporu son okuma', t: 'Merhaba,\n\nRaporu birlikte son kez okuyalım. Takvim daveti ekte.\n\nSelin',
+    { k: 'davet', a: 2, h: 20, seen: 1, from: selin, s: 'Davet: Ürün yol haritası toplantısı', t: 'Merhaba,\n\nYol haritasını birlikte gözden geçirelim. Takvim daveti ekte.\n\nSelin',
       att: [{ filename: 'davet.ics', content: ICS, contentType: 'text/calendar; method=REQUEST' }] },
   ];
   for (const m of EXTRA) {

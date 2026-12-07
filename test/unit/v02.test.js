@@ -473,8 +473,8 @@ test('demo kutusu v0.2 özelliklerini kapsar', async () => {
   assert.ok(inbox.filter((t) => t.otp).length <= 3, 'kod yalnız kod postalarında: ' + inbox.filter((t) => t.otp).map((t) => t.subject).join(' | '));
   const view = async (subject) => (await s.get(`/api/threads/${inbox.find((t) => t.subject === subject).id}`)).json.messages[0];
   assert.deepEqual((await view('Hesabınızda olağan dışı işlem')).warning, { level: 'danger', reasons: ['dmarc_fail', 'brand_mismatch'], claimed: 'paypal' });
-  const cal = (await view('Davet: Q4 raporu son okuma')).calendar;
-  assert.deepEqual([cal.summary, cal.location, cal.attendees, cal.start.time, cal.organizer.email], ['Q4 raporu son okuma', 'Toplantı odası 2 (3. kat)', 2, '11:00', 'selin@sirket.example.com']);
+  const cal = (await view('Davet: Ürün yol haritası toplantısı')).calendar;
+  assert.deepEqual([cal.summary, cal.location, cal.attendees, cal.start.time, cal.organizer.email], ['Ürün yol haritası toplantısı', 'Toplantı odası 2 (3. kat)', 2, '11:00', 'selin@sirket.example.com']);
   const warned = [];
   for (const t of inbox) for (const m of (await s.get(`/api/threads/${t.id}`)).json.messages) if (m.warning) warned.push(m.subject);
   assert.deepEqual(warned, ['Hesabınızda olağan dışı işlem'], 'demo kutusunda başka hiçbir posta yanlış alarm vermez');
@@ -491,7 +491,7 @@ test('demo kutusu v0.2 özelliklerini kapsar', async () => {
   const tr = (await s.post('/api/ai/translate', { message_id: (await view('Your verification code')).id, language: 'tr' })).json;
   assert.match(tr.text, /^\[tr\] Your verification code/);
   assert.ok(tr.text.includes('771204'), 'çeviride maskelenen kod geri konur');
-  const eml = await s.get((await view('Davet: Q4 raporu son okuma')).eml_url);
+  const eml = await s.get((await view('Davet: Ürün yol haritası toplantısı')).eml_url);
   assert.equal(eml.status, 200);
   assert.match(eml.text, /davet\.ics/);
   assert.equal((await s.get('/api/accounts')).json.accounts[0].status.state, 'connected');
