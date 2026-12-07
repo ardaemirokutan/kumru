@@ -29,6 +29,8 @@ async function fetchThread(silent) {
     st.data = d; st.error = null;
     if (!st.open.size) { const ms = d.messages; ms.forEach((m, i) => { if (i === ms.length - 1 || !m.seen) st.open.add(m.id); }); }
     if (same) renderBar(); else renderThread();
+    // Uzun konuşmada ilk açık (okunmamış ya da son) postaya in.
+    if (!st.scrolled) { st.scrolled = true; const first = $('.msg.open', reader()); if (first && first.previousElementSibling?.classList.contains('msg')) first.scrollIntoView({ block: 'start' }); }
   } catch (e) {
     if (S.thread !== st) return;
     if (silent && e.status !== 404) return;
@@ -60,7 +62,7 @@ function bar(th) {
   const back = iconBtn('back', t('back'), () => cmd.go({ t: null }), 'back');
   if (!S.narrow) return h('div', { class: 't-bar', role: 'toolbar', 'aria-label': t('thread.actions') }, back, all.filter((a) => !a.narrowOnly).map(btn));
   const main = all.slice(0, 4), rest = all.slice(4);
-  return h('div', { class: 't-bar', role: 'toolbar', 'aria-label': t('thread.actions') }, back, h('span', { class: 't-bar-title' }, ''),
+  return h('div', { class: 't-bar', role: 'toolbar', 'aria-label': t('thread.actions') }, back, h('span', { class: 't-bar-title' }, cmd.boxTitle()),
     h('div', { class: 't-dock' }, main.map((a) => h('button', { type: 'button', class: 'dock-b', onclick: a.fn }, icon(a.icon === 'starFill' ? 'star' : a.icon, 22), h('span', {}, a.label))),
       h('button', { type: 'button', class: 'dock-b', onclick: (e) => menu(e.currentTarget, rest.map((a) => ({ label: a.label, icon: a.icon === 'starFill' ? 'star' : a.icon, fn: a.fn })), { title: t('more') }) }, icon('more', 22), h('span', {}, t('more')))));
 }

@@ -17,7 +17,9 @@ export function fuzzy(query, text) {
     score += 1 + (i === prev + 1 ? 3 : 0) + (i === 0 || s[i - 1] === ' ' ? 2 : 0);
     prev = i; j++;
   }
-  return j === q.length ? score - s.length * 0.01 : 0;
+  if (j < q.length) return 0;
+  const i = s.replace(/\s+/g, '').indexOf(q);   // birebir geçen yazım her zaman öne
+  return score - s.length * 0.01 + (i === 0 ? 80 : i > 0 ? 50 : 0);
 }
 
 function commands() {

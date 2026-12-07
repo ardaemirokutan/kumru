@@ -14,7 +14,9 @@
     "start": "node bin/kumru.js",
     "demo": "node bin/kumru.js --demo",
     "test": "node --test test/unit/*.test.js",
-    "test:imap": "node --test --test-timeout=300000 test/imap/*.test.js"
+    "test:imap": "node --test --test-timeout=300000 test/imap/*.test.js",
+    "test:web": "node test/web/smoke.mjs",
+    "shots": "node test/web/shots.mjs"
   },
   "dependencies": {
     "imapflow": "^2.12.2",

@@ -131,6 +131,7 @@ export function boxTitle(r = S.route) {
   if (r.box === 'folder') return S.folders.find((f) => f.id === r.folder)?.name || t('box.folder');
   return t(`box.${r.box}`);
 }
+cmd.boxTitle = boxTitle;
 function logo(size = 26) { const s = icon('kumru', size); s.classList.add('logo'); return s; }
 
 function renderShell() {
@@ -319,6 +320,7 @@ function screenerRow(s) {
 
 const EMPTY = { inbox: 'inbox', starred: 'star', snoozed: 'clock', screener: 'screener', drafts: 'draft', outbox: 'outbox', sent: 'send', archive: 'archive', spam: 'spam', trash: 'trash', all: 'all', folder: 'folder' };
 function skeleton() { return h('div', { class: 'skel', 'aria-hidden': 'true' }, Array.from({ length: 9 }, () => h('div', { class: 'skel-row' }, h('i', { class: 'sk av' }), h('div', {}, h('i', { class: 'sk l1' }), h('i', { class: 'sk l2' }), h('i', { class: 'sk l3' }))))); }
+let rowCache = new Map();
 function renderRows() {
   const el = $('#list'); if (!el) return;
   const r = S.route, keep = el.scrollTop;
@@ -336,7 +338,16 @@ function renderRows() {
     parts.push(h('p', { class: 'list-note' }, t('screener.note')), S.screener.senders.map(screenerRow));
     if (S.threads.length) parts.push(h('div', { class: 'list-sep' }, t('screener.mails')));
   }
-  if (r.box !== 'outbox') parts.push(S.threads.map(threadRow));
+  if (r.box !== 'outbox') {
+    // Değişmeyen satırın düğümü yeniden kullanılır: canlı yenileme sırasında tıklama ve odak kaybolmasın.
+    const next = new Map(), ctx = `${listKey(r)}|${S.accounts.length}|${lang()}`;
+    parts.push(S.threads.map((th) => {
+      const sig = `${JSON.stringify(th)}|${ctx}|${r.t === th.id}`, old = rowCache.get(th.id);
+      const hit = old && old.sig === sig ? old : { sig, el: threadRow(th) };
+      next.set(th.id, hit); return hit.el;
+    }));
+    rowCache = next;
+  }
   const n = r.box === 'outbox' ? S.outbox.length : S.threads.length + (r.box === 'drafts' ? S.drafts.length : 0) + (r.box === 'screener' ? S.screener.senders.length : 0);
   if (!n) {
     const key = r.q ? 'search' : r.box === 'inbox' ? `inbox` : r.box;
@@ -362,6 +373,7 @@ function olderBtn() {
   return b;
 }
 function markSelected() {
+  rowCache.clear();
   for (const el of $$('#list .row')) { const on = Number(el.dataset.id) === S.route.t; el.classList.toggle('sel', on); $('.row-main', el)?.setAttribute('aria-current', on ? 'true' : 'false'); }
 }
 

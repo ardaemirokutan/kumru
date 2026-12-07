@@ -27,11 +27,16 @@ function dropFromList(ids) {
     cmd.go({ t: S.narrow ? null : next?.id || null }, true);
   } else { S.threads = S.threads.filter((x) => !ids.includes(x.id)); cmd.renderRows(); }
 }
+let inflight = Promise.resolve();   // z'ye erken basılırsa süren işlemin bitmesi beklenir
+let lastToast = null;
 function undoToast(text, token) {
   S.lastUndo = token;
-  toast({ text, action: { label: t('undo'), fn: () => undo(token) }, duration: 8000 });
+  lastToast = toast({ text, action: { label: t('undo'), fn: () => undo(token) }, duration: 8000 });
 }
-export async function undo(token = S.lastUndo) {
+export async function undo(token) {
+  await inflight;
+  token ??= S.lastUndo;
+  lastToast?.close();
   if (!token) { toast({ text: t('undo.none') }); return; }
   if (S.lastUndo === token) S.lastUndo = null;
   try {
@@ -49,7 +54,9 @@ export async function act(action, ids, extra = {}) {
     cmd.renderRows();
   } else if (removesFromView(action)) dropFromList(ids);
   try {
-    const r = await post('/api/actions', { action, thread_ids: ids, ...extra });
+    const req = post('/api/actions', { action, thread_ids: ids, ...extra });
+    inflight = req.catch(() => {});
+    const r = await req;
     if (!quiet) undoToast(t(`done.${action}`, { n: ids.length }), r.undo_token);
     cmd.refreshCounts();
     if (!quiet) cmd.softReload();
@@ -58,7 +65,9 @@ export async function act(action, ids, extra = {}) {
 export async function snooze(ids, until) {
   if (S.route.box === 'inbox' || (until === null && S.route.box === 'snoozed')) dropFromList(ids);
   try {
-    const r = await post('/api/snooze', { thread_ids: ids, until });
+    const req = post('/api/snooze', { thread_ids: ids, until });
+    inflight = req.catch(() => {});
+    const r = await req;
     undoToast(until ? t('done.snooze', { when: fmtWhen(until) }) : t('done.unsnooze'), r.undo_token);
     cmd.softReload();
   } catch (e) { toastErr(errText(e)); cmd.loadList({ silent: true }); }

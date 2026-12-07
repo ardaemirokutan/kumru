@@ -8,6 +8,7 @@ import { toast, toastErr, iconBtn, confirm } from './ui.js';
 
 let C = null;   // açık pencere
 const MAX = 25 * 1024 * 1024;
+const known = new Map();   // yükleme id -> ad/boyut: API yüklemenin bilgisini geri okutmuyor, bu oturumda yüklenenler burada tutulur
 const addrs = (v) => (v || []).map((x) => (typeof x === 'string' ? x : addrText(x))).join(', ');
 // shortcut: tırnak içinde virgül taşıyan adlar bölünür; adres çipleri gelince ayrıştırıcıya geçilir.
 const split = (s) => s.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean);
@@ -22,7 +23,7 @@ cmd.openCompose = async ({ mode, message, draft, ai } = {}) => {
   if (C) await closeCompose();
   let d;
   try {
-    if (draft) d = { ...draft, to: addrs(draft.to), cc: addrs(draft.cc), bcc: addrs(draft.bcc), files: draft.attachment_meta || (draft.attachments || []).map((id) => ({ id, filename: t('compose.file', { id }), size: 0 })) };
+    if (draft) d = { ...draft, to: addrs(draft.to), cc: addrs(draft.cc), bcc: addrs(draft.bcc), files: draft.attachment_meta || (draft.attachments || []).map((id) => known.get(id) || { id, filename: t('compose.file', { id }), size: 0 }) };
     else if (mode) {
       const p = await get(`/api/compose/prefill?${qs({ mode, message_id: message.id })}`);
       d = { account_id: p.account_id, to: addrs(p.to), cc: addrs(p.cc), bcc: addrs(p.bcc), subject: p.subject, text: withSig(p.signature, p.text),
@@ -108,6 +109,7 @@ async function upload(files) {
     try {
       const r = await api('POST', `/api/uploads?${qs({ filename: file.name })}`, file, { raw: true, type: file.type || 'application/octet-stream' });
       Object.assign(item, { id: r.id, size: r.size, busy: false });
+      known.set(r.id, item);
     } catch (e) { c.d.files.splice(c.d.files.indexOf(item), 1); if (C === c) c.f.err.textContent = `${file.name}: ${errText(e)}`; }
     c.uploading--;
     if (C === c) { renderFiles(); touch(); }

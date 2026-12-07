@@ -91,7 +91,7 @@ export function dialog({ title, body, actions = [], cls = '', onClose, closable 
   back.addEventListener('mousedown', (e) => { if (e.target === back && closable) o.close(); });
   box.addEventListener('keydown', (e) => trap(box, e));
   layer().append(back);
-  const f = $('[autofocus]', box) || $('input, textarea, select', box) || $('.dlg-foot .btn.primary', box) || $('button', box);
+  const f = $('[autofocus]', box) || $('[aria-selected="true"]', box) || $('input, textarea, select', box) || $('.dlg-foot .btn.primary', box) || $('button', box);
   f?.focus();
   return o;
 }

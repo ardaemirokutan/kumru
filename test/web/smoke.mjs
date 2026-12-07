@@ -1,0 +1,369 @@
+// Arayüz duman testi: demo sunucu + makinede kurulu Playwright. Çalıştır: node test/web/smoke.mjs
+// Konsol hatası, sayfa hatası, başarısız istek ya da 4xx/5xx yanıt varsa kırmızı olur.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { loadPlaywright, startDemo, ROOT } from './harness.mjs';
+
+const problems = [];
+let failed = 0;
+async function step(name, fn) {
+  const t0 = Date.now();
+  try { await fn(); console.log(`ok   ${name} (${Date.now() - t0} ms)`); }
+  catch (e) {
+    failed++; console.log(`FAIL ${name}\n     ${String(e.message).split('\n').join('\n     ')}`);
+    // Hata anının görüntüsü: neyin eksik olduğunu görmek için.
+    const shot = path.join(os.tmpdir(), `kumru-smoke-fail-${failed}.png`);
+    try { await globalThis.activePage?.screenshot({ path: shot }); console.log(`     görüntü: ${shot}`); } catch { /* sayfa yok */ }
+    // Sonraki adımlar yarım kalan pencereye takılmasın.
+    try { await globalThis.activePage?.reload(); await globalThis.activePage?.waitForSelector('#list'); } catch { /* sayfa yok */ }
+  }
+}
+function watch(page, tag) {
+  page.on('console', (m) => { if (m.type() === 'error') problems.push(`[${tag}] konsol: ${m.text()}`); });
+  page.on('pageerror', (e) => problems.push(`[${tag}] sayfa hatası: ${e.message}`));
+  page.on('requestfailed', (r) => { if (!r.url().endsWith('/api/events')) problems.push(`[${tag}] istek başarısız: ${r.method()} ${r.url()} ${r.failure()?.errorText}`); });
+  page.on('response', (r) => { if (r.status() >= 400) problems.push(`[${tag}] HTTP ${r.status()}: ${r.request().method()} ${r.url()}`); });
+}
+
+// ---- statik denetimler (tarayıcı gerekmez) ----
+await step('sözlük: kullanılan her anahtar iki dilde var', async () => {
+  const { D } = await import(path.join(ROOT, 'web/js/i18n.js'));
+  const src = fs.readdirSync(path.join(ROOT, 'web/js')).map((f) => fs.readFileSync(path.join(ROOT, 'web/js', f), 'utf8')).join('\n');
+  const used = new Set([...src.matchAll(/\bt\('([a-z_][\w.]*)'/g)].map((m) => m[1]));
+  assert.deepEqual([...used].filter((k) => !D[k]), [], 'sözlükte eksik anahtar');
+  assert.deepEqual(Object.entries(D).filter(([, v]) => v.length !== 2 || !v[0] || !v[1]).map(([k]) => k), [], 'çevirisi eksik anahtar');
+});
+await step('güvenlik: innerHTML yalnız simge dosyasında, dış adres yok', async () => {
+  for (const f of fs.readdirSync(path.join(ROOT, 'web/js'))) {
+    const s = fs.readFileSync(path.join(ROOT, 'web/js', f), 'utf8');
+    if (f !== 'icons.js') assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write/.test(s), `${f} içinde HTML basımı var`);
+    assert.ok(!/\beval\(|new Function\(/.test(s), `${f} içinde eval var`);
+  }
+  for (const f of ['index.html', 'css/app.css', 'css/tokens.css']) {
+    const s = fs.readFileSync(path.join(ROOT, 'web', f), 'utf8');
+    assert.ok(!/(src|href)="https?:|url\(\s*['"]?https?:|@import/.test(s), `${f} dış kaynak yüklüyor`);
+    assert.ok(!/<script(?![^>]*\bsrc=)/.test(s), `${f} içinde satır içi script var`);
+  }
+});
+
+const { chromium } = loadPlaywright();
+const demo = await startDemo();
+const browser = await chromium.launch();
+const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'tr-TR' });
+ctx.setDefaultTimeout(8000);
+const page = await ctx.newPage();
+watch(page, '1440');
+globalThis.activePage = page;
+const rowBySubject = (p, text) => p.locator('#list .row', { has: p.locator('.row-sub', { hasText: text }) });
+const toastAction = (p) => p.locator('#toasts .toast-act').last();
+
+try {
+  await step('giriş: açılış anahtarı, hash silinir, çerez kalıcı', async () => {
+    await page.goto(demo.url);
+    await page.waitForSelector('#list .row');
+    assert.ok(!page.url().includes('key='), 'anahtar adres çubuğunda kaldı');
+    await page.reload();
+    await page.waitForSelector('#list .row');
+  });
+
+  await step('liste: sekmeler ve sayılar', async () => {
+    assert.ok(await page.locator('#list .row').count() >= 5, 'Önemli sekmesinde en az 5 konuşma');
+    assert.equal(await page.locator('#tabs .tab').count(), 5);
+    await page.locator('#tabs .tab', { hasText: 'Fatura' }).click();
+    await rowBySubject(page, 'Kasım ayı faturanız').waitFor();
+    await page.locator('#tabs .tab', { hasText: 'Önemli' }).click();
+    await rowBySubject(page, 'Q4 raporu').waitFor();
+  });
+
+  await step('konuşma: HTML posta sandbox iframe içinde, uzak görseller kapalı', async () => {
+    await page.locator('#tabs .tab', { hasText: 'Bülten' }).click();
+    await rowBySubject(page, 'yerel yapay zekâ').locator('.row-main').click();
+    const frame = page.locator('.msg.open iframe.msg-frame');
+    await frame.waitFor();
+    assert.equal(await frame.getAttribute('sandbox'), 'allow-popups allow-popups-to-escape-sandbox');
+    assert.equal(await frame.getAttribute('referrerpolicy'), 'no-referrer');
+    assert.ok((await frame.getAttribute('srcdoc')).includes('Content-Security-Policy'), 'srcdoc sunucunun html_view belgesi olmalı');
+    await page.locator('.msg.open .note button', { hasText: 'Görselleri göster' }).click();
+    await page.locator('.msg.open .note', { hasText: 'Kumru üzerinden' }).waitFor();
+    assert.ok((await page.locator('.msg.open iframe.msg-frame').getAttribute('srcdoc')).includes('/img?u='), 'görseller vekil adresiyle gelmeli');
+    await page.locator('#tabs .tab', { hasText: 'Önemli' }).click();
+  });
+
+  await step('arşivle + geri al', async () => {
+    const row = rowBySubject(page, 'Bayram planı');
+    await row.locator('.row-main').click();
+    await page.locator('.t-subject', { hasText: 'Bayram planı' }).waitFor();
+    await page.keyboard.press('e');
+    await row.waitFor({ state: 'detached' });
+    await toastAction(page).click();
+    await row.waitFor();
+  });
+
+  await step('yanıt yaz, gönder, geri al; sonra gerçekten gönder', async () => {
+    await rowBySubject(page, 'Cumartesi kahvaltı').locator('.row-main').click();
+    await page.locator('.t-subject', { hasText: 'Cumartesi kahvaltı' }).waitFor();
+    await page.locator('.reply-bar .btn', { hasText: 'Yanıtla' }).click();
+    const body = page.locator('.compose .c-text');
+    await body.waitFor();
+    assert.match(await page.locator('#c-to').inputValue(), /elif@example\.net/);
+    await body.pressSequentially('Olur, saat 10 uygun.');
+    await page.locator('.compose .c-status', { hasText: 'Taslak kaydedildi' }).waitFor({ timeout: 6000 });
+    await page.locator('.compose .c-foot .btn.primary').click();
+    await page.locator('.compose').waitFor({ state: 'detached' });
+    await page.locator('#toasts .toast', { hasText: 'Gönderiliyor' }).waitFor();
+    await toastAction(page).click();
+    await page.locator('.compose .c-text').waitFor();
+    assert.match(await page.locator('.compose .c-text').inputValue(), /Olur, saat 10 uygun\./, 'geri alınan posta taslak olarak açılmalı');
+    await page.evaluate(() => fetch('/api/settings', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ undo_send_seconds: 1 }) }));
+    await page.locator('.compose .c-text').press('Control+Enter');
+    await page.locator('#toasts .toast', { hasText: 'Gönderildi' }).waitFor({ timeout: 8000 });
+    await page.evaluate(() => fetch('/api/settings', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ undo_send_seconds: 10 }) }));
+  });
+
+  await step('arama', async () => {
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('/');
+    await page.locator('#q').fill('fatura has:attachment');
+    await page.locator('.list-title', { hasText: 'Arama sonuçları' }).waitFor();
+    await rowBySubject(page, 'Faturanız hazır').waitFor();
+    await page.locator('#q').fill('');
+    await page.locator('.list-title', { hasText: 'Gelen Kutusu' }).waitFor();
+  });
+
+  await step('erteleme + ertelenenler kutusu + geri al', async () => {
+    const row = rowBySubject(page, 'Intro call');
+    await row.waitFor();
+    await row.hover();
+    await row.locator('.row-quick button[aria-label="Ertele"]').click();
+    await page.locator('.menu .mi', { hasText: 'Yarın sabah' }).click();
+    await row.waitFor({ state: 'detached' });
+    await page.locator('#side .nav-i', { hasText: 'Ertelenenler' }).click();
+    await rowBySubject(page, 'Intro call').waitFor();
+    await page.locator('#side .nav-i', { hasText: 'Gelen Kutusu' }).click();
+    await page.keyboard.press('z');
+    await rowBySubject(page, 'Intro call').waitFor();
+  });
+
+  await step('AI: konuşma özeti düz metin olarak', async () => {
+    await rowBySubject(page, 'Kapadokya').locator('.row-main').click();
+    await page.locator('#sum-btn').click();
+    await page.locator('.sum li').first().waitFor();
+    assert.ok(await page.locator('.sum li').count() >= 1);
+    assert.equal(await page.locator('.sum a, .sum img').count(), 0, 'özet içinde bağlantı/görsel işlenmemeli');
+  });
+
+  await step('komut paleti: bulanık arama ve çalıştırma', async () => {
+    await page.keyboard.press('Control+k');
+    await page.locator('.pal-i').fill('ayrl gnl');
+    assert.match(await page.locator('.pal-it.on').innerText(), /Ayarlar: Genel/);
+    await page.keyboard.press('Enter');
+    await page.locator('.dlg.settings').waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('.dlg.settings').waitFor({ state: 'detached' });
+    await page.keyboard.press('?');
+    await page.locator('.dlg.help').waitFor();
+    await page.keyboard.press('Escape');
+  });
+
+  const palette = async (text) => { await page.keyboard.press('Control+k'); await page.locator('.pal-i').fill(text); await page.keyboard.press('Enter'); };
+  const side = (text) => page.locator('#side .nav-i', { hasText: text });
+
+  await step('taslaklar ve giden kutusu: taslağı aç, zamanlanmış gönderimi iptal et', async () => {
+    await side('Taslaklar').click();
+    await rowBySubject(page, 'Hediye fikri').locator('.row-main').click();
+    assert.match(await page.locator('.compose .c-text').inputValue(), /kulaklık/);
+    await page.locator('.compose .c-head .ib').click();
+    await page.locator('.compose').waitFor({ state: 'detached' });
+    await side('Giden kutusu').click();
+    const out = rowBySubject(page, 'Haftalık durum özeti');
+    await out.locator('.btn', { hasText: 'taslağa al' }).click();
+    await page.locator('.compose .c-text').waitFor();
+    assert.match(await page.locator('#c-to').inputValue(), /burak@/, 'iptal edilen postanın alıcısı taslakta durmalı');
+    await page.locator('.compose .c-foot [aria-label="Taslağı sil"]').click();
+    await page.locator('.dlg.small .btn.danger').click();
+    await page.locator('.compose').waitFor({ state: 'detached' });
+  });
+
+  await step('screener: reddet + geri al, kabul et', async () => {
+    await side('Onay bekleyenler').click();
+    const senders = page.locator('#list .row.static');
+    await senders.first().waitFor();
+    assert.equal(await senders.count(), 3);
+    await senders.first().locator('.btn', { hasText: 'Reddet' }).click();
+    await page.waitForFunction(() => document.querySelectorAll('#list .row.static').length === 2);
+    await toastAction(page).click();
+    await page.locator('#toasts .toast', { hasText: 'Geri alındı' }).waitFor();
+    await senders.first().locator('.btn', { hasText: 'Kabul et' }).click();
+    await page.locator('#toasts .toast', { hasText: 'kabul edildi' }).waitFor();
+  });
+
+  await step('abonelikten çık: önce onay sorar', async () => {
+    await side('Gelen Kutusu').click();
+    await page.locator('#tabs .tab', { hasText: 'Bülten' }).click();
+    await rowBySubject(page, 'yerel yapay zekâ').locator('.row-main').click();
+    await page.locator('.msg-list .linkb').click();
+    await page.locator('.dlg.small').waitFor();
+    await page.locator('.dlg.small .btn', { hasText: 'Vazgeç' }).click();
+    await page.locator('.msg-list .linkb').click();
+    await page.locator('.dlg.small .btn.primary').click();
+    await page.locator('#toasts .toast').last().waitFor();
+    await page.locator('#tabs .tab', { hasText: 'Önemli' }).click();
+  });
+
+  await step('yıldız, sekme değiştir + geri al, klasöre taşı + geri al', async () => {
+    const row = rowBySubject(page, 'Toplantı notları');
+    await row.locator('.row-main').click();
+    await page.locator('.t-subject', { hasText: 'Toplantı notları' }).waitFor();
+    await page.keyboard.press('s');
+    await page.locator('.t-bar .ib.on').waitFor();
+    await page.keyboard.press('s');
+    await page.locator('.t-bar .ib.on').waitFor({ state: 'detached' });
+    await page.locator('.t-chips .chip.btnlike').first().click();
+    await page.locator('.menu .mi', { hasText: 'Diğer' }).click();
+    await row.waitFor({ state: 'detached' });
+    await toastAction(page).click();
+    await row.waitFor();
+    await page.locator('.t-bar [aria-label="Klasöre taşı"]').click();
+    await page.locator('.menu .mi', { hasText: 'Arşiv' }).click();
+    await row.waitFor({ state: 'detached' });
+    await page.keyboard.press('z');
+    await row.waitFor();
+  });
+
+  await step('yeni posta: ek yükle, sonra gönder, zamanlamayı geri al', async () => {
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('c');
+    await page.locator('#c-to').fill('can@example.net');
+    await page.locator('.compose input.c-inp').last().fill('Deneme eki');
+    await page.locator('.compose .c-text').fill('Ekte.');
+    await page.locator('.compose input[type=file]').setInputFiles({ name: 'not.txt', mimeType: 'text/plain', buffer: Buffer.from('merhaba') });
+    await page.locator('.c-files .file:not(.busy)', { hasText: 'not.txt' }).waitFor();
+    await page.locator('.compose .c-foot [aria-label="Sonra gönder"]').click();
+    await page.locator('.menu .mi', { hasText: 'Yarın sabah' }).click();
+    await page.locator('#toasts .toast', { hasText: 'zamanlandı' }).waitFor();
+    await toastAction(page).click();
+    await page.locator('.c-files .file', { hasText: 'not.txt' }).waitFor();
+    await page.locator('.compose .c-foot [aria-label="Taslağı sil"]').click();
+    await page.locator('.dlg.small .btn.danger').click();
+    await page.locator('.compose').waitFor({ state: 'detached' });
+  });
+
+  await step('ilet: özgün ekler yazma penceresine gelir', async () => {
+    await rowBySubject(page, 'Geçen haftaki fotoğraflar').locator('.row-main').click();
+    await page.locator('.files a.file').first().waitFor();
+    assert.match(await page.locator('.files a.file').first().getAttribute('href'), /^\/api\/attachments\/\d+$/);
+    await page.keyboard.press('f');
+    await page.locator('.c-files .file').first().waitFor();
+    assert.match(await page.locator('.compose input.c-inp').last().inputValue(), /^(Fwd|İlt|FW)/i);
+    await page.locator('.compose .c-foot [aria-label="Taslağı sil"]').click();
+    await page.locator('.dlg.small .btn.danger').click();
+    await page.locator('.compose').waitFor({ state: 'detached' });
+  });
+
+  await step('ayarlar: tema ve dil; AI kapanınca AI düğmeleri kaybolur', async () => {
+    await palette('Ayarlar: Genel');
+    await page.locator('.seg label', { hasText: 'Koyu' }).click();
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+    await page.locator('.seg label', { hasText: 'Sisteme göre' }).first().click();
+    await page.locator('.seg label', { hasText: 'English' }).click();
+    await page.locator('#side .nav-i.on', { hasText: 'Inbox' }).waitFor();
+    await page.locator('.seg label', { hasText: 'Türkçe' }).click();
+    await page.locator('#side .nav-i.on', { hasText: 'Gelen Kutusu' }).waitFor();
+    await page.locator('.set-tab', { hasText: 'Yapay zekâ' }).click();
+    await page.locator('.set-pane select').selectOption('');
+    await page.locator('.set-pane .btn.primary').click();
+    await side('Gelen kutuna sor').waitFor({ state: 'detached' });
+    await page.keyboard.press('Escape');
+    await page.locator('.t-subject').waitFor();
+    assert.equal(await page.locator('#sum-btn, .ai-row').count(), 0, 'AI kapalıyken AI düğmesi görünmemeli');
+    await page.evaluate(() => fetch('/api/settings', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ai_provider: 'mock' }) }));
+    await side('Gelen kutuna sor').waitFor();
+  });
+
+  await step('AI: gelen kutuna sor, kaynak postaya git', async () => {
+    await side('Gelen kutuna sor').click();
+    await page.locator('.dlg.ask .inp').fill('Elektrik faturası ne kadar?');
+    await page.keyboard.press('Enter');
+    await page.locator('.ask-a').waitFor();
+    await page.locator('.src-i').first().click();
+    await page.locator('.dlg.ask').waitFor({ state: 'detached' });
+    await page.locator('.t-subject').waitFor();
+  });
+
+  await step('AI: taslak yanıt düzenleme kutusuna düşer, gönderilmez', async () => {
+    await side('Gelen Kutusu').click();
+    await rowBySubject(page, 'Bayram planı').locator('.row-main').click();
+    await page.locator('.ai-row.in-thread .chip', { hasText: 'Sonra dönerim' }).click();
+    await page.locator('.compose .c-status', { hasText: 'Taslak eklendi' }).waitFor();
+    assert.ok((await page.locator('.compose .c-text').inputValue()).trim().length > 10);
+    await page.locator('.compose .c-foot [aria-label="Taslağı sil"]').click();
+    await page.locator('.dlg.small .btn.danger').click();
+    await page.locator('.compose').waitFor({ state: 'detached' });
+  });
+
+  await step('kural: düz dille yaz, önizle, onayla; ayarlardan sil', async () => {
+    await palette('Yeni kural');
+    await page.locator('.dlg.rule .inp').first().fill("Sepetim'den gelenleri Fatura'ya koy");
+    await page.keyboard.press('Enter');
+    await page.locator('.rule-card').waitFor();
+    await page.locator('.dlg.rule .dlg-foot .btn.primary').click();
+    await page.locator('#toasts .toast', { hasText: 'Kural kaydedildi' }).waitFor();
+    await palette('Ayarlar: Gelen kutusu');
+    await page.locator('.set-pane ul.plain .btn', { hasText: 'Sil' }).click();
+    await page.locator('.set-pane', { hasText: 'Henüz kural yok' }).waitFor();
+    await page.keyboard.press('Escape');
+  });
+
+  await step('hesap ekleme sihirbazı: sağlayıcı, adımlar, Outlook uyarısı; hesabı kaldır', async () => {
+    await palette('Hesap ekle');
+    await page.locator('.prov').first().waitFor();
+    assert.equal(await page.locator('.prov').count(), 5);
+    assert.match(await page.locator('.wiz .note.warn').innerText(), /Outlook/);
+    await page.locator('.prov', { hasText: 'Gmail' }).click();
+    assert.ok(await page.locator('.wiz-help ol li').count() >= 3, 'uygulama şifresi adımları');
+    await page.locator('.wiz input[type=email]').fill('yeni@example.com');
+    await page.locator('.wiz input[type=password]').fill('abcd efgh ijkl mnop');
+    await page.locator('.wiz .btn.primary').click();
+    await page.locator('.wiz .empty .btn.primary').click();
+    await side('yeni@example.com').waitFor();
+    await palette('Ayarlar: Hesaplar');
+    await page.locator('.acc', { hasText: 'yeni@example.com' }).locator('.danger-o').click();
+    await page.locator('.dlg.small .btn.danger').click();
+    await side('yeni@example.com').waitFor({ state: 'detached' });
+    await page.keyboard.press('Escape');
+  });
+
+  await step('390 px: tek sütun, konuşma, alt eylem çubuğu, taşma yok', async () => {
+    const m = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'tr-TR', hasTouch: true, isMobile: true, storageState: await ctx.storageState() });
+    m.setDefaultTimeout(8000);
+    const mp = await m.newPage();
+    watch(mp, '390');
+    await mp.goto(demo.origin);
+    await mp.waitForSelector('#list .row');
+    const overflow = () => mp.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    assert.ok(await overflow() <= 0, 'liste yatay taşıyor');
+    assert.ok(!await mp.locator('#reader').isVisible(), 'telefonda okuma bölmesi başta gizli olmalı');
+    assert.ok(!await mp.locator('#side').isVisible() || (await mp.locator('#side').boundingBox()).x < 0, 'kenar çubuğu çekmecede olmalı');
+    await rowBySubject(mp, 'Q4 raporu').locator('.row-main').tap();
+    await mp.locator('.t-dock').waitFor();
+    assert.ok(await mp.locator('#reader').isVisible());
+    assert.ok(await overflow() <= 0, 'konuşma yatay taşıyor');
+    const small = await mp.evaluate(() => [...document.querySelectorAll('#reader button, #reader a')].filter((e) => e.offsetParent).map((e) => { const r = e.getBoundingClientRect(); return { t: e.getAttribute('aria-label') || e.textContent.trim().slice(0, 20), w: r.width, h: r.height }; }).filter((x) => x.h < 43.5 && !(x.w === 0)));
+    assert.deepEqual(small, [], 'dokunma hedefi 44 px altında');
+    await mp.locator('.t-bar .back').tap();
+    await mp.locator('#reader').waitFor({ state: 'hidden' });
+    await mp.locator('.fab').tap();
+    await mp.locator('.compose').waitFor();
+    assert.ok(await overflow() <= 0, 'yazma penceresi yatay taşıyor');
+    await m.close();
+  });
+} finally {
+  await browser.close();
+  await demo.stop();
+}
+
+if (problems.length) { failed++; console.log(`FAIL tarayıcı hataları (${problems.length}):\n     ${[...new Set(problems)].join('\n     ')}`); }
+console.log(failed ? `\nKIRMIZI: ${failed} adım başarısız` : '\nYEŞİL: tüm arayüz adımları geçti');
+process.exit(failed ? 1 : 0);

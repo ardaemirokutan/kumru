@@ -1,4 +1,4 @@
-// Küçük DOM yardımcıları. Metin her zaman metin düğümü olarak eklenir (innerHTML yok).
+// Küçük DOM yardımcıları. Metin her zaman metin düğümü olarak eklenir; HTML olarak basılmaz.
 export function h(tag, props, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(props || {})) {
@@ -14,11 +14,7 @@ export function h(tag, props, ...kids) {
   return el;
 }
 export function add(el, ...kids) {
-  for (const k of [].concat(kids)) {
-    if (k == null || k === false) continue;
-    if (Array.isArray(k)) add(el, k);
-    else el.append(k.nodeType ? k : document.createTextNode(String(k)));
-  }
+  for (const k of kids.flat(Infinity)) if (k != null && k !== false) el.append(k.nodeType ? k : document.createTextNode(String(k)));
   return el;
 }
 export const clear = (el, ...kids) => { el.replaceChildren(); return add(el, kids); };
