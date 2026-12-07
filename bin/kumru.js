@@ -16,6 +16,7 @@ Kullanım: kumru [seçenekler]
   --data <klasör>      Veri klasörü (varsayılan ~/.kumru)
   --no-open            Tarayıcıyı kendiliğinden açma
   --set-password       Ağdan giriş parolasını belirle ve çık
+                       (demo bellekte çalışır; ağdan açılan demoda parola KUMRU_DEMO_PASSWORD ortam değişkeninden okunur)
   --help               Bu yardım`;
 
 const [major, minor] = process.versions.node.split('.').map(Number);
@@ -51,6 +52,9 @@ if (args['set-password']) {
   await app.close();
   process.exit(0);
 }
+
+// Demo bellekte çalıştığı için --set-password kalıcı olmaz; barındırılan demo parolasını ortamdan alır.
+if (args.demo && process.env.KUMRU_DEMO_PASSWORD) app.settings.setPasswordHash(hashPassword(process.env.KUMRU_DEMO_PASSWORD));
 
 if (!isLoopbackHost(args.host) && !app.settings.passwordHash()) {
   console.error('Güvenlik: 127.0.0.1 dışında dinlemek için önce parola belirleyin: kumru --set-password');
