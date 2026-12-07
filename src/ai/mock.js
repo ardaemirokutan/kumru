@@ -39,5 +39,18 @@ export function mockComplete({ task, input }) {
     const match = sender ? { from_domain: sender.email.split('@')[1] } : { subject_contains: (input.text.match(/"([^"]+)"/)?.[1] || input.text.split(/\s+/)[0]) };
     return JSON.stringify({ match, category });
   }
+  if (task === 'today') {
+    return JSON.stringify({ items: input.candidates.slice(0, 8).map((c) => ({ n: c.n, kind: c.waiting ? 'waiting' : /\b\d{1,2}[./]\d{1,2}\b|yarın|tomorrow|cuma|friday|son tarih|deadline/i.test(c.text) ? 'date' : 'important',
+      text: `${c.from_name || c.from_email}: ${firstSentence(c.text) || c.subject}` })) });
+  }
+  if (task === 'rewrite') {
+    const t = input.text;
+    if (input.mode === 'shorten') return firstSentence(t) || t.slice(0, 120);
+    if (input.mode === 'formal') return tr(t) ? `Sayın ilgili,\n\n${t}\n\nSaygılarımla` : `Dear Sir or Madam,\n\n${t}\n\nYours sincerely`;
+    if (input.mode === 'friendly') return tr(t) ? `Selam!\n\n${t}\n\nSevgiler` : `Hi there!\n\n${t}\n\nCheers`;
+    if (input.mode === 'fix') return t.replace(/[ \t]{2,}/g, ' ').replace(/\s+([.,!?])/g, '$1').replace(/(^|[.!?]\s+)(\p{Ll})/gu, (_, a, b) => a + b.toLocaleUpperCase('tr'));
+    return `[${input.language}] ${t}`; // translate
+  }
+  if (task === 'translate') return `[${input.language}] ${input.subject}\n\n${input.text}`;
   throw new Error(`bilinmeyen görev: ${task}`);
 }

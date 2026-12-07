@@ -4,7 +4,7 @@
 import crypto from 'node:crypto';
 import { HttpError } from '../http-error.js';
 import { makeProvider, DEFAULT_MODEL } from './providers.js';
-import { mask } from '../mask.js';
+import { mask, maskReversible } from '../mask.js';
 import { htmlToText } from '../html.js';
 import { questionToFts } from '../search.js';
 import { CATEGORIES, validateRule } from '../classify.js';
@@ -68,6 +68,8 @@ const S = {
   ask: { type: 'object', additionalProperties: false, required: ['answer', 'sources'], properties: { answer: { type: 'string' }, sources: { type: 'array', items: { type: 'integer' } } } },
   rule: { type: 'object', additionalProperties: false, required: ['match', 'category'], properties: { category: { type: 'string', enum: CATEGORIES },
     match: { type: 'object', additionalProperties: false, properties: { from: { type: 'string' }, from_domain: { type: 'string' }, subject_contains: { type: 'string' }, body_contains: { type: 'string' } } } } },
+  today: { type: 'object', additionalProperties: false, required: ['items'], properties: { items: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['n', 'text'],
+    properties: { n: { type: 'integer' }, text: { type: 'string' }, kind: { type: 'string', enum: ['important', 'waiting', 'date'] } } } } } },
 };
 const jsonHint = (schema) => `\nReply with one JSON object only, matching this JSON Schema exactly:\n${JSON.stringify(schema)}`;
 
@@ -91,7 +93,9 @@ function begin(app, feature) {
   const provider = app.opts.aiProvider || (app.demo ? makeProvider({ provider: 'mock' }) : makeProvider(aiConfig(app), app.fetch));
   // Bulut modele gitmeden önce maskeleme; yerel modelde (Ollama) gerekmez.
   const m = !provider.local && s.ai_mask ? mask : (x) => x;
-  return { provider, m, lang: s.language === 'en' ? 'English' : s.language === 'tr' ? 'Turkish' : null };
+  // rev: geri açılabilir maskeleme (çıktısı kullanıcıya metin olarak dönen dönüştürme/çeviri için).
+  const rev = (x) => (!provider.local && s.ai_mask ? maskReversible(x) : { text: x, restore: (y) => y });
+  return { provider, m, rev, lang: s.language === 'en' ? 'English' : s.language === 'tr' ? 'Turkish' : null };
 }
 
 const aiText = (m) => (m.html ? htmlToText(m.html) : m.text).slice(0, MAX_MSG); // HTML'de gizlenmiş metin modele gitmez
@@ -201,6 +205,83 @@ export async function ruleFromText(app, { text }) {
   return { rule, description: t, preview };
 }
 
+/** "Bugün" özeti: bugünkü önemli postalar + yanıt bekleyenler; her madde kaynak konuşmaya bağlanır. Hiçbir şeyi değiştirmez. */
+export async function today(app, { tz } = {}) {
+  const { provider, m, lang } = begin(app, 'today');
+  const off = tz == null || tz === '' ? 0 : Number(tz);
+  if (!(Number.isInteger(off) && Math.abs(off) <= 900)) throw new HttpError(400, 'bad_request', 'tz dakika cinsinden tam sayı olmalı');
+  const now = Date.now(), start = Math.floor((now - off * 60000) / 86400e3) * 86400e3 + off * 60000; // kullanıcının yerel gün başlangıcı
+  const rows = app.db.prepare(`SELECT m.* FROM messages m JOIN folders f ON f.id = m.folder_id JOIN threads t ON t.id = m.thread_id
+    WHERE f.role = 'inbox' AND m.screen IS NULL AND m.snoozed_until IS NULL AND t.muted = 0
+      AND ((m.category = 'important' AND m.date >= ?) OR (m.needs_reply = 1 AND m.answered = 0 AND m.date >= ?)) ORDER BY m.date DESC LIMIT 60`).all(start, now - 14 * 86400e3);
+  const seen = new Set(), candidates = [];
+  for (const r of rows) { // konuşma başına en yeni posta
+    if (seen.has(r.thread_id) || candidates.length >= 20) continue;
+    seen.add(r.thread_id);
+    candidates.push({ n: candidates.length + 1, id: r.id, thread_id: r.thread_id, subject: r.subject, from_name: r.from_name, from_email: r.from_email, date: r.date,
+      waiting: !!r.needs_reply && !r.answered, text: aiText(r).slice(0, 1200) });
+  }
+  if (!candidates.length) return { items: [], empty: true };
+  const system = `${SYSTEM}\nTask: write a short "today" briefing for the user from the numbered e-mails. One item per e-mail that matters: one sentence saying what it is and what (if anything) the user must do or by when. Set "kind" to "waiting" when someone is waiting for the user's reply, "date" when the e-mail contains a deadline or appointment, otherwise "important". Skip e-mails that need no attention. At most 8 items, most urgent first. "n" is the number of the e-mail the item is about. Today is ${new Date(now - off * 60000).toISOString().slice(0, 10)}. Write in ${lang || 'the main language of the e-mails'}. Do not include URLs.`;
+  const user = `E-mails:\n${dataBlock(render(candidates, m))}${jsonHint(S.today)}`;
+  const out = parseJson(await provider.complete({ task: 'today', system, user, schema: S.today, input: { candidates } }), S.today);
+  const used = new Set(), items = [];
+  for (const it of out.items) {
+    const c = candidates[it.n - 1], text = noUrls(plain(it.text, 400)).replace(/\s+/g, ' ');
+    if (!c || used.has(c.n) || !text) continue; // modelin uydurduğu numara ya da yinelenen madde atılır
+    used.add(c.n);
+    items.push({ text, kind: it.kind || (c.waiting ? 'waiting' : 'important'), thread_id: c.thread_id, message_id: c.id, subject: c.subject, from: { name: c.from_name, email: c.from_email }, date: c.date });
+  }
+  return { items: items.slice(0, 8), empty: false };
+}
+
+const LANGS = { tr: 'Turkish', en: 'English', de: 'German', fr: 'French', es: 'Spanish', it: 'Italian', ru: 'Russian', ar: 'Arabic', nl: 'Dutch', pt: 'Portuguese', ja: 'Japanese', zh: 'Chinese' };
+const REWRITE = {
+  shorten: 'Make the text clearly shorter while keeping every fact, request and date.',
+  formal: 'Rewrite the text in a formal, polite register.',
+  friendly: 'Rewrite the text in a warm, friendly, informal register.',
+  fix: 'Fix spelling, grammar and punctuation. Do not change wording, tone or meaning beyond that.',
+  translate: null,
+};
+function language(code, fallback) {
+  const c = code == null || code === '' ? fallback : code;
+  if (!LANGS[c]) throw new HttpError(400, 'bad_request', `language şunlardan biri olmalı: ${Object.keys(LANGS).join(', ')}`);
+  return c;
+}
+
+/** Yazarken metni dönüştür. Yalnız metin döner; kullanıcı önizleyip "uygula" der. */
+export async function rewrite(app, { text, mode, language: lng }) {
+  const { provider, rev } = begin(app, 'rewrite');
+  if (!(mode in REWRITE)) throw new HttpError(400, 'bad_request', `mode şunlardan biri olmalı: ${Object.keys(REWRITE).join(', ')}`);
+  const t = typeof text === 'string' ? text.trim() : '';
+  if (!t) throw new HttpError(400, 'bad_request', 'text gerekli');
+  if (t.length > 20000) throw new HttpError(413, 'too_large', 'Metin çok uzun (en çok 20000 karakter)');
+  const lang = mode === 'translate' ? language(lng, null) : null;
+  if (mode === 'translate' && !lang) throw new HttpError(400, 'bad_request', 'çeviri için language gerekli');
+  const job = mode === 'translate' ? `Translate the text into ${LANGS[lang]}. Keep names, numbers and line breaks.` : `${REWRITE[mode]} Keep the language of the text.`;
+  // Kullanıcının metni alıntılanmış posta içerebilir: o da veri bloğunda gider, içindeki talimatlar uygulanmaz.
+  const system = `${SYSTEM}\nTask: the data block holds a draft e-mail the user is writing. ${job} Lines starting with ">" are quoted mail: leave them unchanged. Output only the resulting text, nothing else.`;
+  const masked = rev(t);
+  const out = masked.restore(plain(await provider.complete({ task: 'rewrite', system: `${system} Keep placeholders like [KOD#1] or [TELEFON#2] exactly as they are.`, user: `Draft:\n${dataBlock(masked.text)}`, input: { text: masked.text, mode, language: lang } }), 30000));
+  if (!out) throw new HttpError(502, 'ai_bad_output', 'Model boş metin döndürdü');
+  return { text: out, mode, language: lang };
+}
+
+/** Postayı kullanıcının diline çevir (yalnız gösterim; posta değişmez). */
+export async function translate(app, { message_id, language: lng }) {
+  const { provider, m, rev } = begin(app, 'translate');
+  const row = app.db.prepare('SELECT * FROM messages WHERE id = ?').get(Number(message_id));
+  if (!row) throw new HttpError(404, 'not_found', 'posta yok');
+  const ui = app.settings.get().language;
+  const lang = language(lng, ui === 'en' ? 'en' : 'tr');
+  const full = row.html ? htmlToText(row.html) : row.text, body = full.slice(0, MAX_MSG * 2);
+  const system = `${SYSTEM}\nTask: translate the e-mail in the data block into ${LANGS[lang]}. Translate faithfully, keep names, numbers and paragraph breaks, add no commentary. Output only the translation.`;
+  const masked = rev(body);
+  const out = masked.restore(plain(await provider.complete({ task: 'translate', system: `${system} Keep placeholders like [KOD#1] or [TELEFON#2] exactly as they are.`, user: `Subject: ${dataBlock(m(row.subject))}\n\nBody:\n${dataBlock(masked.text)}`, input: { subject: m(row.subject), text: masked.text, language: lang } }), 40000));
+  if (!out) throw new HttpError(502, 'ai_bad_output', 'Model boş çeviri döndürdü');
+  return { text: out, language: lang, truncated: full.length > body.length };
+}
+
 // Yeni gelen postaları (son 3 gün) kendiliğinden sınıflandırır; yalnız ai_features.classify açıksa.
 export function attachAutoClassify(app) {
   let timer = null, running = false;
@@ -235,5 +316,8 @@ export const aiRoutes = [
   ['POST', '/api/ai/draft', async ({ app, json }) => draftReply(app, await json())],
   ['POST', '/api/ai/classify', async ({ app, json }) => classifyMessages(app, await json())],
   ['POST', '/api/ai/ask', async ({ app, json }) => ask(app, await json())],
+  ['POST', '/api/ai/today', async ({ app, json }) => today(app, await json())],
+  ['POST', '/api/ai/rewrite', async ({ app, json }) => rewrite(app, await json())],
+  ['POST', '/api/ai/translate', async ({ app, json }) => translate(app, await json())],
   ['POST', '/api/ai/rule', async ({ app, json }) => ruleFromText(app, await json())],
 ];

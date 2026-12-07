@@ -149,6 +149,31 @@ export async function seedDemo(app, now = Date.now()) {
     const id = await ingest(app, { accountId, folderId: folder[`${accountId}:${m.f || 'inbox'}`], raw, flags });
     if (m.snooze) db.prepare('UPDATE messages SET snoozed_until = ? WHERE id = ?').run(now + m.snooze * 3600e3, id);
   }
+  // v0.2 örnekleri. Ana döngüden SONRA eklenir ki v0.1 postalarının kimlikleri (belgelerdeki ve testlerdeki) değişmesin.
+  const day = (d) => new Date(now + d * 86400e3).toISOString().slice(0, 10).replace(/-/g, '');
+  const ICS = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Kumru//Demo//TR', 'METHOD:REQUEST', 'BEGIN:VEVENT', 'UID:demo-toplanti@example.org',
+    `DTSTART:${day(3)}T110000Z`, `DTEND:${day(3)}T120000Z`, 'SUMMARY:Q4 raporu son okuma', 'LOCATION:Toplantı odası 2 (3. kat)',
+    'ORGANIZER;CN=Selin Aydın:mailto:selin@sirket.example.com', 'ATTENDEE;CN=Deniz Yılmaz:mailto:deniz.yilmaz@example.org', 'ATTENDEE;CN=Burak Şen:mailto:burak@sirket.example.com',
+    'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+  const EXTRA = [
+    // Sahtecilik uyarısı örneği: görünen ad bilinen bir markayı iddia ediyor, alan adı ilgisiz ve DMARC başarısız.
+    { k: 'sahte', a: 1, h: 30, seen: 1, from: P('PayPal Güvenlik', 'guvenlik@odeme-dogrulama.example.net'), s: 'Hesabınızda olağan dışı işlem',
+      t: 'Hesabınız geçici olarak sınırlandırıldı. Sınırlamayı kaldırmak için 24 saat içinde kimliğinizi doğrulayın.',
+      hdr: { 'Authentication-Results': 'mx.example.com; spf=fail smtp.mailfrom=odeme-dogrulama.example.net; dkim=none; dmarc=fail header.from=odeme-dogrulama.example.net' } },
+    { k: 'davet', a: 2, h: 20, seen: 1, from: selin, s: 'Davet: Q4 raporu son okuma', t: 'Merhaba,\n\nRaporu birlikte son kez okuyalım. Takvim daveti ekte.\n\nSelin',
+      att: [{ filename: 'davet.ics', content: ICS, contentType: 'text/calendar; method=REQUEST' }] },
+  ];
+  for (const m of EXTRA) {
+    const accountId = ids[m.a - 1];
+    db.prepare("INSERT INTO contacts (email, screen) VALUES (?, 'accepted') ON CONFLICT(email) DO NOTHING").run(m.from.address);
+    const raw = await new MailComposer({ from: m.from, to: [m.a === 1 ? ME : WORK], subject: m.s, text: m.t, attachments: m.att, headers: m.hdr, messageId: msgid(m.k), date: new Date(now - m.h * 3600e3) }).compile().build();
+    await ingest(app, { accountId, folderId: folder[`${accountId}:inbox`], raw, flags: new Set(m.seen ? ['\\Seen'] : []) });
+  }
+  const t0 = now - 86400e3;
+  db.prepare('INSERT INTO templates (name, subject, text, created_at) VALUES (?,?,?,?)').run('Teşekkür', '', 'Merhaba,\n\nBilgi için teşekkürler, inceleyip en kısa sürede dönüş yapacağım.\n\nİyi çalışmalar', t0);
+  db.prepare('INSERT INTO templates (name, subject, text, created_at) VALUES (?,?,?,?)').run('Toplantı önerisi', 'Toplantı', 'Merhaba,\n\nBu konuyu kısa bir görüşmede konuşalım mı? Salı ya da çarşamba öğleden sonra uygunum.\n\nSelamlar', t0);
+  db.prepare('INSERT INTO saved_searches (name, query, created_at) VALUES (?,?,?)').run('Ekli faturalar', 'category:invoice has:attachment', t0);
+  db.prepare('INSERT INTO saved_searches (name, query, created_at) VALUES (?,?,?)').run('Okunmamış önemliler', 'category:important is:unread', t0);
   saveDraft(app, null, { account_id: ids[0], to: [{ name: 'Elif Kaya', email: 'elif@example.net' }], subject: 'Hediye fikri', text: 'Elif için ortak hediye alalım mı? Aklımda bir kulaklık var' });
   queueSend(app, { account_id: ids[1], to: ['burak@sirket.example.com'], subject: 'Haftalık durum özeti', text: 'Burak selam,\n\nBu haftanın özeti ekteki gibi. Pazartesi konuşalım.\n\nDeniz', send_at: now + 18 * 3600e3 });
 }

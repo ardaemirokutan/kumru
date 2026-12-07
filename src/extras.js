@@ -83,7 +83,7 @@ export function listAttachments(app, { q, type, from, account_id, cursor, limit 
 async function emlOf(app, id) {
   const m = app.db.prepare('SELECT m.*, f.path, f.role FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.id = ?').get(id);
   if (!m) throw new HttpError(404, 'not_found', 'posta yok');
-  const name = `${(m.subject || 'posta').replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').trim().slice(0, 80) || 'posta'}.eml`;
+  const name = `${(m.subject || 'posta').replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'posta'}.eml`;
   const backend = app.backend(m.account_id);
   if (m.uid != null && backend.fetchSource) {
     let raw = null;

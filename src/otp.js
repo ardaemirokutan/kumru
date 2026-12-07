@@ -9,7 +9,8 @@ const MONEY_AFTER = /^\s*(TL|₺|TRY|USD|EUR|\$|€|£|lira|adet|gün|gun|days?|
 function pick(s) {
   for (const k of s.matchAll(new RegExp(KEY.source, 'gi'))) {
     // Kod çoğunlukla anahtar sözcükten sonra gelir ("Kodunuz: 123456"); bazen hemen öncesinde ("123456 doğrulama kodunuz").
-    if (KEY_BLOCK.test(s.slice(Math.max(0, k.index - 20), k.index))) continue; // "takip kodu", "discount code"
+    const lead = s.slice(Math.max(0, k.index - 20), k.index);
+    if (KEY_BLOCK.test(lead) || KEY_BLOCK.test(lead.toLocaleLowerCase('tr'))) continue; // "takip kodu", "discount code"
     const after = s.slice(k.index + k[0].length, k.index + k[0].length + 80), before = s.slice(Math.max(0, k.index - 40), k.index);
     for (const [chunk, base] of [[after, k.index + k[0].length], [before, Math.max(0, k.index - 40)]]) {
       for (const c of chunk.matchAll(CAND)) {
@@ -17,7 +18,8 @@ function pick(s) {
         // Boşlukla ayrılmış rakam öbekleri telefon ya da kart numarasıdır.
         if (/\d\s$/.test(s.slice(Math.max(0, at - 2), at)) || /^\s\d/.test(s.slice(at + raw.length, at + raw.length + 2))) continue;
         if (chunk === before && !/^\s*(is your( \S+)?|is|=|:|-)?\s*$/i.test(chunk.slice(c.index + raw.length))) continue;
-        if (NOT_CODE_BEFORE.test(s.slice(Math.max(0, at - 16), at)) || MONEY_AFTER.test(s.slice(at + raw.length, at + raw.length + 10))) continue;
+        const left = s.slice(Math.max(0, at - 16), at);
+        if (NOT_CODE_BEFORE.test(left) || NOT_CODE_BEFORE.test(left.toLocaleLowerCase('tr')) || MONEY_AFTER.test(s.slice(at + raw.length, at + raw.length + 10))) continue;
         if (/^[₺$€£]\s*$/.test(s.slice(Math.max(0, at - 2), at))) continue;
         // Dört haneli yıl (1990-2039) ancak arada ayraç varsa ("kod: 2024", "code is 2024") kod sayılır.
         if (/^(19[89]\d|20[0-3]\d)$/.test(digits) && !(chunk === after && /^\s*(is|:|=)?\s*$/i.test(chunk.slice(0, c.index)) && /(is|:|=)\s*$/i.test(k[0] + chunk.slice(0, c.index)))) continue;

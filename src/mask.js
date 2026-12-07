@@ -7,10 +7,22 @@ const RULES = [
 ];
 const CODE = /((?:kod|code|kodu|şifre|password|pin|otp|token)[^\n\d]{0,40}?)\b([A-Z0-9]{4,8})\b/gi;
 
-export function mask(text) {
+function apply(text, label) {
   let s = String(text ?? '');
-  s = s.replace(CODE, (all, pre, code) => (/\d/.test(code) ? `${pre}[KOD]` : all));
-  for (const [label, re] of RULES) s = s.replace(re, label);
-  s = s.replace(/\b\d{6}\b/g, '[KOD]'); // bare 6-digit numbers are almost always OTPs in mail
+  s = s.replace(CODE, (all, pre, code) => (/\d/.test(code) ? `${pre}${label('[KOD]', code)}` : all));
+  for (const [name, re] of RULES) s = s.replace(re, (v) => label(name, v));
+  s = s.replace(/\b\d{6}\b/g, (v) => label('[KOD]', v)); // bare 6-digit numbers are almost always OTPs in mail
   return s;
+}
+
+export function mask(text) { return apply(text, (name) => name); }
+
+/**
+ * Geri açılabilir maskeleme (metin dönüştürme / çeviri): model yalnız "[KOD#1]" gibi yer tutucuyu görür,
+ * çıktıda yer tutucu asıl değerle değiştirilir. Asıl değer makineden çıkmaz.
+ */
+export function maskReversible(text) {
+  const vals = [];
+  const out = apply(text, (name, v) => { vals.push(v); return `${name.slice(0, -1)}#${vals.length}]`; });
+  return { text: out, restore: (s) => String(s).replace(/\[(?:KOD|IBAN|KART|TCKN|TELEFON)#(\d+)\]/g, (all, n) => vals[n - 1] ?? all) };
 }
