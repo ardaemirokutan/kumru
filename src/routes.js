@@ -11,14 +11,17 @@ import { tx } from './db.js';
 const int = (v, name) => { const n = Number(v); if (!Number.isSafeInteger(n)) throw new HttpError(400, 'bad_request', `${name} sayı olmalı`); return n; };
 
 export function rulePreview(db, rule) {
-  const hits = db.prepare('SELECT id, thread_id, from_name, from_email, subject, text, date FROM messages ORDER BY date DESC').all().filter((m) => ruleMatches(rule, m));
+  const hits = db.prepare('SELECT id, thread_id, from_name, from_email, subject, text, date, to_json, cc_json FROM messages ORDER BY date DESC').all()
+    .filter((m) => ruleMatches(rule, { ...m, to: [...JSON.parse(m.to_json), ...JSON.parse(m.cc_json)] }));
   return { count: hits.length, samples: hits.slice(0, 5).map((m) => ({ message_id: m.id, thread_id: m.thread_id, from: { name: m.from_name, email: m.from_email }, subject: m.subject, date: m.date })), ids: hits.map((m) => m.id) };
 }
 function checkedRule(rule) {
   const err = validateRule(rule);
   if (err) throw new HttpError(400, 'bad_rule', err);
-  return { match: rule.match, category: rule.category };
+  const actions = Object.fromEntries(Object.entries(rule.actions || {}).filter(([, v]) => v));
+  return { match: rule.match, ...(rule.category ? { category: rule.category } : {}), ...(Object.keys(actions).length ? { actions } : {}) };
 }
+const ruleView = (r) => ({ id: r.id, description: r.description, created_at: r.created_at, position: r.position, enabled: !!r.enabled, ...JSON.parse(r.rule) });
 
 // İndirilen her şey (ek, .eml) "attachment" olarak ve tür koklanmadan gider.
 export function download(filename, body) {
@@ -64,10 +67,7 @@ export const routes = [
   ['POST', '/api/categorize', async ({ app, json }) => {
     const { thread_ids, category } = await json();
     if (!CATEGORIES.includes(category)) throw new HttpError(400, 'bad_request', `category şunlardan biri olmalı: ${CATEGORIES.join(', ')}`);
-    if (!Array.isArray(thread_ids) || !thread_ids.length) throw new HttpError(400, 'bad_request', 'thread_ids gerekli');
-    tx(app.db, () => { for (const t of thread_ids) app.db.prepare("UPDATE messages SET category = ?, category_source = 'user' WHERE thread_id = ?").run(category, int(t, 'thread_id')); });
-    app.emit('mail', { thread_ids: thread_ids.map(Number) });
-    return { ok: true };
+    return categorize(app, { thread_ids, category });
   }],
 
   ['GET', '/api/attachments/:id', async ({ app, params }) => {
@@ -98,19 +98,34 @@ export const routes = [
   ['POST', '/api/senders/images', async ({ app, json }) => setSenderImages(app, await json())],
   ['POST', '/api/unsubscribe', async ({ app, json }) => unsubscribe(app, await json())],
 
-  ['GET', '/api/rules', ({ app }) => ({ rules: app.db.prepare('SELECT * FROM rules ORDER BY id').all().map((r) => ({ id: r.id, description: r.description, created_at: r.created_at, ...JSON.parse(r.rule) })) })],
+  ['GET', '/api/rules', ({ app }) => ({ rules: app.db.prepare('SELECT * FROM rules ORDER BY position, id').all().map(ruleView) })],
   ['POST', '/api/rules/preview', async ({ app, json }) => { const { ids, ...p } = rulePreview(app.db, checkedRule((await json()).rule)); return p; }],
   ['POST', '/api/rules', async ({ app, json }) => {
     const b = await json();
     const rule = checkedRule(b.rule);
     const { ids } = rulePreview(app.db, rule);
-    const id = tx(app.db, () => {
-      // Kullanıcı önizlemeyi onayladı: kural hem saklanır hem var olan postalara uygulanır.
-      for (const mid of ids) app.db.prepare("UPDATE messages SET category = ?, category_source = 'user_rule' WHERE id = ?").run(rule.category, mid);
-      return Number(app.db.prepare('INSERT INTO rules (description, rule, created_at) VALUES (?,?,?)').run(String(b.description || '').slice(0, 300), JSON.stringify(rule), Date.now()).lastInsertRowid);
-    });
+    const pos = (app.db.prepare('SELECT MAX(position) p FROM rules').get().p || 0) + 1;
+    const id = Number(app.db.prepare('INSERT INTO rules (description, rule, created_at, position) VALUES (?,?,?,?)').run(String(b.description || '').slice(0, 300), JSON.stringify(rule), Date.now(), pos).lastInsertRowid);
+    // Kullanıcı önizlemeyi onayladı: kural saklanır ve (apply_existing: false denmediyse) var olan postalara da uygulanır.
+    const apply = b.apply_existing !== false;
+    const undo_token = apply ? await applyRuleToExisting(app, rule, ids) : null;
     app.emit('mail', {});
-    return { id, applied: ids.length };
+    return { id, applied: apply ? ids.length : 0, undo_token };
+  }],
+  ['PATCH', '/api/rules/:id', async ({ app, params, json }) => {
+    const id = int(params.id, 'id'), b = await json();
+    if (!app.db.prepare('SELECT 1 FROM rules WHERE id = ?').get(id)) throw new HttpError(404, 'not_found', 'kural yok');
+    if (b.rule !== undefined) app.db.prepare('UPDATE rules SET rule = ? WHERE id = ?').run(JSON.stringify(checkedRule(b.rule)), id);
+    if (b.description !== undefined) app.db.prepare('UPDATE rules SET description = ? WHERE id = ?').run(String(b.description).slice(0, 300), id);
+    if (b.enabled !== undefined) { if (typeof b.enabled !== 'boolean') throw new HttpError(400, 'bad_request', 'enabled true/false olmalı'); app.db.prepare('UPDATE rules SET enabled = ? WHERE id = ?').run(b.enabled ? 1 : 0, id); }
+    return { rule: ruleView(app.db.prepare('SELECT * FROM rules WHERE id = ?').get(id)) };
+  }],
+  // Sıra: ilk eşleşen kuralın kategorisi geçerlidir; eylemler eşleşen tüm kurallardan toplanır.
+  ['PUT', '/api/rules/order', async ({ app, json }) => {
+    const ids = (await json()).ids, all = app.db.prepare('SELECT id FROM rules').all().map((r) => r.id);
+    if (!Array.isArray(ids) || ids.length !== all.length || new Set(ids).size !== ids.length || ids.some((x) => !all.includes(x))) throw new HttpError(400, 'bad_request', 'ids tüm kural kimliklerini tam bir kez içermeli');
+    tx(app.db, () => ids.forEach((id, i) => app.db.prepare('UPDATE rules SET position = ? WHERE id = ?').run(i + 1, id)));
+    return { ok: true };
   }],
   ['DELETE', '/api/rules/:id', ({ app, params }) => { app.db.prepare('DELETE FROM rules WHERE id = ?').run(int(params.id, 'id')); return { ok: true }; }],
 ];

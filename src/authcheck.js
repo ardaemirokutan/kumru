@@ -11,28 +11,48 @@ const BRANDS = {
 };
 const fold = (s) => String(s || '').toLocaleLowerCase('tr').replace(/ı/g, 'i').normalize('NFKD').replace(/[̀-ͯ]/g, '');
 
-/** Authentication-Results başlığından {spf, dkim, dmarc} ("pass" | "fail" | "softfail" | "none" | ... | null). */
-export function parseAuthResults(header) {
-  const h = String(header || '').replace(/\([^)]*\)/g, ' '); // yorumlar
-  const res = (k) => {
-    const all = [...h.matchAll(new RegExp(`\\b${k}=([a-z]+)`, 'gi'))].map((m) => m[1].toLowerCase());
-    return all.includes('pass') ? 'pass' : all[0] || null; // birden çok DKIM imzasından biri geçtiyse yeter
+/**
+ * Authentication-Results (RFC 8601) -> {spf, dkim, dmarc}. Güvenilen başlık: yalnız postadaki EN ÜSTTEKİ Authentication-Results
+ * (store.js yalnız onu saklar): alıcı sunucu kendi başlığını en üste ekler, gönderenin koyduğu sahte başlık altta kalır.
+ * Sınır: alıcı sunucu hiç başlık eklemiyorsa en üstteki gönderenin olabilir; sahte "pass" o durumda yalnız zaten üretilemeyecek
+ * bir uyarıyı gizler. Başlığın içinde gönderenin denetimindeki değerler (smtp.mailfrom, header.from, yorumlar) sonuç sayılmaz:
+ * yalnız her ';' bölümünün başındaki "yöntem=sonuç" okunur.
+ */
+export function parseAuthResults(header, fromDomain = null) {
+  let h = String(header || '').replace(/"(?:[^"\\]|\\.)*"/g, '""'); // tırnaklı değerler
+  for (let prev; prev !== h;) { prev = h; h = h.replace(/\([^()]*\)/g, ' '); } // (iç içe) yorumlar
+  const out = { spf: null, dkim: [], dmarc: [] };
+  for (const seg of h.split(';').slice(1)) { // ilk bölüm authserv-id [sürüm]
+    const m = /^\s*(spf|dkim|dmarc)\s*=\s*([a-z]+)(?=\s|$)([^]*)$/i.exec(seg);
+    if (!m) continue;
+    const method = m[1].toLowerCase(), result = m[2].toLowerCase();
+    if (method === 'spf') out.spf ??= result;
+    else if (method === 'dmarc') out.dmarc.push(result);
+    else {
+      // DKIM "pass" yalnız imzalayan alan (header.d) From alanıyla aynı kuruluşsa sayılır: herkes kendi alanıyla geçerli imza atabilir.
+      const d = /(?:^|\s)header\.d\s*=\s*([a-z0-9.-]+)/i.exec(m[3])?.[1]?.toLowerCase();
+      out.dkim.push(result === 'pass' && fromDomain && !(d && sameSite(d, fromDomain)) ? 'unaligned' : result);
+    }
+  }
+  return {
+    spf: out.spf,
+    dkim: out.dkim.includes('pass') ? 'pass' : out.dkim.find((r) => r !== 'unaligned') || out.dkim[0] || null,
+    dmarc: out.dmarc.includes('fail') ? 'fail' : out.dmarc.includes('pass') ? 'pass' : out.dmarc[0] || null, // fail, pass'e üstündür
   };
-  return { spf: res('spf'), dkim: res('dkim'), dmarc: res('dmarc') };
 }
 
 /** -> null ya da {level: 'danger' | 'warning', reasons: [...], claimed?: 'paypal'}. m: {auth_results, from_name, from_email} */
 export function senderWarning(m, { mine = false } = {}) {
   if (mine || !m.from_email) return null;
   const reasons = [];
-  const a = parseAuthResults(m.auth_results);
+  const domain = m.from_email.split('@')[1] || '';
+  const a = parseAuthResults(m.auth_results, domain);
   if (a.dmarc === 'fail') reasons.push('dmarc_fail');
   else if (a.dmarc !== 'pass') {
     // DMARC sonucu yoksa: ancak SPF de DKIM de geçmediyse ve biri açıkça "fail" ise uyar (softfail/neutral/none uyarı değildir).
     if (a.spf === 'fail' && a.dkim !== 'pass') reasons.push('spf_fail');
     if (a.dkim === 'fail' && a.spf !== 'pass') reasons.push('dkim_fail');
   }
-  const domain = m.from_email.split('@')[1] || '';
   const name = String(m.from_name || '').trim();
   // Görünen adda başka alan adından bir e-posta adresi: "destek@banka.example" <x@baska.example>
   const inName = /[^\s<>"'()]+@([a-z0-9.-]+\.[a-z]{2,})/i.exec(name);
@@ -42,7 +62,9 @@ export function senderWarning(m, { mine = false } = {}) {
   for (const [brand, tokens] of Object.entries(BRANDS)) {
     const b = fold(brand);
     if (!(n === b || n.startsWith(b + ' ') || n.startsWith(b + ',') || n.startsWith(b + '.'))) continue;
-    if (!tokens.some((t) => (t.includes('.') ? domain === t || domain.endsWith('.' + t) : domain.split('.').includes(t)))) { claimed = brand; reasons.push('brand_mismatch'); }
+    // Marka yalnız KAYITLI alan adında aranır: "paypal.kotu-site.example" gibi alt alan adı markayı doğrulamaz.
+    const owner = site(domain).split('.')[0];
+    if (!tokens.some((t) => (t.includes('.') ? domain === t || domain.endsWith('.' + t) : owner === t))) { claimed = brand; reasons.push('brand_mismatch'); }
     break;
   }
   if (!reasons.length) return null;
@@ -50,6 +72,12 @@ export function senderWarning(m, { mine = false } = {}) {
   return { level: reasons.includes('dmarc_fail') || (auth && ident) || reasons.includes('name_address_mismatch') ? 'danger' : 'warning', reasons, ...(claimed ? { claimed } : {}) };
 }
 
-// shortcut: "aynı kuruluş" son iki etiketle karşılaştırılır (co.uk, com.tr gibi eklerde son üç); tam liste (PSL) gerekirse eklenir.
-function site(d) { const p = d.split('.'); return p.slice(/^(com?|org|net|gov|edu|ac)$/.test(p[p.length - 2] || '') && p.length > 2 ? -3 : -2).join('.'); }
+// shortcut: kayıtlı alan adı (eTLD+1) Public Suffix List olmadan bulunur: iki harfli ülke uzantısının altındaki yaygın ikinci düzey
+// ekler (com.tr, co.uk, com.au, gov.tr ...) için son üç, diğerlerinde son iki etiket. Listede olmayan ekte (ör. *.github.io gibi özel
+// ekler ya da nadir ülke ekleri) farklı sahipler aynı kuruluş sayılabilir; yanlış sonuç görülürse SECOND'a eklenir ya da PSL'e geçilir.
+const SECOND = new Set(['com', 'co', 'org', 'net', 'gov', 'edu', 'ac', 'mil', 'gen', 'web', 'bel', 'av', 'k12', 'pol', 'tsk', 'bbs', 'name', 'info', 'biz', 'tv', 'or', 'ne', 'go', 'nom', 'ltd', 'plc', 'sch']);
+function site(d) {
+  const p = String(d).toLowerCase().split('.').filter(Boolean);
+  return p.slice(p.length > 2 && p[p.length - 1].length === 2 && SECOND.has(p[p.length - 2]) ? -3 : -2).join('.');
+}
 function sameSite(a, b) { return site(a) === site(b); }

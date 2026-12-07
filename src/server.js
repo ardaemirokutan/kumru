@@ -13,6 +13,7 @@ import { DEMO_PNG } from './demo.js';
 import { isLoopbackHost } from './imap.js';
 import { routes } from './routes.js';
 import { aiRoutes } from './ai/index.js';
+import { extraRoutes } from './extras.js';
 
 export const VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const COOKIE = 'kumru_session';
@@ -36,7 +37,7 @@ export function createServer(app, { host = '127.0.0.1', port = 7878, allowedHost
   // Açılış anahtarı: tek kullanımlık ve kısa ömürlü. URL parçasında (#key=) taşınır, sunucuya yalnız POST /api/login gövdesinde gelir.
   const launchKey = crypto.randomBytes(24).toString('base64url');
   const launch = { used: false, exp: Date.now() + launchKeyMs };
-  const table = compile([...routes, ...aiRoutes]);
+  const table = compile([...routes, ...extraRoutes, ...aiRoutes]);
   const fails = { n: 0, until: 0 };
   const hostname = (h) => String(h || '').toLowerCase().replace(/:\d+$/, '');
 

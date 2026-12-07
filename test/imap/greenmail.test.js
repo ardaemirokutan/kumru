@@ -143,6 +143,39 @@ test('arşivle, sil ve geri al sunucuda da uygulanır', async () => {
   assert.ok(local('İkinci (ekli)').uid > 0);
 });
 
+test('tembel ek: büyük ek gerçek IMAP sunucusunda parça parça alınır, istenince indirilir, posta okundu olmaz', async () => {
+  app.settings.patch({ attachment_lazy_bytes: 2000 });
+  const big = Buffer.alloc(40000, 'kumru büyük ek ');
+  await deliver('Büyük ekli', 'gövde burada, ek sonra', { html: '<p>gövde <b>burada</b></p>', attachments: [{ filename: 'küçük.txt', content: 'kısa' }, { filename: 'yıllık rapor.bin', content: big, contentType: 'application/octet-stream' }] });
+  await until('büyük ekli postanın gelmesi', () => local('Büyük ekli'), 40000);
+  const m = local('Büyük ekli');
+  assert.match(m.text, /gövde burada/);
+  assert.ok(m.html.includes('<b>burada</b>'));
+  const row = (name) => app.db.prepare('SELECT id, part, size, content IS NULL AS remote FROM attachments WHERE message_id = ? AND filename = ?').get(m.id, name);
+  assert.equal(row('küçük.txt').remote, 0);
+  assert.equal(row('yıllık rapor.bin').remote, 1, 'büyük ek ilk eşitlemede indirilmedi');
+  assert.ok(Math.abs(row('yıllık rapor.bin').size - big.length) < 2000, `tahmini boyut: ${row('yıllık rapor.bin').size}`);
+  const view = (await s.get(`/api/threads/${m.thread_id}`)).json.messages[0];
+  assert.deepEqual(view.attachments.map((a) => [a.filename, a.state]).sort(), [['küçük.txt', 'ready'], ['yıllık rapor.bin', 'remote']]);
+  const got = await fetch(s.base + view.attachments.find((a) => a.state === 'remote').url, { headers: { cookie: s.cookie } });
+  assert.equal(got.status, 200);
+  assert.ok(Buffer.from(await got.arrayBuffer()).equals(big), 'indirilen ek özgün içerikle aynı');
+  assert.equal(row('yıllık rapor.bin').remote, 0);
+  assert.deepEqual((await serverBox('INBOX')).find((x) => x.subject === 'Büyük ekli').flags, [], 'indirme \\Seen koymadı');
+  // .eml: ham kaynak sunucudan gelir
+  const eml = await s.get(`/api/messages/${m.id}/eml`);
+  assert.equal(eml.status, 200);
+  assert.match(eml.text, /Subject: =\?UTF-8\?|Subject: B/);
+  assert.match(eml.headers.get('content-disposition'), /^attachment;/);
+  app.settings.patch({ attachment_lazy_bytes: 1048576 });
+});
+
+test('hesap durumu API\'de görünür', async () => {
+  const a = (await s.get('/api/accounts')).json.accounts[0];
+  assert.equal(a.status.state, 'connected');
+  assert.ok(a.status.last_sync > 0);
+});
+
 test('hesap silme ve kapatma', async () => {
   const id = app.db.prepare('SELECT id FROM accounts').get().id;
   assert.equal((await s.req('DELETE', `/api/accounts/${id}`)).status, 200);

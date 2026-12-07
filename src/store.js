@@ -14,6 +14,8 @@ const addrs = (x) => (Array.isArray(x) ? x : x ? [x] : []).flatMap((g) => g.valu
   .flatMap((a) => (a.group ? a.group : [a])).filter((a) => a.address).map((a) => ({ name: a.name || '', email: a.address.toLowerCase() }));
 const ph = (arr) => arr.map(() => '?').join(',');
 
+// Yinelenen başlıkta yalnız İLK (en üstteki) satır tutulur. Authentication-Results için bu bilerek böyledir:
+// en üstteki başlığı alıcı sunucu ekler; gönderenin postaya koyduğu sahte başlık altta kalır ve okunmaz (authcheck.js).
 function rawHeaders(parsed) {
   const map = new Map();
   for (const { key, line } of parsed.headerLines || []) {
@@ -287,7 +289,13 @@ export function listFolders(app) {
   counts.starred = db.prepare(`SELECT COUNT(DISTINCT m.thread_id) n FROM messages m JOIN folders f ON f.id = m.folder_id WHERE ${BOX.starred}`).get().n;
   counts.outbox = db.prepare("SELECT COUNT(*) n FROM outbox WHERE status IN ('queued','failed')").get().n;
   counts.drafts = db.prepare('SELECT COUNT(*) n FROM drafts').get().n;
+  counts.unread = unreadCount(db);
   return { folders: folders.map((f) => ({ ...f, synced: !!f.synced })), counts };
+}
+
+/** Gelen kutusundaki okunmamış konuşma sayısı (sekme başlığı ve uygulama simgesi rozeti için). */
+export function unreadCount(db) {
+  return db.prepare(`SELECT COUNT(DISTINCT m.thread_id) n FROM messages m JOIN folders f ON f.id = m.folder_id WHERE ${BOX.inbox} AND m.seen = 0`).get().n;
 }
 
 // Alıcı önerisi: yazdığım kişiler (ağırlıklı) ve bana yazan gerçek kişiler; otomatik göndericiler ve onaysızlar hariç.

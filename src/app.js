@@ -5,6 +5,7 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { openDb } from './db.js';
 import { loadKey } from './secret.js';
+import { unreadCount } from './store.js';
 import { createSettings } from './settings.js';
 import { wakeSnoozed, fireReminders } from './mail.js';
 import { processOutbox } from './outbox.js';
@@ -40,6 +41,12 @@ export async function createApp(opts = {}) {
   app.settings = createSettings(app.db, key);
   if (demo) await seedDemo(app);
   attachAutoClassify(app);
+  // Okunmamış sayacı: posta durumunu değiştiren her olaydan sonra sayı değiştiyse "unread" olayı (sekme başlığı / simge rozeti).
+  let lastUnread = null;
+  app.on(({ type }) => {
+    if (!['mail', 'snooze', 'reminder', 'accounts'].includes(type)) return;
+    try { const n = unreadCount(app.db); if (n !== lastUnread) { lastUnread = n; app.emit('unread', { count: n }); } } catch { /* veritabanı kapanırken */ }
+  });
 
   let timer = null, ticking = null, closed = false;
   app.tick = (now = Date.now()) => {
