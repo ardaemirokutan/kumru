@@ -1,0 +1,54 @@
+// Rule-based split inbox, used when AI is off (and as the starting point when it is on).
+export const CATEGORIES = ['important', 'other', 'newsletter', 'notification', 'invoice'];
+
+const INVOICE = /\b(fatura|faturanız|invoice|receipt|makbuz|dekont|ekstre|statement|e-arşiv|ödeme alındı|payment received)\b/i;
+const NOREPLY = /^(no-?reply|do-?not-?reply|noreply|notifications?|alerts?|bildirim|info|mailer-daemon|postmaster|security|account)[@+.-]/i;
+const CODE = /\b(doğrulama kodu|verification code|security code|giriş kodu|one-time|tek kullanımlık|OTP)\b/i;
+
+/** m: {from_email, subject, text, headers(Map-like get), to:[{email}], attachments:[{filename}]}, ctx: {myEmails:Set, isContact(email)} */
+export function classify(m, ctx = {}) {
+  const h = (k) => (m.headers?.get?.(k) ?? '').toString();
+  const subject = m.subject || '';
+  const from = (m.from_email || '').toLowerCase();
+  const body = (m.text || '').slice(0, 4000);
+  const bulk = !!(h('list-unsubscribe') || h('list-id')) || /^(bulk|list|junk)$/i.test(h('precedence').trim());
+  const auto = /^auto-/i.test(h('auto-submitted').trim()) || NOREPLY.test(from);
+  const attNames = (m.attachments || []).map((a) => a.filename || '').join(' ');
+
+  let category;
+  if (INVOICE.test(subject) || /fatura|invoice|receipt/i.test(attNames) || (auto && INVOICE.test(body.slice(0, 800)))) category = 'invoice';
+  else if (bulk) category = 'newsletter';
+  else if (auto || CODE.test(subject) || CODE.test(body.slice(0, 500))) category = 'notification';
+  else {
+    const toMe = (m.to || []).some((a) => ctx.myEmails?.has((a.email || '').toLowerCase()));
+    category = ctx.isContact?.(from) || toMe ? 'important' : 'other';
+  }
+  const needs_reply = category === 'important' && !ctx.myEmails?.has(from) && /\?/.test(body.split(/\n>|\nOn .* wrote:|\n.* yazdı:/)[0]) ? 1 : 0;
+  return { category, needs_reply };
+}
+
+// User / AI-made rules: {match:{from?, from_domain?, subject_contains?, body_contains?}, category}
+export function ruleMatches(rule, m) {
+  const mt = rule.match || {};
+  const from = (m.from_email || '').toLowerCase();
+  const checks = [];
+  if (mt.from) checks.push(from === String(mt.from).toLowerCase());
+  if (mt.from_domain) { const d = String(mt.from_domain).toLowerCase().replace(/^@/, ''); checks.push(from.endsWith('@' + d) || from.endsWith('.' + d)); }
+  if (mt.subject_contains) checks.push((m.subject || '').toLocaleLowerCase('tr').includes(String(mt.subject_contains).toLocaleLowerCase('tr')));
+  if (mt.body_contains) checks.push((m.text || '').toLocaleLowerCase('tr').includes(String(mt.body_contains).toLocaleLowerCase('tr')));
+  return checks.length > 0 && checks.every(Boolean);
+}
+
+export function validateRule(r) {
+  if (!r || typeof r !== 'object') return 'kural nesne olmalı';
+  if (!CATEGORIES.includes(r.category)) return 'category geçersiz';
+  const mt = r.match;
+  if (!mt || typeof mt !== 'object') return 'match gerekli';
+  const keys = Object.keys(mt).filter((k) => mt[k] != null && mt[k] !== '');
+  if (!keys.length) return 'match en az bir koşul içermeli';
+  for (const k of keys) {
+    if (!['from', 'from_domain', 'subject_contains', 'body_contains'].includes(k)) return `bilinmeyen koşul: ${k}`;
+    if (typeof mt[k] !== 'string' || mt[k].length > 200) return `${k} metin olmalı`;
+  }
+  return null;
+}

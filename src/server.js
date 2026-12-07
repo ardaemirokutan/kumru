@@ -1,0 +1,200 @@
+// HTTP sunucusu: Host/Origin denetimi, oturum çerezi, JSON API, SSE, statik dosyalar, görsel vekili.
+import http from 'node:http';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import net from 'node:net';
+import { HttpError } from './http-error.js';
+import { checkPassword } from './secret.js';
+import { checkProxySig } from './store.js';
+import { safeRequest } from './net-guard.js';
+import { DEMO_PNG } from './demo.js';
+import { isLoopbackHost } from './imap.js';
+import { routes } from './routes.js';
+import { aiRoutes } from './ai/index.js';
+
+export const VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+const COOKIE = 'kumru_session';
+const SESSION_MS = 30 * 24 * 3600 * 1000;
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8' };
+// Arayüz sayfasının CSP'si. E-posta iframe'i (srcdoc) bunu devralır; satır içi stil o yüzden açık.
+const APP_CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+
+const compile = (list) => list.map(([method, pattern, fn, opts]) => {
+  const names = [];
+  const re = new RegExp('^' + pattern.replace(/:([a-z_]+)/g, (_, n) => { names.push(n); return '([^/]+)'; }) + '$');
+  return { method, re, names, fn, opts: opts || {} };
+});
+
+export function createServer(app, { host = '127.0.0.1', port = 7878, allowedHosts = [], webDir = new URL('../web', import.meta.url).pathname } = {}) {
+  const loopback = isLoopbackHost(host);
+  const launchKey = crypto.randomBytes(24).toString('base64url');
+  const table = compile([...routes, ...aiRoutes]);
+  const fails = { n: 0, until: 0 };
+  const hostname = (h) => String(h || '').toLowerCase().replace(/:\d+$/, '');
+
+  // DNS rebinding: yalnız bilinen adlarla gelen istekler kabul edilir.
+  function hostAllowed(h) {
+    const name = hostname(h);
+    if (!name) return false;
+    if (isLoopbackHost(name)) return true;
+    if (allowedHosts.some((a) => a.toLowerCase() === name || a.toLowerCase() === String(h).toLowerCase())) return true;
+    return !loopback && net.isIP(name.replace(/^\[|\]$/g, '')) !== 0; // ağa açık kipte IP ile erişim (rebinding alan adı ister)
+  }
+
+  const sign = (exp) => crypto.createHmac('sha256', app.cookieKey).update(`session:${exp}`).digest('base64url');
+  function authed(req) {
+    const m = new RegExp(`(?:^|;\\s*)${COOKIE}=(\\d+)\\.([\\w-]+)`).exec(req.headers.cookie || '');
+    if (!m || Number(m[1]) < Date.now()) return false;
+    const want = Buffer.from(sign(m[1])), got = Buffer.from(m[2]);
+    return want.length === got.length && crypto.timingSafeEqual(want, got);
+  }
+  function sessionCookie(req, clear = false) {
+    const exp = Date.now() + SESSION_MS;
+    const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+    return clear ? `${COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secure}`
+      : `${COOKIE}=${exp}.${sign(exp)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_MS / 1000}${secure}`;
+  }
+  const keyOk = (k) => loopback && typeof k === 'string' && k.length === launchKey.length && crypto.timingSafeEqual(Buffer.from(k), Buffer.from(launchKey));
+
+  function send(res, status, body, headers = {}) {
+    const buf = Buffer.isBuffer(body) ? body : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
+    res.writeHead(status, {
+      'Content-Type': 'application/json; charset=utf-8', 'Content-Length': buf.length, 'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store', ...headers,
+    });
+    res.end(buf);
+  }
+  const fail = (res, status, code, message, extra) => send(res, status, { error: { code, message, ...extra } });
+
+  function readBody(req, limit) {
+    return new Promise((resolve, reject) => {
+      const chunks = []; let n = 0;
+      req.on('data', (c) => { n += c.length; if (n > limit) { reject(new HttpError(413, 'too_large', 'İstek gövdesi çok büyük')); req.resume(); } else chunks.push(c); });
+      req.on('end', () => resolve(Buffer.concat(chunks)));
+      req.on('error', reject);
+    });
+  }
+
+  async function serveStatic(req, res, pathname) {
+    let rel = decodeURIComponent(pathname);
+    if (rel.endsWith('/') || !path.extname(rel)) rel = '/index.html';
+    const file = path.resolve(webDir, '.' + rel);
+    if (!file.startsWith(path.resolve(webDir) + path.sep)) return fail(res, 404, 'not_found', 'yok');
+    let data;
+    try { data = await fs.promises.readFile(file); } catch { return fail(res, 404, 'not_found', 'yok'); }
+    send(res, 200, data, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Content-Security-Policy': APP_CSP, 'Cache-Control': 'no-cache', 'X-Frame-Options': 'DENY' });
+  }
+
+  // Görsel vekili: çerez yerine imzalı URL ile yetkilenir (sandbox'lı iframe çerez gönderemez).
+  async function serveImage(res, q) {
+    const url = q.get('u') || '';
+    if (!checkProxySig(app, url, q.get('s'))) return fail(res, 403, 'bad_signature', 'Görsel bağlantısı geçersiz');
+    const ok = (type, body) => send(res, 200, body, { 'Content-Type': type, 'Cache-Control': 'private, max-age=86400', 'Content-Security-Policy': "default-src 'none'; sandbox" });
+    if (app.demo) return ok('image/png', DEMO_PNG);
+    try {
+      const r = await (app.opts.imageRequest || safeRequest)(url, { maxBytes: 10 * 1024 * 1024, headers: { accept: 'image/*' } });
+      const type = String(r.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+      if (r.status !== 200) return fail(res, 502, 'upstream_error', `Görsel sunucusu ${r.status} döndü`);
+      if (!/^image\/(png|jpe?g|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon)$/.test(type)) return fail(res, 415, 'not_an_image', 'Yanıt izin verilen bir görsel türü değil');
+      ok(type, r.body);
+    } catch (e) {
+      fail(res, e.code === 'blocked_address' ? 403 : 502, e.code === 'blocked_address' ? 'blocked_address' : 'upstream_error', e.code === 'blocked_address' ? 'Özel ya da yerel ağ adresine istek atılmaz' : 'Görsel alınamadı');
+    }
+  }
+
+  async function handle(req, res) {
+    if (!hostAllowed(req.headers.host)) return fail(res, 403, 'bad_host', 'Bu ad ile erişime izin yok (--allowed-host ile ekleyin)');
+    const url = new URL(req.url, 'http://x');
+    const p = url.pathname;
+    const proto = req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http';
+    const origin = `${proto}://${req.headers.host}`;
+
+    if (p === '/img' && req.method === 'GET') return serveImage(res, url.searchParams);
+    if (!p.startsWith('/api/')) {
+      if (req.method !== 'GET' && req.method !== 'HEAD') return fail(res, 405, 'method_not_allowed', 'yalnız GET');
+      if (url.searchParams.has('key')) {
+        // Açılış bağlantısı: anahtar doğruysa çerezi ver ve anahtarı adres çubuğundan sil.
+        if (!keyOk(url.searchParams.get('key'))) return fail(res, 403, 'bad_key', 'Açılış anahtarı geçersiz. Kumru\'yu yeniden başlatıp yeni bağlantıyı kullanın.');
+        res.writeHead(302, { Location: '/', 'Set-Cookie': sessionCookie(req), 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
+        return res.end();
+      }
+      return serveStatic(req, res, p);
+    }
+
+    // --- API: Origin denetimi (CSRF) ---
+    const o = req.headers.origin, site = req.headers['sec-fetch-site'];
+    const mutating = req.method !== 'GET' && req.method !== 'HEAD';
+    let originOk = true;
+    if (o) { try { originOk = new URL(o).host.toLowerCase() === String(req.headers.host).toLowerCase(); } catch { originOk = false; } } else if (mutating) originOk = false;
+    if (site && site !== 'same-origin' && site !== 'none') originOk = false;
+    if (!originOk) return fail(res, 403, 'bad_origin', 'İstek başka bir kaynaktan geliyor ya da Origin başlığı eksik');
+
+    const json = async () => {
+      const buf = await readBody(req, 5 * 1024 * 1024);
+      if (!buf.length) return {};
+      try { const v = JSON.parse(buf.toString('utf8')); if (v && typeof v === 'object' && !Array.isArray(v)) return v; } catch { /* aşağıda */ }
+      throw new HttpError(400, 'bad_json', 'Gövde geçerli bir JSON nesnesi değil');
+    };
+
+    // --- oturum uçları (çerez istemez) ---
+    if (p === '/api/session' && req.method === 'GET') {
+      return send(res, 200, { authenticated: authed(req), password_login: !!app.settings.passwordHash(), demo: app.demo, version: VERSION });
+    }
+    if (p === '/api/login' && req.method === 'POST') {
+      if (Date.now() < fails.until) return fail(res, 429, 'too_many_attempts', 'Çok fazla hatalı deneme. Bir dakika sonra yeniden deneyin.');
+      const b = await json();
+      const good = (b.key && keyOk(b.key)) || (typeof b.password === 'string' && checkPassword(b.password, app.settings.passwordHash()));
+      if (!good) {
+        if (++fails.n >= 5) { fails.n = 0; fails.until = Date.now() + 60000; }
+        return fail(res, 401, 'bad_credentials', 'Parola ya da anahtar hatalı');
+      }
+      fails.n = 0;
+      return send(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(req) });
+    }
+    if (p === '/api/logout' && req.method === 'POST') return send(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(req, true) });
+    if (!authed(req)) return fail(res, 401, 'unauthorized', 'Oturum yok ya da süresi dolmuş');
+
+    if (p === '/api/events' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no', 'X-Content-Type-Options': 'nosniff' });
+      res.write('event: hello\ndata: {}\n\n');
+      const off = app.on(({ type, data }) => res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`));
+      const beat = setInterval(() => res.write(': ping\n\n'), 25000);
+      req.on('close', () => { off(); clearInterval(beat); });
+      return;
+    }
+
+    let pathMatched = false;
+    for (const r of table) {
+      const m = r.re.exec(p);
+      if (!m) continue;
+      pathMatched = true;
+      if (r.method !== req.method) continue;
+      const params = Object.fromEntries(r.names.map((n, i) => [n, decodeURIComponent(m[i + 1])]));
+      const ctx = { app, req, params, query: url.searchParams, origin, json, raw: (limit) => readBody(req, limit) };
+      const out = await r.fn(ctx);
+      if (out && out.__raw) return send(res, out.status || 200, out.body, out.headers);
+      return send(res, 200, out ?? { ok: true });
+    }
+    return pathMatched ? fail(res, 405, 'method_not_allowed', 'Bu yol için yöntem desteklenmiyor') : fail(res, 404, 'not_found', 'Böyle bir uç nokta yok');
+  }
+
+  const server = http.createServer((req, res) => {
+    handle(req, res).catch((e) => {
+      if (res.headersSent) return res.end();
+      if (e instanceof HttpError || (e.status && e.code)) return fail(res, e.status, e.code, e.message, e.extra);
+      app.log(`sunucu hatası ${req.method} ${req.url.split('?')[0]}: ${e.code || e.name}: ${String(e.message).slice(0, 200)}`);
+      fail(res, 500, 'internal', 'Beklenmeyen sunucu hatası');
+    });
+  });
+
+  return {
+    server, launchKey,
+    listen: () => new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(port, host, () => resolve(server.address().port));
+    }),
+    close: () => new Promise((resolve) => { server.closeAllConnections?.(); server.close(() => resolve()); }),
+  };
+}

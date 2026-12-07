@@ -1,0 +1,70 @@
+// Ayarlar: settings tablosunda anahtar -> JSON. Sırlar (AI anahtarı, parola özeti) ayrı anahtarlarda durur, get() ile dönmez.
+import { encrypt, decrypt } from './secret.js';
+import { HttpError } from './http-error.js';
+
+export const DEFAULTS = {
+  language: 'auto', // auto | tr | en
+  theme: 'auto', // auto | light | dark
+  undo_send_seconds: 10,
+  screener: false,
+  screener_asked: false,
+  screener_since: 0,
+  sync_limit: 500,
+  ai_provider: null, // null | anthropic | openai | ollama | mock
+  ai_model: '',
+  ai_base_url: '',
+  ai_mask: true,
+  ai_features: { summary: true, draft: true, classify: false, ask: true, rules: true },
+};
+const ENUMS = { language: ['auto', 'tr', 'en'], theme: ['auto', 'light', 'dark'], ai_provider: [null, 'anthropic', 'openai', 'ollama', 'mock'] };
+
+export function createSettings(db, key) {
+  const read = (k) => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value;
+  const write = (k, v) => db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(k, v);
+  let cache = null;
+  const api = {
+    get() {
+      if (cache) return cache;
+      const s = structuredClone(DEFAULTS);
+      for (const k of Object.keys(DEFAULTS)) {
+        const raw = read(k);
+        if (raw !== undefined) s[k] = k === 'ai_features' ? { ...DEFAULTS.ai_features, ...JSON.parse(raw) } : JSON.parse(raw);
+      }
+      return (cache = s);
+    },
+    /** API'ye dönen görünüm: sır yok, yalnız "anahtar var mı". */
+    public() { return { ...api.get(), ai_has_key: read('ai_key_enc') !== undefined }; },
+    patch(body) {
+      if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'bad_request', 'JSON nesnesi gerekli');
+      const cur = api.get();
+      const next = {};
+      for (const [k, v] of Object.entries(body)) {
+        if (k === 'ai_api_key') continue;
+        if (!(k in DEFAULTS)) throw new HttpError(400, 'bad_request', `bilinmeyen ayar: ${k}`);
+        if (ENUMS[k]) { if (!ENUMS[k].includes(v)) throw new HttpError(400, 'bad_request', `${k} geçersiz`); }
+        else if (k === 'ai_features') {
+          if (!v || typeof v !== 'object' || Object.entries(v).some(([f, on]) => !(f in DEFAULTS.ai_features) || typeof on !== 'boolean')) throw new HttpError(400, 'bad_request', 'ai_features geçersiz');
+        } else if (typeof v !== typeof DEFAULTS[k]) throw new HttpError(400, 'bad_request', `${k} türü yanlış`);
+        if (k === 'undo_send_seconds' && !(Number.isInteger(v) && v >= 0 && v <= 120)) throw new HttpError(400, 'bad_request', 'undo_send_seconds 0-120 olmalı');
+        if (k === 'sync_limit' && !(Number.isInteger(v) && v >= 10 && v <= 5000)) throw new HttpError(400, 'bad_request', 'sync_limit 10-5000 olmalı');
+        if (k === 'ai_base_url' && v && !/^https?:\/\/[^\s]+$/.test(v)) throw new HttpError(400, 'bad_request', 'ai_base_url http(s) adresi olmalı');
+        next[k] = k === 'ai_features' ? { ...cur.ai_features, ...v } : v;
+      }
+      // Screener açılırken eski postalar onaya düşmesin diye başlangıç anı yazılır.
+      if (next.screener === true && !cur.screener && !('screener_since' in next)) next.screener_since = Date.now();
+      for (const [k, v] of Object.entries(next)) write(k, JSON.stringify(v));
+      if ('ai_api_key' in body) {
+        const v = body.ai_api_key;
+        if (v === null || v === '') db.prepare("DELETE FROM settings WHERE key = 'ai_key_enc'").run();
+        else if (typeof v === 'string' && v.length <= 500) write('ai_key_enc', encrypt(key, v));
+        else throw new HttpError(400, 'bad_request', 'ai_api_key metin olmalı');
+      }
+      cache = null;
+      return api.public();
+    },
+    aiKey() { const e = read('ai_key_enc'); return e === undefined ? null : decrypt(key, e); },
+    passwordHash() { return read('password_hash') ?? null; },
+    setPasswordHash(h) { write('password_hash', h); },
+  };
+  return api;
+}
