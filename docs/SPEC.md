@@ -45,3 +45,44 @@ OAuth (Gmail/Microsoft; bu yüzden Outlook.com ve Microsoft 365 şimdilik destek
 - Veri klasörü `~/.kumru` (`--data` ile değişir).
 - `--demo`: ağ kullanmayan, uydurma ~60 postalık (TR + EN karışık, bülten, fatura, kod, kişi, uzun konuşma, ekli, HTML'li, prompt injection denemesi içeren) kutu; AI için sahte sağlayıcı. Ekran görüntüleri ve arayüz testleri bununla.
 - Testler `node:test`. IMAP bütünleşme testi GreenMail (Docker) ile ayrı komut.
+
+---
+
+# v0.2 (2026-12-08): "gerçek hesapta sorunsuz + gündelik kullanışlılık + masaüstü programı"
+
+Öncelik sırası bağlayıcıdır: üstteki bitmeden alttakine geçilmez. v0.1'in ilkeleri ve yasakları aynen geçerli.
+
+## A. Gerçek sağlayıcı uyumu (en öncelikli; kullanıcı ilk denemeyi Gmail ile yapacak)
+- Özel klasörler SPECIAL-USE bayraklarıyla bulunur (\All, \Sent, \Trash, \Junk, \Drafts, \Archive), ada göre tahmin yalnız yedek.
+- Gmail: aynı posta birden çok klasörde (Tüm Postalar, Gelen Kutusu, etiketler) görünür; birleşik liste, arama ve sayaçlarda TEK kez görünmeli. Arşivle = Gelen Kutusu'ndan çıkar (Tüm Postalar'da kalır); Sil = Çöp'e taşı; Spam = Spam'e taşı. Gmail SMTP gönderilen postayı kendisi Gönderilenler'e koyar: ikinci kopya eklenmez. Konuşma kimliği X-GM-THRID.
+- iCloud, Fastmail, Yahoo ön ayarları resmî belgeyle yeniden doğrulanır. Eşzamanlı bağlantı sınırlarına uyulur.
+- Bağlantı kopması, kimlik hatası, kota: kullanıcıya anlaşılır durum (hesap satırında) ve kendiliğinden yeniden bağlanma.
+- Büyük kutu: ekler belirli boyutun üstündeyse (varsayılan 1 MB) ilk eşitlemede indirilmez, açılınca/indirilince çekilir.
+- Şema değişiklikleri GÖÇ (migration) ile: var olan `~/.kumru/kumru.db` veri kaybı olmadan yükselir (PRAGMA user_version), göç testi yazılır.
+
+## B. Gündelik kullanışlılık
+1. Çoklu seçim + toplu işlem (arşivle, sil, okundu/okunmadı, taşı, ertele, kategori), "görünenlerin tümünü seç", toplu işlemde Geri al.
+2. Doğrulama kodları: postadaki tek kullanımlık kod yerelde (AI'sız) algılanır; listede ve konuşmada "Kodu kopyala".
+3. Abonelikler ekranı: liste postası gönderenleri (posta sayısı, son tarih); gönderici başına "çık", "hepsini arşivle", "hep Bülten'e koy".
+4. Ekler ekranı: tüm ekler, türe/gönderene göre süzme, arama, konuşmaya git.
+5. Güvenlik uyarısı: SPF/DKIM/DMARC başarısız ya da görünen ad ile adres alanı çelişiyor (ör. adı "PayPal", alanı ilgisiz) ise konuşmada açık uyarı şeridi; AI gerektirmez.
+6. Elle kurallar: gönderen/konu/alıcı koşulu -> kategori, arşivle, okundu, yıldız; kural yönetim ekranı (düz dille kural da aynı listeye düşer); kurallar yeni gelen postaya uygulanır.
+7. Hazır yanıtlar (şablon) ve hesap başına imza.
+8. Yanıt gelmezse hatırlat: gönderirken "N gün içinde yanıt gelmezse hatırlat"; süre dolunca konuşma gelen kutusunun başına döner.
+9. Gönderen engelle; konuşmayı sessize al.
+10. Bildirim: yeni "Önemli" posta için tarayıcı/masaüstü bildirimi (izinle, ayardan kapatılır), sekme başlığında ve uygulama simgesinde okunmamış sayısı.
+11. Yazma: sürükle-bırak ek, panodan görsel yapıştırma; masaüstünde tarayıcı geri tuşu pencereyi kapatır.
+12. Kayıtlı aramalar (kenar çubuğunda "Görünümler").
+13. Takvim daveti (.ics) eki: tarih/saat/yer özeti gösterilir (yanıt gönderme yok). Postayı .eml olarak indir, yazdır.
+
+## C. AI (hepsi isteğe bağlı, tek tek kapatılır, araçsız, çıktı düz metin)
+- "Bugün" özeti: istenince; bugünkü önemli postalar, yanıt bekleyenler, yaklaşan tarihler; her madde kaynak konuşmaya bağlanır.
+- Yazarken metni dönüştür: kısalt, resmileştir, samimileştir, yazımı düzelt, çevir (dil seçilir). Sonuç önizlenir, kullanıcı "uygula" der.
+- Postayı çevir (kullanıcının diline).
+
+## D. Masaüstü programı (`desktop/`)
+- Electron: çift tıklanır, kendi penceresi, sunucu program içinde yalnız loopback'te ve rastgele portta çalışır, parola sorulmaz (açılış anahtarı içeriden verilir). Veri `~/.kumru` (Windows'ta kullanıcı klasörü). Sistem tepsisi/okunmamış rozeti, yeni posta bildirimi, tek örnek (ikinci açılış var olan pencereyi öne getirir), bağlantılar varsayılan tarayıcıda açılır.
+- GitHub Actions: etiket (v*) itilince Windows (kurulum .exe), macOS (.dmg), Linux (AppImage) derlenir ve sürüme eklenir. İmzasız; README'de SmartScreen uyarısı dürüstçe yazılır.
+
+## Kapsam dışı (v0.2)
+OAuth (Outlook/M365), App Store / Play Store mobil uygulaması (Apple geliştirici hesabı kararı kullanıcıda), PGP/S-MIME, JMAP, takvim/kişi eşitleme, çok kullanıcılı sunucu.
