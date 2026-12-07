@@ -4,7 +4,8 @@ import crypto from 'node:crypto';
 import { tx } from './db.js';
 import { safeRequest } from './net-guard.js';
 import { parseListUnsubscribe } from './unsubscribe.js';
-import { screenFor } from './store.js';
+import { screenFor, userRules, myEmails } from './store.js';
+import { ruleMatches } from './classify.js';
 import { HttpError } from './http-error.js';
 
 export const ACTIONS = ['read', 'unread', 'star', 'unstar', 'archive', 'trash', 'spam', 'not_spam', 'inbox', 'move'];
@@ -25,14 +26,32 @@ export async function ensureRoleFolder(app, accountId, role) {
   return folderByRole(app.db, accountId, role);
 }
 
-function resolveMessages(db, { message_ids, thread_ids }) {
-  const ids = new Set((message_ids || []).map(Number));
+// Tek istekte işlenebilecek kimlik sayısı (toplu işlem sınırı).
+export const MAX_IDS = 1000;
+export function idList(v, name) {
+  if (v == null) return [];
+  if (!Array.isArray(v) || v.some((x) => !Number.isSafeInteger(Number(x)))) throw new HttpError(400, 'bad_request', `${name} tam sayı dizisi olmalı`);
+  if (v.length > MAX_IDS) throw new HttpError(400, 'too_many_ids', `${name} en çok ${MAX_IDS} kimlik içerebilir`);
+  return v.map(Number);
+}
+
+function resolveMessages(db, body) {
+  const message_ids = idList(body.message_ids, 'message_ids'), thread_ids = idList(body.thread_ids, 'thread_ids');
+  const ids = new Set(message_ids);
   for (const t of thread_ids || []) for (const r of db.prepare('SELECT id FROM messages WHERE thread_id = ?').all(Number(t))) ids.add(r.id);
   if (!ids.size) return [];
-  const list = [...ids];
-  return db.prepare(`SELECT m.id, m.account_id, m.folder_id, m.uid, m.seen, m.flagged, m.snoozed_until, f.role, f.path
-    FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.id IN (${list.map(() => '?').join(',')})`).all(...list);
+  return rowsFor(db, [...ids]);
 }
+function rowsFor(db, list) {
+  const out = [];
+  for (let i = 0; i < list.length; i += 500) { // SQLite değişken sınırının altında kalmak için dilimle
+    const part = list.slice(i, i + 500);
+    out.push(...db.prepare(`SELECT m.id, m.thread_id, m.account_id, m.folder_id, m.uid, m.seen, m.flagged, m.snoozed_until, m.category, m.category_source, f.role, f.path
+      FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.id IN (${part.map(() => '?').join(',')})`).all(...part));
+  }
+  return out;
+}
+const priorOf = (msgs) => msgs.map((m) => ({ id: m.id, folder_id: m.folder_id, seen: m.seen, flagged: m.flagged, snoozed_until: m.snoozed_until, category: m.category, category_source: m.category_source }));
 
 const groupBy = (arr, key) => arr.reduce((m, x) => { const k = key(x); (m.get(k) || m.set(k, []).get(k)).push(x); return m; }, new Map());
 
@@ -75,7 +94,7 @@ export async function applyAction(app, body) {
   if (!ACTIONS.includes(action)) throw new HttpError(400, 'bad_request', 'geçersiz action');
   let msgs = resolveMessages(app.db, body);
   if (!msgs.length) throw new HttpError(400, 'bad_request', 'message_ids ya da thread_ids gerekli');
-  const prior = msgs.map((m) => ({ id: m.id, folder_id: m.folder_id, seen: m.seen, flagged: m.flagged, snoozed_until: m.snoozed_until }));
+  const prior = priorOf(msgs);
   const byAccount = groupBy(msgs, (m) => m.account_id);
   if (action === 'read' || action === 'unread') await setFlags(app, msgs, { seen: action === 'read' });
   else if (action === 'star' || action === 'unstar') await setFlags(app, msgs, { flagged: action === 'star' });
@@ -93,32 +112,148 @@ export async function applyAction(app, body) {
       await moveTo(app, subset, target);
     }
   }
-  app.emit('mail', { thread_ids: threadIdsOf(app.db, msgs.map((m) => m.id)) });
+  const tids = [...new Set(msgs.map((m) => m.thread_id))];
+  // Kullanıcı konuşmayı elden çıkardıysa "yanıt gelmedi" hatırlatması da kapanır.
+  if (['archive', 'trash', 'spam'].includes(action)) for (const t of tids) app.db.prepare('UPDATE threads SET reminded_at = NULL WHERE id = ?').run(t);
+  if (!body.silent) app.emit('mail', { thread_ids: tids });
   return { ok: true, affected: msgs.length, undo_token: remember(app, prior) };
+}
+
+/** Kategoriyi elle değiştirir (toplu); geri alınabilir. */
+export function categorize(app, { thread_ids, category }) {
+  const msgs = resolveMessages(app.db, { thread_ids });
+  if (!msgs.length) throw new HttpError(400, 'bad_request', 'thread_ids gerekli');
+  tx(app.db, () => { for (const m of msgs) app.db.prepare("UPDATE messages SET category = ?, category_source = 'user' WHERE id = ?").run(category, m.id); });
+  app.emit('mail', { thread_ids: [...new Set(msgs.map((m) => m.thread_id))] });
+  return { ok: true, undo_token: remember(app, priorOf(msgs)) };
+}
+
+/** Konuşmayı sessize al: gelen kutusundaki postaları arşivlenir, sonraki yanıtlar gelen kutusuna düşmeden arşivlenir. */
+export async function muteThreads(app, { thread_ids, muted = true }) {
+  const ids = idList(thread_ids, 'thread_ids');
+  if (!ids.length) throw new HttpError(400, 'bad_request', 'thread_ids gerekli');
+  if (typeof muted !== 'boolean') throw new HttpError(400, 'bad_request', 'muted true/false olmalı');
+  for (const t of ids) app.db.prepare('UPDATE threads SET muted = ? WHERE id = ?').run(muted ? 1 : 0, t);
+  let undo_token = null;
+  if (muted && app.db.prepare(`SELECT 1 FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'inbox' AND m.thread_id IN (${ids.map(() => '?').join(',')})`).get(...ids)) {
+    undo_token = (await applyAction(app, { action: 'archive', thread_ids: ids, silent: true })).undo_token;
+  }
+  app.emit('mail', { thread_ids: ids });
+  return { ok: true, undo_token };
+}
+
+/**
+ * Gelen kutusuna yeni düşen posta: sessize alınmış konuşma arşivlenir, kullanıcı kurallarının eylemleri (arşivle/okundu/yıldız)
+ * uygulanır, kalan "Önemli" okunmamış posta için bildirim olayı yayılır. Kurallar yalnız kuraldan SONRA gelen postaya uygulanır.
+ */
+export async function onNewInboxMessage(app, id, { notify = false } = {}) {
+  const db = app.db;
+  const m = db.prepare('SELECT m.*, t.muted FROM messages m JOIN threads t ON t.id = m.thread_id WHERE m.id = ?').get(id);
+  if (!m) return;
+  // Karşı taraf yanıt verdi: bekleyen/dolmuş hatırlatma kapanır.
+  if (!myEmails(db).has(m.from_email)) db.prepare('UPDATE threads SET reminded_at = NULL WHERE id = ?').run(m.thread_id);
+  const view = { from_email: m.from_email, subject: m.subject, text: m.text, to: [...JSON.parse(m.to_json), ...JSON.parse(m.cc_json)] };
+  const acts = {};
+  for (const r of userRules(db)) if (r.actions && m.date >= r.created_at && ruleMatches(r, view)) for (const [k, v] of Object.entries(r.actions)) if (v) acts[k] = true;
+  if (m.muted) acts.archive = true;
+  if (acts.mark_read && !m.seen) await applyAction(app, { action: 'read', message_ids: [id], silent: true });
+  if (acts.star && !m.flagged) await applyAction(app, { action: 'star', message_ids: [id], silent: true });
+  if (acts.archive) await applyAction(app, { action: 'archive', message_ids: [id], silent: true });
+  if (notify && !acts.archive && !acts.mark_read && !m.seen && !m.screen && m.category === 'important' && app.settings.get().notify) {
+    app.emit('new_mail', { message_id: id, thread_id: m.thread_id, account_id: m.account_id, from: { name: m.from_name, email: m.from_email }, subject: m.subject, snippet: m.snippet, date: m.date, category: m.category });
+  }
+}
+
+/** Kuralın eylemlerini var olan (gelen kutusundaki) eşleşen postalara uygular; kullanıcı önizlemeyi onayladıktan sonra çağrılır. */
+export async function applyRuleToExisting(app, rule, ids) {
+  if (!ids.length) return null;
+  tx(app.db, () => { if (rule.category) for (const id of ids) app.db.prepare("UPDATE messages SET category = ?, category_source = 'user_rule' WHERE id = ?").run(rule.category, id); });
+  const a = rule.actions || {};
+  let token = null;
+  // Eylemler yalnız gelen kutusundaki postalara: arşivlenmiş/gönderilmiş posta yeniden işlenmez.
+  const inbox = ids.filter((id) => app.db.prepare("SELECT 1 FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.id = ? AND f.role = 'inbox'").get(id)).slice(0, MAX_IDS);
+  if (inbox.length) {
+    if (a.mark_read) token = (await applyAction(app, { action: 'read', message_ids: inbox, silent: true })).undo_token;
+    if (a.star) token = (await applyAction(app, { action: 'star', message_ids: inbox, silent: true })).undo_token;
+    if (a.archive) token = (await applyAction(app, { action: 'archive', message_ids: inbox, silent: true })).undo_token;
+  }
+  return token;
+}
+
+// ---- yanıt gelmezse hatırlat ----
+/** Süresi dolan hatırlatmalar: yanıt gelmediyse konuşma gelen kutusunun başına döner. */
+export function fireReminders(app, now = Date.now()) {
+  const db = app.db, mine = myEmails(db), woke = [];
+  for (const r of db.prepare('SELECT * FROM reminders WHERE due_at <= ?').all(now)) {
+    const sent = db.prepare('SELECT id, thread_id FROM messages WHERE account_id = ? AND msgid = ? LIMIT 1').get(r.account_id, r.msgid);
+    // Gönderilen posta henüz yerelde yoksa (Gmail kopyası eşitlenmedi) bir gün daha beklenir, sonra vazgeçilir.
+    if (!sent) { if (now - r.due_at > 24 * 3600e3) db.prepare('DELETE FROM reminders WHERE id = ?').run(r.id); continue; }
+    db.prepare('DELETE FROM reminders WHERE id = ?').run(r.id);
+    const replied = db.prepare('SELECT from_email FROM messages WHERE thread_id = ? AND date > ?').all(sent.thread_id, r.created_at).some((x) => !mine.has(x.from_email));
+    if (replied) continue;
+    db.prepare('UPDATE threads SET reminded_at = ? WHERE id = ?').run(now, sent.thread_id);
+    woke.push(sent.thread_id);
+  }
+  if (woke.length) app.emit('reminder', { thread_ids: [...new Set(woke)] });
+  return woke.length;
+}
+
+// ---- tembel ek: içeriği istenince posta sunucusundan çek ----
+const loading = new Map();
+/** -> {filename, mime, content: Buffer}. İçerik yerelde yoksa sunucudan indirir, saklar; ilerleme "attachment" olayıyla yayılır. */
+export async function loadAttachment(app, id) {
+  const a = app.db.prepare('SELECT a.id, a.filename, a.mime, a.size, a.content, a.part, m.uid, m.folder_id, m.account_id FROM attachments a JOIN messages m ON m.id = a.message_id WHERE a.id = ?').get(Number(id));
+  if (!a) throw new HttpError(404, 'not_found', 'ek yok');
+  if (a.content != null || !a.part) return { filename: a.filename, mime: a.mime, content: Buffer.from(a.content || '') };
+  if (!loading.has(a.id)) {
+    loading.set(a.id, (async () => {
+      const folder = app.db.prepare('SELECT * FROM folders WHERE id = ?').get(a.folder_id);
+      const backend = app.backend(a.account_id);
+      if (a.uid == null || !backend.fetchPart) throw new HttpError(409, 'attachment_unavailable', 'Ek şu an indirilemiyor (posta taşınmış olabilir); eşitlemeden sonra yeniden deneyin');
+      let last = 0;
+      app.emit('attachment', { id: a.id, state: 'downloading', received: 0, size: a.size });
+      try {
+        const content = await backend.fetchPart(folder, a.uid, a.part, (n) => { if (Date.now() - last > 500) { last = Date.now(); app.emit('attachment', { id: a.id, state: 'downloading', received: n, size: a.size }); } });
+        app.db.prepare('UPDATE attachments SET content = ?, size = ? WHERE id = ?').run(content, content.length, a.id);
+        app.emit('attachment', { id: a.id, state: 'ready', size: content.length });
+        return content;
+      } catch (e) {
+        app.emit('attachment', { id: a.id, state: 'failed', error: e.code || 'download_failed' });
+        if (e instanceof HttpError) throw e;
+        throw new HttpError(502, 'attachment_download_failed', 'Ek posta sunucusundan indirilemedi');
+      }
+    })().finally(() => loading.delete(a.id)));
+  }
+  return { filename: a.filename, mime: a.mime, content: await loading.get(a.id) };
 }
 
 function threadIdsOf(db, ids) {
   if (!ids.length) return [];
-  return [...new Set(db.prepare(`SELECT thread_id FROM messages WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids).map((r) => r.thread_id))];
+  const out = new Set();
+  for (let i = 0; i < ids.length; i += 500) for (const r of db.prepare(`SELECT thread_id FROM messages WHERE id IN (${ids.slice(i, i + 500).map(() => '?').join(',')})`).all(...ids.slice(i, i + 500))) out.add(r.thread_id);
+  return [...out];
 }
 
 export async function undo(app, token) {
   const entry = app.undo.get(token);
   if (!entry) throw new HttpError(404, 'not_found', 'Geri alınacak işlem bulunamadı ya da süresi doldu');
   app.undo.delete(token);
-  const cur = resolveMessages(app.db, { message_ids: entry.prior.map((p) => p.id) });
-  const byId = new Map(cur.map((m) => [m.id, m]));
-  for (const p of entry.prior) {
-    const m = byId.get(p.id);
-    if (!m) continue;
-    if (m.folder_id !== p.folder_id) {
-      const dest = app.db.prepare('SELECT * FROM folders WHERE id = ?').get(p.folder_id);
-      if (dest) await moveTo(app, [m], dest);
-    }
-    const now = resolveMessages(app.db, { message_ids: [p.id] })[0];
-    if (now && (now.seen !== p.seen || now.flagged !== p.flagged)) await setFlags(app, [now], { seen: !!p.seen, flagged: !!p.flagged });
-    app.db.prepare('UPDATE messages SET snoozed_until = ? WHERE id = ?').run(p.snoozed_until, p.id);
+  const ids = entry.prior.map((p) => p.id), was = new Map(entry.prior.map((p) => [p.id, p]));
+  // Taşımalar hedef klasöre göre, bayraklar değere göre topluca geri alınır (toplu işlemde posta başına ayrı IMAP komutu gitmesin).
+  for (const [folderId, group] of groupBy(rowsFor(app.db, ids).filter((m) => m.folder_id !== was.get(m.id).folder_id), (m) => was.get(m.id).folder_id)) {
+    const dest = app.db.prepare('SELECT * FROM folders WHERE id = ?').get(folderId);
+    if (dest) await moveTo(app, group, dest);
   }
+  for (const flag of ['seen', 'flagged']) for (const val of [0, 1]) {
+    const group = rowsFor(app.db, ids).filter((m) => was.get(m.id)[flag] === val && m[flag] !== val);
+    if (group.length) await setFlags(app, group, { [flag]: !!val });
+  }
+  tx(app.db, () => {
+    for (const p of entry.prior) {
+      app.db.prepare('UPDATE messages SET snoozed_until = ? WHERE id = ?').run(p.snoozed_until, p.id);
+      if (p.category) app.db.prepare('UPDATE messages SET category = ?, category_source = ? WHERE id = ?').run(p.category, p.category_source, p.id);
+    }
+  });
   app.emit('mail', { thread_ids: threadIdsOf(app.db, entry.prior.map((p) => p.id)) });
   return { ok: true };
 }
@@ -128,7 +263,7 @@ export function snooze(app, { thread_ids, until }) {
   if (until != null && (!Number.isSafeInteger(until) || until <= Date.now())) throw new HttpError(400, 'bad_request', 'until gelecekte bir zaman (ms) olmalı');
   const msgs = resolveMessages(app.db, { thread_ids }).filter((m) => m.role === 'inbox');
   if (!msgs.length) throw new HttpError(400, 'bad_request', 'Gelen kutusunda ertelenecek posta yok');
-  const prior = msgs.map((m) => ({ id: m.id, folder_id: m.folder_id, seen: m.seen, flagged: m.flagged, snoozed_until: m.snoozed_until }));
+  const prior = priorOf(msgs);
   tx(app.db, () => { for (const m of msgs) app.db.prepare('UPDATE messages SET snoozed_until = ?, woke_at = NULL WHERE id = ?').run(until ?? null, m.id); });
   app.emit('mail', { thread_ids: thread_ids.map(Number) });
   return { ok: true, undo_token: remember(app, prior) };

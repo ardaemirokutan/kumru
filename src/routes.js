@@ -3,7 +3,7 @@ import { HttpError } from './http-error.js';
 import { PROVIDERS, UNSUPPORTED } from './providers.js';
 import { listAccounts, testAccount, addAccount, updateAccount, deleteAccount } from './accounts.js';
 import { listThreads, getThread, listFolders, suggestContacts } from './store.js';
-import { applyAction, undo, snooze, screenerList, screenerDecide, setSenderImages, unsubscribe } from './mail.js';
+import { applyAction, undo, snooze, screenerList, screenerDecide, setSenderImages, unsubscribe, loadAttachment, categorize, applyRuleToExisting } from './mail.js';
 import { queueSend, listOutbox, cancelOutbox, retryOutbox, saveDraft, listDrafts, saveUpload, composePrefill } from './outbox.js';
 import { CATEGORIES, ruleMatches, validateRule } from './classify.js';
 import { tx } from './db.js';
@@ -20,12 +20,20 @@ function checkedRule(rule) {
   return { match: rule.match, category: rule.category };
 }
 
+// İndirilen her şey (ek, .eml) "attachment" olarak ve tür koklanmadan gider.
+export function download(filename, body) {
+  const ascii = filename.replace(/[^\x20-\x7e]|["\\]/g, '_');
+  return { __raw: true, body, headers: {
+    'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+    'Content-Security-Policy': "default-src 'none'; sandbox" } };
+}
+
 export const routes = [
   ['GET', '/api/providers', () => ({ providers: PROVIDERS, unsupported: UNSUPPORTED })],
   ['GET', '/api/settings', ({ app }) => app.settings.public()],
   ['PATCH', '/api/settings', async ({ app, json }) => { const s = app.settings.patch(await json()); app.emit('settings', {}); return s; }],
 
-  ['GET', '/api/accounts', ({ app }) => ({ accounts: listAccounts(app.db) })],
+  ['GET', '/api/accounts', ({ app }) => ({ accounts: listAccounts(app) })],
   ['POST', '/api/accounts/test', async ({ app, json }) => testAccount(app, await json())],
   ['POST', '/api/accounts', async ({ app, json }) => ({ account: await addAccount(app, await json()) })],
   ['PATCH', '/api/accounts/:id', async ({ app, params, json }) => ({ account: updateAccount(app, params.id, await json()) })],
@@ -62,14 +70,10 @@ export const routes = [
     return { ok: true };
   }],
 
-  ['GET', '/api/attachments/:id', ({ app, params }) => {
-    const a = app.db.prepare('SELECT filename, content FROM attachments WHERE id = ?').get(int(params.id, 'id'));
-    if (!a) throw new HttpError(404, 'not_found', 'ek yok');
-    const ascii = a.filename.replace(/[^\x20-\x7e]|["\\]/g, '_');
+  ['GET', '/api/attachments/:id', async ({ app, params }) => {
+    const a = await loadAttachment(app, int(params.id, 'id')); // tembel ek ise önce posta sunucusundan çekilir
     // Ek asla tarayıcıda açılmaz: her zaman indirilir, tür koklanmaz.
-    return { __raw: true, body: Buffer.from(a.content || ''), headers: {
-      'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(a.filename)}`,
-      'Content-Security-Policy': "default-src 'none'; sandbox" } };
+    return download(a.filename, a.content);
   }],
   ['POST', '/api/uploads', async ({ app, req, query, raw }) => {
     const content = await raw(25 * 1024 * 1024);

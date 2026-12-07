@@ -5,7 +5,7 @@ import addressparser from 'nodemailer/lib/addressparser';
 import { tx } from './db.js';
 import { HttpError } from './http-error.js';
 import { ingest, messageRefs } from './store.js';
-import { ensureRoleFolder } from './mail.js';
+import { ensureRoleFolder, loadAttachment } from './mail.js';
 
 const EMAIL = /^[^@\s<>"]+@[^@\s<>"]+\.[^@\s<>"]+$/;
 
@@ -39,6 +39,8 @@ function normalize(app, p) {
   const fwd = (p.forward_attachment_ids || []).map(Number);
   for (const id of uploads) if (!app.db.prepare('SELECT 1 FROM uploads WHERE id = ?').get(id)) throw new HttpError(400, 'bad_request', `upload ${id} yok`);
   for (const id of fwd) if (!app.db.prepare('SELECT 1 FROM attachments WHERE id = ?').get(id)) throw new HttpError(400, 'bad_request', `ek ${id} yok`);
+  const remind = p.remind_days == null ? null : Number(p.remind_days);
+  if (remind !== null && !(Number.isInteger(remind) && remind >= 1 && remind <= 60)) throw new HttpError(400, 'bad_request', 'remind_days 1-60 arası tam sayı olmalı');
   let in_reply_to = null, references = [];
   if (p.reply_to_message_id) {
     const m = app.db.prepare('SELECT id, msgid FROM messages WHERE id = ?').get(Number(p.reply_to_message_id));
@@ -48,7 +50,7 @@ function normalize(app, p) {
   return {
     account_id: acc.id, to, cc, bcc, subject: p.subject || '', text: p.text || '', html: p.html || null,
     attachments: uploads, forward_attachment_ids: fwd, reply_to_message_id: p.reply_to_message_id ? Number(p.reply_to_message_id) : null,
-    in_reply_to, references,
+    in_reply_to, references, remind_days: remind,
   };
 }
 
@@ -97,15 +99,18 @@ export async function buildRaw(app, data) {
     if (!a) throw Object.assign(new Error('attachment_missing'), { code: 'attachment_missing' });
     return { filename: a.filename, contentType: a.mime, content: Buffer.from(a.content) };
   };
+  // İletilen ek henüz indirilmemişse (tembel ek) önce posta sunucusundan çekilir.
+  for (const id of data.forward_attachment_ids) if (app.db.prepare('SELECT 1 FROM attachments WHERE id = ?').get(id)) await loadAttachment(app, id);
   const atts = [...data.attachments.map((id) => need('uploads', id)), ...data.forward_attachment_ids.map((id) => need('attachments', id))];
+  const messageId = `<${crypto.randomUUID()}@${domain}>`;
   const fmt = (l) => l.map((a) => ({ name: a.name, address: a.email }));
   const node = new MailComposer({
     from: { name: acc.name, address: acc.email }, to: fmt(data.to), cc: fmt(data.cc), bcc: fmt(data.bcc),
     subject: data.subject, text: data.text, html: data.html || undefined, attachments: atts,
-    messageId: `<${crypto.randomUUID()}@${domain}>`, inReplyTo: data.in_reply_to || undefined,
+    messageId, inReplyTo: data.in_reply_to || undefined,
     references: data.references.length ? data.references.join(' ') : undefined,
   }).compile();
-  return { raw: await node.build(), envelope: node.getEnvelope() };
+  return { raw: await node.build(), envelope: node.getEnvelope(), messageId };
 }
 
 // Yükleme, onu kullanan başka bir kuyruk kaydı ya da taslak varken silinmez.
@@ -120,7 +125,7 @@ export async function processOutbox(app, now = Date.now()) {
     if (app.db.prepare("UPDATE outbox SET status = 'sending' WHERE id = ? AND status = 'queued'").run(r.id).changes !== 1) continue;
     const data = JSON.parse(r.data);
     try {
-      const { raw, envelope } = await buildRaw(app, data);
+      const { raw, envelope, messageId } = await buildRaw(app, data);
       const backend = app.backend(r.account_id);
       // Sunucu bazı alıcıları reddedip postayı yine de kabul edebilir (kısmi teslim).
       const rejected = ((await backend.send(raw, envelope))?.rejected || []).map((x) => String(x).toLowerCase());
@@ -128,6 +133,8 @@ export async function processOutbox(app, now = Date.now()) {
       for (const a of all) {
         if (!rejected.includes(a.email.toLowerCase())) app.db.prepare('INSERT INTO contacts (email, sent_to) VALUES (?, 1) ON CONFLICT(email) DO UPDATE SET sent_to = 1').run(a.email.toLowerCase());
       }
+      // "Yanıt gelmezse hatırlat": gönderilen postanın Message-ID'siyle beklemeye alınır (mail.js fireReminders).
+      if (data.remind_days) app.db.prepare('INSERT INTO reminders (account_id, msgid, subject, due_at, created_at) VALUES (?,?,?,?,?)').run(r.account_id, messageId, data.subject, now + data.remind_days * 86400e3, now);
       if (data.reply_to_message_id) app.db.prepare('UPDATE messages SET answered = 1, needs_reply = 0 WHERE id = ?').run(data.reply_to_message_id);
       // Posta gitti; Gönderilenler kopyası yazılamazsa kayıt "failed" olmamalı (yeniden deneme çift gönderir).
       try {

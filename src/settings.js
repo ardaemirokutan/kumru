@@ -10,11 +10,13 @@ export const DEFAULTS = {
   screener_asked: false,
   screener_since: 0,
   sync_limit: 500,
+  attachment_lazy_bytes: 1048576, // bundan büyük ekler ilk eşitlemede indirilmez (0 = hepsi hemen indirilir)
+  notify: true, // yeni "Önemli" posta bildirimi (arayüz ayrıca tarayıcı izni ister)
   ai_provider: null, // null | anthropic | openai | ollama | mock
   ai_model: '',
   ai_base_url: '',
   ai_mask: true,
-  ai_features: { summary: true, draft: true, classify: false, ask: true, rules: true },
+  ai_features: { summary: true, draft: true, classify: false, ask: true, rules: true, today: true, rewrite: true, translate: true },
 };
 const ENUMS = { language: ['auto', 'tr', 'en'], theme: ['auto', 'light', 'dark'], ai_provider: [null, 'anthropic', 'openai', 'ollama', 'mock'] };
 
@@ -47,6 +49,7 @@ export function createSettings(db, key) {
         } else if (typeof v !== typeof DEFAULTS[k]) throw new HttpError(400, 'bad_request', `${k} türü yanlış`);
         if (k === 'undo_send_seconds' && !(Number.isInteger(v) && v >= 0 && v <= 120)) throw new HttpError(400, 'bad_request', 'undo_send_seconds 0-120 olmalı');
         if (k === 'sync_limit' && !(Number.isInteger(v) && v >= 10 && v <= 5000)) throw new HttpError(400, 'bad_request', 'sync_limit 10-5000 olmalı');
+        if (k === 'attachment_lazy_bytes' && !(Number.isInteger(v) && v >= 0 && v <= 100 * 1024 * 1024)) throw new HttpError(400, 'bad_request', 'attachment_lazy_bytes 0-104857600 olmalı');
         if (k === 'ai_base_url' && v && !/^https?:\/\/[^\s]+$/.test(v)) throw new HttpError(400, 'bad_request', 'ai_base_url http(s) adresi olmalı');
         next[k] = k === 'ai_features' ? { ...cur.ai_features, ...v } : v;
       }

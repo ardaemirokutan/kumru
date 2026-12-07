@@ -6,7 +6,7 @@ import { EventEmitter } from 'node:events';
 import { openDb } from './db.js';
 import { loadKey } from './secret.js';
 import { createSettings } from './settings.js';
-import { wakeSnoozed } from './mail.js';
+import { wakeSnoozed, fireReminders } from './mail.js';
 import { processOutbox } from './outbox.js';
 import { demoBackend, seedDemo } from './demo.js';
 import { ImapBackend } from './imap.js';
@@ -46,7 +46,7 @@ export async function createApp(opts = {}) {
     if (closed) return Promise.resolve();
     if (!ticking) {
       ticking = (async () => {
-        try { wakeSnoozed(app, now); await processOutbox(app, now); } catch (e) { app.log(`zamanlayıcı hatası: ${e.code || e.message}`); }
+        try { wakeSnoozed(app, now); fireReminders(app, now); await processOutbox(app, now); } catch (e) { app.log(`zamanlayıcı hatası: ${e.code || e.message}`); }
       })().finally(() => { ticking = null; });
     }
     return ticking;

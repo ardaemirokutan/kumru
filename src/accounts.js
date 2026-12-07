@@ -31,17 +31,20 @@ export function resolveConfig(body) {
   const imap = p.imap || server(body.imap, 'IMAP'), smtp = p.smtp || server(body.smtp, 'SMTP');
   return {
     provider: p.id, email, name: String(body.name || email.split('@')[0]).replace(/[\r\n]/g, ' ').slice(0, 100),
-    username: String(body.username || email), password: body.password,
+    // Google uygulama şifresini dörtlü öbeklerle gösterir; kopyalanan boşluklar şifrenin parçası değildir.
+    username: String(body.username || email), password: p.id === 'gmail' ? body.password.replace(/\s+/g, '') : body.password,
     imap_host: imap.host, imap_port: imap.port, imap_security: imap.security,
     smtp_host: smtp.host, smtp_port: smtp.port, smtp_security: smtp.security,
   };
 }
 
-const view = (a) => ({
+// status: hesap satırında gösterilecek bağlantı durumu (bkz. imap.js setStatus); demo ve testte hep "connected".
+const view = (a, app) => ({
+  status: (!app || app.demo || app.opts.backend ? null : app.backends.get(a.id)?.status) || { state: 'connected', error: null, last_sync: null },
   id: a.id, name: a.name, email: a.email, provider: a.provider, username: a.username, signature: a.signature, is_gmail: !!a.is_gmail,
   imap: { host: a.imap_host, port: a.imap_port, security: a.imap_security }, smtp: { host: a.smtp_host, port: a.smtp_port, security: a.smtp_security },
 });
-export const listAccounts = (db) => db.prepare('SELECT * FROM accounts ORDER BY id').all().map(view);
+export const listAccounts = (app) => app.db.prepare('SELECT * FROM accounts ORDER BY id').all().map((a) => view(a, app));
 
 export async function testAccount(app, body) {
   const c = resolveConfig(body);
@@ -58,7 +61,7 @@ export async function addAccount(app, body) {
   if (app.demo) for (const [path, role] of DEMO_FOLDERS) app.db.prepare('INSERT INTO folders (account_id, path, name, role) VALUES (?,?,?,?)').run(id, path, path, role);
   else app.backend(id).start();
   app.emit('accounts', {});
-  return view(app.db.prepare('SELECT * FROM accounts WHERE id = ?').get(id));
+  return view(app.db.prepare('SELECT * FROM accounts WHERE id = ?').get(id), app);
 }
 
 export function insertAccount(app, c, isGmail = false) {
@@ -77,7 +80,7 @@ export function updateAccount(app, id, body) {
     app.db.prepare(`UPDATE accounts SET ${k} = ? WHERE id = ?`).run(body[k], a.id); // k sabit listeden
   }
   app.emit('accounts', {});
-  return view(app.db.prepare('SELECT * FROM accounts WHERE id = ?').get(a.id));
+  return view(app.db.prepare('SELECT * FROM accounts WHERE id = ?').get(a.id), app);
 }
 
 export async function deleteAccount(app, id) {

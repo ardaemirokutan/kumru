@@ -5,6 +5,7 @@ import net from 'node:net';
 import { decrypt } from './secret.js';
 import { ingest, deleteMessages } from './store.js';
 import { tx } from './db.js';
+import { onNewInboxMessage } from './mail.js';
 
 const ROLE_BY_FLAG = { '\\Inbox': 'inbox', '\\Sent': 'sent', '\\Drafts': 'drafts', '\\Trash': 'trash', '\\Junk': 'spam', '\\Archive': 'archive', '\\All': 'archive' };
 const ROLE_BY_NAME = [
@@ -32,7 +33,8 @@ function imapOptions(c) {
     host: c.imap_host, port: c.imap_port, secure: c.imap_security === 'tls',
     doSTARTTLS: c.imap_security === 'starttls' ? true : c.imap_security === 'none' ? false : undefined,
     auth: { user: c.username, pass: c.password }, logger: false, autoIdleDelay: 3000,
-    connectionTimeout: 20000, greetingTimeout: 15000,
+    // RFC 2177: IDLE 29 dakikadan önce yenilenmeli; sessizce kopan bağlantı böylece fark edilir.
+    connectionTimeout: 20000, greetingTimeout: 15000, maxIdleTime: 9 * 60 * 1000,
   };
 }
 function smtpTransport(c) {
@@ -47,6 +49,8 @@ function smtpTransport(c) {
 export function explainError(e) {
   const code = String(e?.code || '');
   const text = String(e?.responseText || e?.response || e?.message || '').replace(/\s+/g, ' ').slice(0, 200);
+  if (/too many simultaneous connections|too many connections|connection limit/i.test(text)) return { code: 'too_many_connections', message: 'Sağlayıcı bu hesap için eşzamanlı bağlantı sınırına ulaşıldığını bildirdi. Başka cihazlardaki posta programlarını kapatıp yeniden deneyin.', detail: text };
+  if (e?.serverResponseCode === 'OVERQUOTA' || /OVERQUOTA|quota exceeded|over quota|bandwidth limit/i.test(text)) return { code: 'over_quota', message: 'Sağlayıcı kota sınırının aşıldığını bildirdi (depolama ya da günlük aktarım). Bir süre sonra yeniden denenir.', detail: text };
   if (e?.authenticationFailed || code === 'EAUTH' || /AUTHENTICATIONFAILED|Invalid credentials|535/i.test(text)) {
     return { code: 'auth_failed', message: 'Sunucu kullanıcı adını ya da şifreyi kabul etmedi. Normal şifre yerine uygulama şifresi gerekebilir.', detail: text };
   }
@@ -74,11 +78,70 @@ export async function testConnection(c) {
   return out;
 }
 
+// ---- tembel ek indirme: BODYSTRUCTURE'a bakıp büyük ekleri atlayarak postayı yeniden kurma ----
+const isMulti = (n) => !!n?.childNodes?.length && /^multipart\//i.test(n.type || '');
+
+/** -> atlanacak (sonradan indirilecek) yaprak düğümler; kök çok parçalı değilse ya da atlanacak ek yoksa boş. */
+export function lazyParts(bs, threshold) {
+  const out = [];
+  if (!isMulti(bs) || !(threshold > 0)) return out;
+  (function walk(n) {
+    if (isMulti(n)) { n.childNodes.forEach(walk); return; }
+    const bodyText = /^text\/(plain|html)$/i.test(n.type || '') && n.disposition !== 'attachment';
+    if (n.part && !bodyText && (n.size || 0) > threshold) out.push(n);
+  })(bs);
+  return out;
+}
+
+/** Atlananlar dışındaki parçaların alınması gereken BODY[...] anahtarları. */
+export function lazyFetchKeys(bs, skip) {
+  const keys = [];
+  (function walk(n) {
+    if (n.part) keys.push(`${n.part}.MIME`);
+    if (isMulti(n)) n.childNodes.forEach(walk);
+    else if (n.part && !skip.has(n.part)) keys.push(n.part);
+  })(bs);
+  return keys;
+}
+
+/** Başlık + parçalardan RFC 822 kaynağı kurar; atlanan ekler boş gövdeli, X-Kumru-Part işaretli parça olarak kalır. */
+export function assembleLazy(headers, bs, parts, skip) {
+  const get = (k) => { const v = parts.get(k.toLowerCase()); if (v == null) throw new Error(`eksik parça: ${k}`); return v; };
+  // Göndericinin kendi X-Kumru-* başlığı işaret sayılmasın diye ayıklanır.
+  const mime = (part) => Buffer.from(get(`${part}.mime`).toString('latin1').replace(/^x-kumru-[^\r\n]*\r?\n([ \t][^\r\n]*\r?\n)*/gim, '').replace(/[\r\n]+$/, '') + '\r\n', 'latin1');
+  const body = (n) => {
+    if (!isMulti(n)) return [get(n.part)];
+    const b = n.parameters?.boundary;
+    if (!b) throw new Error('sınır (boundary) yok');
+    const out = [];
+    for (const ch of n.childNodes) {
+      out.push(Buffer.from(`--${b}\r\n`), mime(ch.part));
+      if (skip.has(ch.part)) out.push(Buffer.from(`X-Kumru-Part: ${ch.part}\r\nX-Kumru-Size: ${ch.size || 0}\r\n\r\n\r\n`));
+      else out.push(Buffer.from('\r\n'), ...body(ch), Buffer.from('\r\n'));
+    }
+    out.push(Buffer.from(`--${b}--\r\n`));
+    return out;
+  };
+  return Buffer.concat([Buffer.from(headers.toString('latin1').replace(/[\r\n]+$/, '') + '\r\n\r\n', 'latin1'), ...body(bs)]);
+}
+
+const lowerKeys = (map) => new Map([...(map || [])].map(([k, v]) => [String(k).toLowerCase(), v]));
+
 export class ImapBackend {
   constructor(app, accountId) {
     this.app = app; this.accountId = accountId; this.client = null; this.stopped = true;
     this.connecting = null; this.pollTimer = null; this.pokeTimer = null; this.retryTimer = null; this.retryMs = 5000; this.syncing = null;
+    // Hesap satırında gösterilen durum: connecting | syncing | connected | auth_error | offline | error
+    this.status = { state: 'connecting', error: null, last_sync: null };
   }
+
+  setStatus(state, error = null) {
+    this.status = { state, error, last_sync: state === 'connected' ? Date.now() : this.status.last_sync };
+    const legacy = state === 'syncing' ? 'syncing' : state === 'connected' ? 'idle' : 'error';
+    this.app.emit('sync', { account_id: this.accountId, state: legacy, status: this.status, ...(error ? { error } : {}) });
+  }
+
+  isGmail() { return !!this.app.db.prepare('SELECT is_gmail FROM accounts WHERE id = ?').get(this.accountId)?.is_gmail; }
 
   cfg() {
     const a = this.app.db.prepare('SELECT * FROM accounts WHERE id = ?').get(this.accountId);
@@ -104,7 +167,9 @@ export class ImapBackend {
     if (this.client?.usable) return this.client;
     if (!this.connecting) {
       this.connecting = (async () => {
-        const c = new ImapFlow(imapOptions(this.cfg()));
+        // Hesap başına TEK IMAP bağlantısı (eşitleme, IDLE, eylemler, ek indirme aynı bağlantıda sıraya girer):
+        // sağlayıcıların eşzamanlı bağlantı sınırının (Gmail 15, Yahoo/iCloud daha düşük) çok altında kalınır.
+        const c = this.app.opts.imapClient ? this.app.opts.imapClient(imapOptions(this.cfg()), this.accountId) : new ImapFlow(imapOptions(this.cfg()));
         c.on('error', () => {});
         c.on('close', () => { if (this.client === c) { this.client = null; this.scheduleRetry(); } });
         // IDLE bildirimleri: yeni posta, silinme, bayrak değişimi -> o klasörü yeniden eşitle.
@@ -120,8 +185,11 @@ export class ImapBackend {
   scheduleRetry() {
     if (this.stopped) return;
     clearTimeout(this.retryTimer);
-    this.retryTimer = setTimeout(() => this.syncAll().catch(() => {}), this.retryMs);
-    this.retryMs = Math.min(this.retryMs * 2, 60000);
+    // Kimlik hatasında sık deneme hesabı kilitletebilir: 15 dakikada bir. Diğerlerinde 5 sn'den 5 dk'ya katlanarak.
+    const wait = this.status.state === 'auth_error' ? 15 * 60 * 1000 : this.retryMs;
+    this.retryTimer = setTimeout(() => this.syncAll().catch(() => {}), this.app.opts.retryMs ?? wait);
+    this.retryTimer.unref?.();
+    this.retryMs = Math.min(this.retryMs * 2, 5 * 60 * 1000);
   }
 
   poke(path) {
@@ -154,10 +222,19 @@ export class ImapBackend {
     const gmail = c.capabilities.has('X-GM-EXT-1');
     const boxes = (await c.list()).filter((b) => !b.flags?.has('\\Noselect'));
     const taken = new Set();
-    const withRole = boxes.map((b) => ({ b, role: b.path.toUpperCase() === 'INBOX' ? 'inbox' : ROLE_BY_FLAG[b.specialUse] || null }));
+    // Önce sunucunun SPECIAL-USE bayrağı (imapflow: specialUseSource 'extension'/'user'); ada göre tahmin yalnız boş kalan roller için.
+    const byFlag = (b) => (b.specialUseSource === 'name' ? null : ROLE_BY_FLAG[b.specialUse] || null);
+    const withRole = boxes.map((b) => ({ b, role: b.path.toUpperCase() === 'INBOX' ? 'inbox' : byFlag(b) }));
+    // Hem \Archive hem \All varsa (Gmail dışı) gerçek arşiv klasörü önce gelir.
+    withRole.sort((a, b) => (b.b.specialUse === '\\Archive') - (a.b.specialUse === '\\Archive'));
     for (const x of withRole) { if (x.role && taken.has(x.role)) x.role = null; else if (x.role) taken.add(x.role); }
     for (const x of withRole) {
-      if (x.role || x.b.specialUse) continue;
+      if (x.role || x.b.specialUseSource !== 'name') continue;
+      const r = ROLE_BY_FLAG[x.b.specialUse];
+      if (r && !taken.has(r)) { x.role = r; taken.add(r); }
+    }
+    for (const x of withRole) {
+      if (x.role || (x.b.specialUse && x.b.specialUseSource !== 'name')) continue;
       const r = ROLE_BY_NAME.find(([re]) => re.test(x.b.name))?.[1];
       if (r && !taken.has(r)) { x.role = r; taken.add(r); }
     }
@@ -186,18 +263,20 @@ export class ImapBackend {
 
   async _syncAll() {
     const { app } = this;
-    app.emit('sync', { account_id: this.accountId, state: 'syncing' });
+    this.setStatus('syncing');
     this.inSync = true;
     try {
       await this.listFolders();
-      const folders = app.db.prepare("SELECT * FROM folders WHERE account_id = ? AND synced = 1 ORDER BY role = 'inbox'").all(this.accountId);
-      for (const f of folders) { if (this.stopped) return; await this.syncFolder(f); } // gelen kutusu en son: seçili kalır, IDLE orada
-      app.emit('sync', { account_id: this.accountId, state: 'idle' });
+      // Gelen kutusu önce (kullanıcı ilk onu görür); Gmail'de "Tüm Postalar" en son: diğer klasörlerde olan posta orada yeniden indirilmez.
+      const folders = app.db.prepare("SELECT * FROM folders WHERE account_id = ? AND synced = 1 ORDER BY role = 'archive', role <> 'inbox', id").all(this.accountId);
+      for (const f of folders) { if (this.stopped) return; await this.syncFolder(f); } // withBox her işten sonra gelen kutusuna döner: IDLE orada
+      this.setStatus('connected');
     } catch (e) {
       const err = explainError(e);
       app.log(`eşitleme hatası (hesap ${this.accountId}): ${err.code}`);
-      app.emit('sync', { account_id: this.accountId, state: 'error', error: { code: err.code, message: err.message } });
-      if (!this.client?.usable) this.scheduleRetry();
+      const offline = ['host_not_found', 'connect_failed', 'timeout', 'tls_error'].includes(err.code);
+      this.setStatus(err.code === 'auth_failed' ? 'auth_error' : offline ? 'offline' : 'error', { code: err.code, message: err.message });
+      if (!this.client?.usable || err.code === 'over_quota' || err.code === 'too_many_connections') this.scheduleRetry();
       throw e;
     } finally { this.inSync = false; }
   }
@@ -205,47 +284,103 @@ export class ImapBackend {
   async syncFolder(folder) {
     const { app } = this;
     const db = app.db;
-    const gmail = !!db.prepare('SELECT is_gmail FROM accounts WHERE id = ?').get(this.accountId)?.is_gmail;
+    const gmail = this.isGmail();
+    // Gmail "Tüm Postalar": her posta burada da durur. Başka klasörde yerel kopyası olan posta (X-GM-MSGID ile) burada tutulmaz.
+    const allMail = gmail && folder.role === 'archive';
+    const elsewhere = (gm) => !!gm && !!db.prepare('SELECT 1 FROM messages WHERE account_id = ? AND gm_msgid = ? AND folder_id <> ?').get(this.accountId, gm, folder.id);
     let changed = false;
     await this.withBox(folder.path, async (c) => {
       const uv = String(c.mailbox.uidValidity);
-      const localRows = () => db.prepare('SELECT id, uid, seen, flagged, answered FROM messages WHERE folder_id = ? AND uid IS NOT NULL').all(folder.id);
+      const localRows = () => db.prepare('SELECT id, uid, seen, flagged, answered, gm_msgid FROM messages WHERE folder_id = ? AND uid IS NOT NULL').all(folder.id);
+      const firstSync = !folder.uidvalidity;
       if (folder.uidvalidity && folder.uidvalidity !== uv) { deleteMessages(db, localRows().map((r) => r.id)); changed = true; }
       db.prepare('UPDATE folders SET uidvalidity = ? WHERE id = ?').run(uv, folder.id);
       const local = new Map(localRows().map((r) => [r.uid, r]));
-      const remote = new Map();
+      const remote = new Map(), gmIds = new Map();
       if (c.mailbox.exists) {
         const limit = app.settings.get().sync_limit;
         const minUid = minOf(local.keys());
         const range = minUid ? `${minUid}:*` : `${Math.max(1, c.mailbox.exists - limit + 1)}:*`;
-        for await (const m of c.fetch(range, { uid: true, flags: true }, { uid: !!minUid })) remote.set(m.uid, m.flags);
+        for await (const m of c.fetch(range, { uid: true, flags: true }, { uid: !!minUid })) { remote.set(m.uid, m.flags || new Set()); if (gmail && m.emailId) gmIds.set(m.uid, String(m.emailId)); }
       }
-      const gone = [...local.values()].filter((r) => !remote.has(r.uid));
+      // Sunucuda silinenler + (Tüm Postalar'da) artık başka klasörde de yerel kopyası olanlar.
+      const gone = [...local.values()].filter((r) => !remote.has(r.uid) || (allMail && elsewhere(r.gm_msgid)));
+      for (const r of gone) local.delete(r.uid);
       if (gone.length) { deleteMessages(db, gone.map((r) => r.id)); changed = true; }
       tx(db, () => {
         for (const [uid, flags] of remote) {
           const r = local.get(uid);
           if (!r) continue;
+          // v0.1'de indirilmiş postaların Gmail kimliği sonradan tamamlanır (tekilleştirme onlara da işlesin).
+          if (!r.gm_msgid && gmIds.has(uid)) db.prepare('UPDATE messages SET gm_msgid = ? WHERE id = ?').run(gmIds.get(uid), r.id);
           const s = flags.has('\\Seen') ? 1 : 0, f = flags.has('\\Flagged') ? 1 : 0, a = flags.has('\\Answered') ? 1 : 0;
           if (s !== r.seen || f !== r.flagged || a !== r.answered) { db.prepare('UPDATE messages SET seen = ?, flagged = ?, answered = ? WHERE id = ?').run(s, f, a, r.id); changed = true; }
         }
       });
-      const fresh = [...remote.keys()].filter((u) => !local.has(u)).sort((a, b) => a - b);
-      if (await this.fetchInto(c, folder, fresh, gmail)) changed = true;
+      const fresh = [];
+      for (const u of [...remote.keys()].filter((x) => !local.has(x)).sort((a, b) => a - b)) {
+        const gm = gmIds.get(u);
+        // Kendi taşıdığımız posta (uid henüz bilinmiyor): yeniden indirmeden uid'i yaz.
+        const pending = gm && db.prepare('SELECT id FROM messages WHERE folder_id = ? AND uid IS NULL AND gm_msgid = ?').get(folder.id, gm);
+        if (pending) { db.prepare('UPDATE messages SET uid = ? WHERE id = ?').run(u, pending.id); continue; }
+        if (allMail && elsewhere(gm)) continue;
+        fresh.push(u);
+      }
+      if (await this.fetchInto(c, folder, fresh, gmail, { notify: !firstSync && folder.role === 'inbox' })) changed = true;
     });
     if (changed) app.emit('mail', {});
   }
 
-  // shortcut: posta tümüyle (ekleriyle) indirilip veritabanına yazılır; çok büyük kutularda gövdeyi istenince çekmeye geçilmeli.
-  async fetchInto(c, folder, uids, gmail) {
+  // Önce BODYSTRUCTURE + boyut; küçük postalar tümüyle, büyük ekli postalar ekleri atlanarak indirilir (ek istenince çekilir).
+  async fetchInto(c, folder, uids, gmail, { notify = false } = {}) {
+    const { app } = this;
+    const threshold = app.settings.get().attachment_lazy_bytes;
     for (let i = 0; i < uids.length; i += 20) {
-      const msgs = await c.fetchAll(uids.slice(i, i + 20).join(','), { uid: true, flags: true, source: true, ...(gmail ? { threadId: true } : {}) }, { uid: true });
-      for (const m of msgs) {
-        if (!m.source) continue;
-        await ingest(this.app, { accountId: this.accountId, folderId: folder.id, uid: m.uid, raw: m.source, flags: m.flags || new Set(), gmThrid: m.threadId || null });
+      const metas = await c.fetchAll(uids.slice(i, i + 20).join(','), { uid: true, flags: true, size: true, bodyStructure: true, ...(gmail ? { threadId: true } : {}) }, { uid: true });
+      const full = [], lazy = [];
+      for (const m of metas) {
+        const skip = (m.size || 0) > threshold ? lazyParts(m.bodyStructure, threshold) : [];
+        (skip.length ? lazy : full).push({ m, skip: new Set(skip.map((n) => n.part)) });
+      }
+      const sources = new Map();
+      if (full.length) for (const m of await c.fetchAll(full.map((x) => x.m.uid).join(','), { uid: true, source: true }, { uid: true })) sources.set(m.uid, m.source);
+      for (const x of lazy) {
+        try {
+          const r = await c.fetchOne(String(x.m.uid), { uid: true, headers: true, bodyParts: lazyFetchKeys(x.m.bodyStructure, x.skip) }, { uid: true });
+          sources.set(x.m.uid, assembleLazy(r.headers, x.m.bodyStructure, lowerKeys(r.bodyParts), x.skip));
+          x.lazy = true;
+        } catch (e) {
+          if (!c.usable) throw e;
+          // Sunucu parça parça vermediyse (bozuk yapı, eksik yanıt) postanın tamamı indirilir.
+          sources.set(x.m.uid, (await c.fetchOne(String(x.m.uid), { uid: true, source: true }, { uid: true }))?.source);
+        }
+      }
+      for (const { m, lazy: isLazy } of [...full, ...lazy].sort((a, b) => a.m.uid - b.m.uid)) {
+        const raw = sources.get(m.uid);
+        if (!raw) continue;
+        const before = app.db.prepare('SELECT MAX(id) n FROM messages').get().n || 0;
+        const id = await ingest(app, { accountId: this.accountId, folderId: folder.id, uid: m.uid, raw, flags: m.flags || new Set(), gmThrid: m.threadId ? String(m.threadId) : null,
+          gmMsgid: gmail && m.emailId ? String(m.emailId) : null, lazy: !!isLazy });
+        if (id > before && folder.role === 'inbox') await onNewInboxMessage(app, id, { notify }).catch((e) => app.log(`yeni posta kuralları uygulanamadı: ${e.code || e.message}`));
       }
     }
     return uids.length > 0;
+  }
+
+  /** Tembel ekin içeriğini çözülmüş olarak indirir. onProgress(alınan bayt). */
+  async fetchPart(folder, uid, part, onProgress) {
+    return this.withBox(folder.path, async (c) => {
+      const d = await c.download(String(uid), part, { uid: true });
+      if (!d?.content) throw Object.assign(new Error('parça sunucuda bulunamadı'), { code: 'attachment_gone' });
+      const chunks = []; let n = 0;
+      for await (const ch of d.content) { chunks.push(ch); n += ch.length; onProgress?.(n); }
+      return Buffer.concat(chunks);
+    });
+  }
+
+  /** Postanın ham kaynağı (.eml indirme). */
+  async fetchSource(folder, uid) {
+    return this.withBox(folder.path, async (c) => (await c.fetchOne(String(uid), { uid: true, source: true }, { uid: true }))?.source || null);
   }
 
   /** Yerelde en eski postadan daha eski `count` postayı indirir; indirilen sayıyı döner. */
@@ -253,7 +388,7 @@ export class ImapBackend {
     const db = this.app.db;
     const min = db.prepare('SELECT MIN(uid) u FROM messages WHERE folder_id = ? AND uid IS NOT NULL').get(folder.id).u;
     if (!min || min <= 1) return 0;
-    const gmail = !!db.prepare('SELECT is_gmail FROM accounts WHERE id = ?').get(this.accountId)?.is_gmail;
+    const gmail = this.isGmail();
     const n = await this.withBox(folder.path, async (c) => {
       const older = [];
       for await (const m of c.fetch(`1:${min - 1}`, { uid: true }, { uid: true })) older.push(m.uid);
@@ -277,7 +412,10 @@ export class ImapBackend {
 
   /** -> Map(eski uid -> yeni uid); sunucu UIDPLUS vermezse boş (yeni uid sonraki eşitlemede Message-ID ile eşlenir). */
   async move(folder, uids, dest) {
-    return this.withBox(folder.path, async (c) => (await c.messageMove(uids.join(','), dest.path, { uid: true }))?.uidMap || new Map());
+    // Gmail "Tüm Postalar"dan çıkarmak yalnız Çöp/Spam'e taşımakla olur; başka hedefe (Gelen Kutusu, etiket) taşımak
+    // aslında etiket eklemektir: COPY. (MOVE'un kaynakta yaptığı silme, hesabın "expunge" ayarına göre postayı çöpe atabilir.)
+    const copy = this.isGmail() && folder.role === 'archive' && !['trash', 'spam'].includes(dest.role);
+    return this.withBox(folder.path, async (c) => (await (copy ? c.messageCopy(uids.join(','), dest.path, { uid: true }) : c.messageMove(uids.join(','), dest.path, { uid: true })))?.uidMap || new Map());
   }
 
   async createFolder(name) {
@@ -292,7 +430,7 @@ export class ImapBackend {
 
   /** Gönderilenler'e kopya yazar. Gmail kendisi kaydettiği için undefined döner. */
   async appendSent(sent, raw) {
-    if (this.cfg().is_gmail) return undefined;
+    if (this.isGmail()) { this.poke(sent.path); return undefined; } // Gmail'in kendi kopyası hemen eşitlensin
     const c = await this.ensure();
     return (await c.append(sent.path, raw, ['\\Seen']))?.uid ?? null;
   }

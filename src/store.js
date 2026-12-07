@@ -6,6 +6,9 @@ import { classify, ruleMatches } from './classify.js';
 import { analyzeHtml, renderHtml, htmlToText } from './html.js';
 import { parseListUnsubscribe } from './unsubscribe.js';
 import { parseQuery } from './search.js';
+import { detectCode } from './otp.js';
+import { senderWarning } from './authcheck.js';
+import { parseIcs } from './ics.js';
 
 const addrs = (x) => (Array.isArray(x) ? x : x ? [x] : []).flatMap((g) => g.value || [])
   .flatMap((a) => (a.group ? a.group : [a])).filter((a) => a.address).map((a) => ({ name: a.name || '', email: a.address.toLowerCase() }));
@@ -57,11 +60,11 @@ export function screenFor(app, fromEmail, folderRole, date) {
 }
 
 export function userRules(db) {
-  return db.prepare('SELECT id, rule FROM rules ORDER BY id').all().map((r) => ({ id: r.id, ...JSON.parse(r.rule) }));
+  return db.prepare('SELECT id, rule, created_at FROM rules WHERE enabled = 1 ORDER BY position, id').all().map((r) => ({ id: r.id, created_at: r.created_at, ...JSON.parse(r.rule) }));
 }
 
 /** Parses and stores one message. Returns the new message id (or existing id if already stored). */
-export async function ingest(app, { accountId, folderId, uid = null, raw, flags = new Set(), gmThrid = null }) {
+export async function ingest(app, { accountId, folderId, uid = null, raw, flags = new Set(), gmThrid = null, gmMsgid = null, lazy = false }) {
   const db = app.db;
   const parsed = await simpleParser(raw, { skipImageLinks: true, skipTextToHtml: true, skipTextLinks: true, skipHtmlToText: true });
   const h = rawHeaders(parsed);
@@ -73,16 +76,22 @@ export async function ingest(app, { accountId, folderId, uid = null, raw, flags 
   const html = parsed.html || null;
   const text = parsed.text || (html ? htmlToText(html) : '');
   const date = parsed.date?.getTime?.() || Date.now();
-  const atts = (parsed.attachments || []).map((a) => ({
-    filename: a.filename || (a.cid ? `${a.cid}` : 'ek'), mime: a.contentType || 'application/octet-stream', size: a.size || a.content?.length || 0,
-    cid: a.cid || null, inline: a.contentDisposition === 'inline' && !!a.cid && !!html && html.includes(`cid:${a.cid}`), content: a.content,
-  }));
+  const atts = (parsed.attachments || []).map((a) => {
+    // Tembel indirme (imap.js assembleLazy): büyük ek boş gövdeyle gelir, IMAP parça numarası X-Kumru-Part'tadır.
+    const part = lazy ? String(a.headers?.get('x-kumru-part') || '').trim() || null : null;
+    const enc = Number(a.headers?.get('x-kumru-size')) || 0;
+    return {
+      filename: a.filename || (a.cid ? `${a.cid}` : 'ek'), mime: a.contentType || 'application/octet-stream',
+      size: part ? (/base64/i.test(String(a.headers?.get('content-transfer-encoding') || '')) ? Math.round(enc * 0.73) : enc) : a.size || a.content?.length || 0,
+      cid: a.cid || null, inline: a.contentDisposition === 'inline' && !!a.cid && !!html && html.includes(`cid:${a.cid}`), content: part ? null : a.content, part,
+    };
+  });
   const { remote_images, trackers } = analyzeHtml(html);
   const unsub = h.get('list-unsubscribe') || null;
   const cls = classify({ from_email: from.email, subject: parsed.subject || '', text, headers: h, to, attachments: atts }, {
     myEmails: myEmails(db), isContact: (e) => !!db.prepare('SELECT 1 FROM contacts WHERE email = ? AND (sent_to = 1 OR screen = \'accepted\')').get(e),
   });
-  const rule = userRules(db).find((r) => ruleMatches(r, { from_email: from.email, subject: parsed.subject, text }));
+  const rule = userRules(db).find((r) => r.category && ruleMatches(r, { from_email: from.email, subject: parsed.subject, text, to: [...to, ...cc] }));
   if (rule) { cls.category = rule.category; cls.source = 'user_rule'; }
 
   return tx(db, () => {
@@ -99,18 +108,19 @@ export async function ingest(app, { accountId, folderId, uid = null, raw, flags 
     const snippet = text.replace(/\s+/g, ' ').trim().slice(0, 200);
     const id = Number(db.prepare(`INSERT INTO messages (account_id, folder_id, uid, thread_id, msgid, in_reply_to, subject, from_name, from_email,
       to_json, cc_json, reply_to_json, date, snippet, text, html, seen, flagged, answered, has_attachments, category, category_source, needs_reply,
-      list_unsubscribe, list_unsubscribe_post, remote_images, trackers, screen, auth_results)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+      list_unsubscribe, list_unsubscribe_post, remote_images, trackers, screen, auth_results, gm_msgid, otp)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
       accountId, folderId, uid, threadId, msgid, parsed.inReplyTo || null, parsed.subject || '', from.name, from.email,
       JSON.stringify(to), JSON.stringify(cc), JSON.stringify(replyTo), date, snippet, text, html,
       flags.has('\\Seen') ? 1 : 0, flags.has('\\Flagged') ? 1 : 0, flags.has('\\Answered') ? 1 : 0, atts.some((a) => !a.inline) ? 1 : 0,
       cls.category, cls.source || 'rule', cls.needs_reply, unsub, /one-click/i.test(h.get('list-unsubscribe-post') || '') ? 1 : 0,
       remote_images, trackers, screenFor(app, from.email, folder?.role, date), h.get('authentication-results') || null,
+      gmMsgid, myEmails(db).has(from.email) ? null : detectCode(parsed.subject, text),
     ).lastInsertRowid);
     for (const r of refs) db.prepare('INSERT INTO msg_refs (message_id, account_id, ref) VALUES (?,?,?)').run(id, accountId, r);
     for (const a of atts) {
-      db.prepare('INSERT INTO attachments (message_id, filename, mime, size, cid, inline, content) VALUES (?,?,?,?,?,?,?)')
-        .run(id, a.filename, a.mime, a.size, a.cid, a.inline ? 1 : 0, a.content);
+      db.prepare('INSERT INTO attachments (message_id, filename, mime, size, cid, inline, content, part) VALUES (?,?,?,?,?,?,?,?)')
+        .run(id, a.filename, a.mime, a.size, a.cid, a.inline ? 1 : 0, a.content, a.part);
     }
     db.prepare('INSERT INTO messages_fts (rowid, subject, sender, body) VALUES (?,?,?,?)').run(id, parsed.subject || '', `${from.name} ${from.email}`, text.slice(0, 100000));
     if (folder?.role === 'sent') {
@@ -132,7 +142,8 @@ export function deleteMessages(db, ids) {
 // ---------- read side ----------
 
 const BOX = {
-  inbox: "f.role = 'inbox' AND m.snoozed_until IS NULL AND m.screen IS NULL",
+  // Gelen kutusu + "yanıt gelmedi" hatırlatması dolan konuşmalar (yalnız Gönderilenler'de olsalar da başa döner).
+  inbox: "((f.role = 'inbox' AND m.snoozed_until IS NULL AND m.screen IS NULL) OR m.thread_id IN (SELECT id FROM threads WHERE reminded_at IS NOT NULL))",
   starred: "m.flagged = 1 AND COALESCE(f.role, '') NOT IN ('trash','spam') AND m.screen IS NULL",
   snoozed: 'm.snoozed_until IS NOT NULL',
   screener: "m.screen = 'pending'",
@@ -161,7 +172,7 @@ export function listThreads(app, { box = 'inbox', folder_id, account_id, tab, q,
     if (Number.isFinite(k) && Number.isFinite(i)) { having = 'HAVING sort_key < ? OR (sort_key = ? AND tid < ?)'; hp.push(k, k, i); }
   }
   const lim = Math.min(Math.max(Number(limit) || 50, 1), 200);
-  const rows = db.prepare(`SELECT m.thread_id AS tid, MAX(COALESCE(m.woke_at, m.date)) AS sort_key
+  const rows = db.prepare(`SELECT m.thread_id AS tid, MAX(COALESCE(m.woke_at, m.date), COALESCE((SELECT reminded_at FROM threads t WHERE t.id = m.thread_id), 0)) AS sort_key
     FROM messages m JOIN folders f ON f.id = m.folder_id WHERE ${where.join(' AND ')}
     GROUP BY m.thread_id ${having} ORDER BY sort_key DESC, tid DESC LIMIT ?`).all(...params, ...hp, lim + 1);
   const more = rows.length > lim;
@@ -179,6 +190,8 @@ function threadSummary(db, threadId, box, sortKey) {
   const latest = uniq[uniq.length - 1] || msgs[msgs.length - 1];
   const inboxMsgs = uniq.filter((m) => m.role === 'inbox');
   const lead = inboxMsgs[inboxMsgs.length - 1] || latest;
+  const t = db.prepare('SELECT muted, reminded_at FROM threads WHERE id = ?').get(threadId);
+  const coded = [...uniq].reverse().find((m) => m.otp);
   const people = [];
   for (const m of uniq) if (!people.some((p) => p.email === m.from_email)) people.push({ name: m.from_name, email: m.from_email });
   return {
@@ -189,6 +202,9 @@ function threadSummary(db, threadId, box, sortKey) {
     // Yanıt bekliyor: son gelen posta soru soruyor, yanıtlanmamış ve konuşmada son sözü kullanıcı söylememiş.
     needs_reply: !!lead.needs_reply && !lead.answered && !myEmails(db).has(latest.from_email), snoozed_until: Math.max(0, ...uniq.map((m) => m.snoozed_until || 0)) || null,
     woke: !!lead.woke_at, folder_roles: [...new Set(uniq.map((m) => m.role).filter(Boolean))],
+    muted: !!t?.muted, reminded: !!t?.reminded_at,
+    // Doğrulama kodu: konuşmadaki en yeni kodlu posta ("Kodu kopyala"); arayüz eski kodu (ör. 1 saatten eski) göstermeyebilir.
+    otp: coded ? { code: coded.otp, message_id: coded.id, date: coded.date } : null,
   };
 }
 
@@ -223,7 +239,9 @@ export function getThread(app, threadId, { remote = false, origin = '' } = {}) {
   return {
     thread: threadSummary(db, threadId, live.length ? 'inbox' : 'trash', null),
     messages: msgs.map((m) => {
-      const atts = db.prepare('SELECT id, filename, mime, size, cid, inline FROM attachments WHERE message_id = ?').all(m.id);
+      const atts = db.prepare('SELECT id, filename, mime, size, cid, inline, content IS NULL AND part IS NOT NULL AS remote FROM attachments WHERE message_id = ?').all(m.id);
+      const ics = atts.find((a) => !a.remote && (/^text\/calendar/i.test(a.mime) || /\.ics$/i.test(a.filename)));
+      const mine = myEmails(db);
       const contact = db.prepare('SELECT show_images, screen FROM contacts WHERE email = ?').get(m.from_email);
       const showImages = !!(remote || contact?.show_images);
       let html_view = null;
@@ -242,7 +260,11 @@ export function getThread(app, threadId, { remote = false, origin = '' } = {}) {
         from: { name: m.from_name, email: m.from_email }, to: JSON.parse(m.to_json), cc: JSON.parse(m.cc_json), reply_to: JSON.parse(m.reply_to_json),
         subject: m.subject, date: m.date, seen: !!m.seen, flagged: !!m.flagged, answered: !!m.answered,
         text: m.text, html_view, remote_images: m.remote_images, trackers: m.trackers, images_shown: showImages,
-        attachments: atts.map((a) => ({ id: a.id, filename: a.filename, mime: a.mime, size: a.size, inline: !!a.inline, url: `/api/attachments/${a.id}` })),
+        attachments: atts.map((a) => ({ id: a.id, filename: a.filename, mime: a.mime, size: a.size, inline: !!a.inline, url: `/api/attachments/${a.id}`, state: a.remote ? 'remote' : 'ready' })),
+        otp: m.otp || null,
+        warning: ['sent', 'drafts'].includes(m.role) ? null : senderWarning(m, { mine: mine.has(m.from_email) }),
+        calendar: ics ? parseIcs(Buffer.from(db.prepare('SELECT content FROM attachments WHERE id = ?').get(ics.id).content || '').toString('utf8')) : null,
+        eml_url: `/api/messages/${m.id}/eml`,
         list_unsubscribe: parseListUnsubscribe(m.list_unsubscribe, m.list_unsubscribe_post ? 'List-Unsubscribe=One-Click' : ''),
         category: m.category, category_source: m.category_source, needs_reply: !!m.needs_reply,
         snoozed_until: m.snoozed_until, screen: m.screen, sender_status: contact?.screen || null,

@@ -27,7 +27,9 @@ export function classify(m, ctx = {}) {
   return { category, needs_reply };
 }
 
-// User / AI-made rules: {match:{from?, from_domain?, subject_contains?, body_contains?}, category}
+// Kullanıcı / AI kuralları: {match:{from?, from_domain?, to?, subject_contains?, body_contains?}, category?, actions?:{archive?, mark_read?, star?}}
+// AI yalnız kategori kuralı önerir; arşivle/okundu/yıldız eylemlerini yalnız kullanıcı elle kurar.
+export const RULE_ACTIONS = ['archive', 'mark_read', 'star'];
 export function ruleMatches(rule, m) {
   const mt = rule.match || {};
   const from = (m.from_email || '').toLowerCase();
@@ -35,19 +37,24 @@ export function ruleMatches(rule, m) {
   if (mt.from) checks.push(from === String(mt.from).toLowerCase());
   if (mt.from_domain) { const d = String(mt.from_domain).toLowerCase().replace(/^@/, ''); checks.push(from.endsWith('@' + d) || from.endsWith('.' + d)); }
   if (mt.subject_contains) checks.push((m.subject || '').toLocaleLowerCase('tr').includes(String(mt.subject_contains).toLocaleLowerCase('tr')));
+  if (mt.to) { const t = String(mt.to).toLowerCase(); checks.push((m.to || []).some((a) => (a.email || '').toLowerCase().includes(t))); }
   if (mt.body_contains) checks.push((m.text || '').toLocaleLowerCase('tr').includes(String(mt.body_contains).toLocaleLowerCase('tr')));
   return checks.length > 0 && checks.every(Boolean);
 }
 
 export function validateRule(r) {
   if (!r || typeof r !== 'object') return 'kural nesne olmalı';
-  if (!CATEGORIES.includes(r.category)) return 'category geçersiz';
+  const acts = r.actions == null ? {} : r.actions;
+  if (typeof acts !== 'object' || Array.isArray(acts)) return 'actions nesne olmalı';
+  for (const [k, v] of Object.entries(acts)) if (!RULE_ACTIONS.includes(k) || typeof v !== 'boolean') return `bilinmeyen eylem: ${k}`;
+  const hasAction = RULE_ACTIONS.some((k) => acts[k]);
+  if (r.category == null ? !hasAction : !CATEGORIES.includes(r.category)) return hasAction || r.category != null ? 'category geçersiz' : 'category ya da en az bir eylem gerekli';
   const mt = r.match;
   if (!mt || typeof mt !== 'object') return 'match gerekli';
   const keys = Object.keys(mt).filter((k) => mt[k] != null && mt[k] !== '');
   if (!keys.length) return 'match en az bir koşul içermeli';
   for (const k of keys) {
-    if (!['from', 'from_domain', 'subject_contains', 'body_contains'].includes(k)) return `bilinmeyen koşul: ${k}`;
+    if (!['from', 'from_domain', 'to', 'subject_contains', 'body_contains'].includes(k)) return `bilinmeyen koşul: ${k}`;
     if (typeof mt[k] !== 'string' || mt[k].length > 200) return `${k} metin olmalı`;
   }
   return null;
