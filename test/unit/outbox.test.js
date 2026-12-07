@@ -113,3 +113,13 @@ test('yanıt ön doldurma: yanıtla / tümünü yanıtla', async () => {
   assert.equal(composePrefill(app, { mode: 'reply', message_id: again }).subject, 'RE: Plan');
   assert.throws(() => composePrefill(app, { mode: 'sil', message_id: id }), { code: 'bad_request' });
 });
+
+test('Gönderilenler kopyası yazılamazsa posta yeniden gönderilmez', async () => {
+  const { app, backend } = await makeApp();
+  backend.appendSent = async () => { throw new Error('APPEND reddedildi'); };
+  const q = queueSend(app, { account_id: 1, to: ['ali@example.net'], subject: 'Bir kez', text: 'x', send_at: Date.now() });
+  await processOutbox(app, q.send_at + 1);
+  await processOutbox(app, q.send_at + 2);
+  assert.equal(backend.calls.filter((c) => c[0] === 'send').length, 1);
+  assert.equal(listOutbox(app).length, 0);
+});

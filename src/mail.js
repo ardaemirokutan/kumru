@@ -12,14 +12,16 @@ export function folderByRole(db, accountId, role) {
   return db.prepare('SELECT * FROM folders WHERE account_id = ? AND role = ? ORDER BY id LIMIT 1').get(accountId, role);
 }
 
-async function ensureRoleFolder(app, accountId, role) {
+// Sunucuda bu roldeki klasör yoksa (yalın IMAP sunucuları) standart adla oluşturulur.
+const CREATE_AS = { archive: 'Archive', sent: 'Sent', trash: 'Trash', spam: 'Junk' };
+export async function ensureRoleFolder(app, accountId, role) {
   const f = folderByRole(app.db, accountId, role);
   if (f) return f;
-  if (role !== 'archive') throw new HttpError(409, 'folder_missing', `Bu hesapta "${role}" klasörü yok`);
-  const path = await app.backend(accountId).createFolder('Archive');
-  app.db.prepare('INSERT OR IGNORE INTO folders (account_id, path, name, role) VALUES (?, ?, ?, ?)').run(accountId, path, 'Archive', 'archive');
-  app.db.prepare("UPDATE folders SET role = 'archive' WHERE account_id = ? AND path = ?").run(accountId, path);
-  return folderByRole(app.db, accountId, 'archive');
+  if (!CREATE_AS[role]) throw new HttpError(409, 'folder_missing', `Bu hesapta "${role}" klasörü yok`);
+  const path = await app.backend(accountId).createFolder(CREATE_AS[role]);
+  app.db.prepare(`INSERT INTO folders (account_id, path, name, role) VALUES (?, ?, ?, ?)
+    ON CONFLICT(account_id, path) DO UPDATE SET role = excluded.role`).run(accountId, path, CREATE_AS[role], role);
+  return folderByRole(app.db, accountId, role);
 }
 
 function resolveMessages(db, { message_ids, thread_ids }) {

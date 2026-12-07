@@ -5,7 +5,7 @@ import addressparser from 'nodemailer/lib/addressparser';
 import { tx } from './db.js';
 import { HttpError } from './http-error.js';
 import { ingest, messageRefs } from './store.js';
-import { folderByRole } from './mail.js';
+import { ensureRoleFolder } from './mail.js';
 
 const EMAIL = /^[^@\s<>"]+@[^@\s<>"]+\.[^@\s<>"]+$/;
 
@@ -116,11 +116,12 @@ export async function processOutbox(app, now = Date.now()) {
         app.db.prepare('INSERT INTO contacts (email, sent_to) VALUES (?, 1) ON CONFLICT(email) DO UPDATE SET sent_to = 1').run(a.email.toLowerCase());
       }
       if (data.reply_to_message_id) app.db.prepare('UPDATE messages SET answered = 1, needs_reply = 0 WHERE id = ?').run(data.reply_to_message_id);
-      const sent = folderByRole(app.db, r.account_id, 'sent');
-      if (sent) {
+      // Posta gitti; Gönderilenler kopyası yazılamazsa kayıt "failed" olmamalı (yeniden deneme çift gönderir).
+      try {
+        const sent = await ensureRoleFolder(app, r.account_id, 'sent');
         const uid = await backend.appendSent(sent, raw);
         if (uid !== undefined) await ingest(app, { accountId: r.account_id, folderId: sent.id, uid, raw, flags: new Set(['\\Seen']) });
-      }
+      } catch (e) { app.log(`Gönderilenler kopyası yazılamadı (hesap ${r.account_id}): ${e.code || e.name}`); }
       app.db.prepare("DELETE FROM outbox WHERE id = ? AND status = 'sent'").run(r.id);
       for (const id of data.attachments) app.db.prepare('DELETE FROM uploads WHERE id = ?').run(id);
       app.emit('outbox', { id: r.id, status: 'sent' });
