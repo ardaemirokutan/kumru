@@ -94,7 +94,8 @@ test('screener, görsel izni, abonelik, kurallar, ayarlar, hesaplar', async () =
   assert.equal(pending.length, 3);
   await ok(s.post('/api/screener', { email: pending[0].email, decision: 'accept' }));
   await ok(s.post('/api/screener', { email: pending[1].email, decision: 'block' }));
-  assert.equal((await ok(s.get('/api/screener'))).senders.length, 1);
+  const after = await ok(s.get('/api/screener'));
+  assert.deepEqual([after.senders.length, after.blocked], [1, [pending[1].email]]);
 
   const nl = (await ok(s.get(`/api/threads?box=all&q=${encodeURIComponent('subject:"yerel yapay"')}`))).threads[0];
   await ok(s.post('/api/senders/images', { email: 'bulten@teknoloji.example.org', show_images: true }));

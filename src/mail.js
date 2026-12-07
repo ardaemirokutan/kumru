@@ -154,7 +154,8 @@ export function screenerDecide(app, { email, decision }) {
   const screen = decision === 'accept' ? 'accepted' : 'blocked';
   tx(app.db, () => {
     app.db.prepare('INSERT INTO contacts (email, screen) VALUES (?, ?) ON CONFLICT(email) DO UPDATE SET screen = excluded.screen').run(e, screen);
-    app.db.prepare("UPDATE messages SET screen = ? WHERE from_email = ? AND screen = 'pending'")
+    // Kabul, daha önce verilmiş bir reddi de geri alır.
+    app.db.prepare("UPDATE messages SET screen = ? WHERE from_email = ? AND screen IN ('pending', 'blocked')")
       .run(decision === 'accept' ? null : 'blocked', e);
   });
   app.emit('mail', {});

@@ -211,6 +211,9 @@ test('screener: ilk kez yazan onaya düşer; kabul gelen kutusuna alır, ret bir
   assert.ok(!inbox.includes('yine ben') && !inbox.includes('teklif'));
   assert.equal(screenerList(app.db).length, 0);
   assert.throws(() => screenerDecide(app, { email: 'x@example.org', decision: 'sil' }), { code: 'bad_request' });
+  screenerDecide(app, { email: 'spamci@example.org', decision: 'accept' }); // ret geri alınabilir
+  assert.equal(msg(later).screen, null);
+  assert.ok(listThreads(app, { box: 'inbox' }).threads.some((t) => t.subject === 'yine ben'));
 });
 
 test('List-Unsubscribe ayrıştırma (RFC 2369 / 8058)', () => {

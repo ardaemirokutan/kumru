@@ -88,7 +88,7 @@ export const routes = [
   ['DELETE', '/api/outbox/:id', ({ app, params }) => cancelOutbox(app, params.id)],
   ['POST', '/api/outbox/:id/retry', ({ app, params }) => retryOutbox(app, params.id)],
 
-  ['GET', '/api/screener', ({ app }) => ({ senders: screenerList(app.db) })],
+  ['GET', '/api/screener', ({ app }) => ({ senders: screenerList(app.db), blocked: app.db.prepare("SELECT email FROM contacts WHERE screen = 'blocked' ORDER BY email").all().map((r) => r.email) })],
   ['POST', '/api/screener', async ({ app, json }) => screenerDecide(app, await json())],
   ['POST', '/api/senders/images', async ({ app, json }) => setSenderImages(app, await json())],
   ['POST', '/api/unsubscribe', async ({ app, json }) => unsubscribe(app, await json())],

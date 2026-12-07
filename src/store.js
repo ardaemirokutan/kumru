@@ -239,7 +239,7 @@ export function getThread(app, threadId, { remote = false, origin = '' } = {}) {
         id: m.id, account_id: m.account_id, folder_id: m.folder_id, folder_role: m.role, msgid: m.msgid,
         from: { name: m.from_name, email: m.from_email }, to: JSON.parse(m.to_json), cc: JSON.parse(m.cc_json), reply_to: JSON.parse(m.reply_to_json),
         subject: m.subject, date: m.date, seen: !!m.seen, flagged: !!m.flagged, answered: !!m.answered,
-        text: m.text, html: m.html, html_view, remote_images: m.remote_images, trackers: m.trackers, images_shown: showImages,
+        text: m.text, html_view, remote_images: m.remote_images, trackers: m.trackers, images_shown: showImages,
         attachments: atts.map((a) => ({ id: a.id, filename: a.filename, mime: a.mime, size: a.size, inline: !!a.inline, url: `/api/attachments/${a.id}` })),
         list_unsubscribe: parseListUnsubscribe(m.list_unsubscribe, m.list_unsubscribe_post ? 'List-Unsubscribe=One-Click' : ''),
         category: m.category, category_source: m.category_source, needs_reply: !!m.needs_reply,
