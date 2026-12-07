@@ -23,7 +23,12 @@ async function call(fetchFn, url, init) {
   return body;
 }
 const post = (fetchFn, url, headers, body) => call(fetchFn, url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
-const trimUrl = (u) => String(u).replace(/\/+$/, '');
+function trimUrl(u) {
+  let ok = false;
+  try { ok = /^https?:$/.test(new URL(u).protocol); } catch { /* aşağıda */ }
+  if (!ok) throw new HttpError(400, 'ai_config', 'AI sunucu adresi http(s) URL olmalı');
+  return String(u).replace(/\/+$/, '');
+}
 
 function anthropic({ model, api_key }, fetchFn) {
   const headers = { 'x-api-key': api_key || '', 'anthropic-version': '2026-10-21' };

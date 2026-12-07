@@ -71,10 +71,16 @@ const S = {
 };
 const jsonHint = (schema) => `\nReply with one JSON object only, matching this JSON Schema exactly:\n${JSON.stringify(schema)}`;
 
+/** Kayıtlı ayar + (sınama için) istekle gelen geçici değerler. Kayıtlı anahtar yalnız kayıtlı sağlayıcı VE adresle kullanılır. */
 export function aiConfig(app, override = {}) {
   const s = app.settings.get();
-  const provider = override.provider ?? s.ai_provider;
-  return { provider, model: override.model ?? (s.ai_model || DEFAULT_MODEL[provider] || ''), base_url: override.base_url ?? s.ai_base_url, api_key: override.api_key ?? app.settings.aiKey() };
+  const provider = override.provider ?? s.ai_provider, base_url = override.base_url ?? s.ai_base_url;
+  const saved = app.settings.aiKey();
+  const same = provider === s.ai_provider && base_url === s.ai_base_url;
+  if (!same && saved && !override.api_key && provider !== 'ollama' && provider !== 'mock') {
+    throw new HttpError(400, 'ai_key_required', 'Sağlayıcı ya da adres değiştiğinde API anahtarı yeniden girilmelidir; kayıtlı anahtar başka adrese gönderilmez');
+  }
+  return { provider, model: override.model ?? (s.ai_model || DEFAULT_MODEL[provider] || ''), base_url, api_key: override.api_key ?? (same ? saved : null) };
 }
 
 function begin(app, feature) {

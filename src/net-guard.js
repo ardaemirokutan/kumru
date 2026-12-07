@@ -60,7 +60,7 @@ export async function safeRequest(url, opts = {}) {
         timeout: timeoutMs,
       }, (r) => {
         const chunks = []; let n = 0;
-        r.on('data', (c) => { n += c.length; if (n > maxBytes) { req.destroy(new Error('yanıt çok büyük')); return; } chunks.push(c); });
+        r.on('data', (c) => { n += c.length; if (n > maxBytes) { reject(new Error('yanıt çok büyük')); req.destroy(); return; } chunks.push(c); });
         r.on('end', () => resolve({ status: r.statusCode, headers: r.headers, body: Buffer.concat(chunks) }));
         r.on('error', reject);
       });

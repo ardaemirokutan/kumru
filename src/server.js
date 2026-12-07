@@ -27,9 +27,11 @@ const compile = (list) => list.map(([method, pattern, fn, opts]) => {
   return { method, re, names, fn, opts: opts || {} };
 });
 
-export function createServer(app, { host = '127.0.0.1', port = 7878, allowedHosts = [], webDir = new URL('../web', import.meta.url).pathname } = {}) {
+export function createServer(app, { host = '127.0.0.1', port = 7878, allowedHosts = [], launchKeyMs = 5 * 60 * 1000, webDir = new URL('../web', import.meta.url).pathname } = {}) {
   const loopback = isLoopbackHost(host);
+  // Açılış anahtarı: tek kullanımlık ve kısa ömürlü. URL parçasında (#key=) taşınır, sunucuya yalnız POST /api/login gövdesinde gelir.
   const launchKey = crypto.randomBytes(24).toString('base64url');
+  const launch = { used: false, exp: Date.now() + launchKeyMs };
   const table = compile([...routes, ...aiRoutes]);
   const fails = { n: 0, until: 0 };
   const hostname = (h) => String(h || '').toLowerCase().replace(/:\d+$/, '');
@@ -56,7 +58,11 @@ export function createServer(app, { host = '127.0.0.1', port = 7878, allowedHost
     return clear ? `${COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${secure}`
       : `${COOKIE}=${exp}.${sign(exp)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_MS / 1000}${secure}`;
   }
-  const keyOk = (k) => loopback && typeof k === 'string' && k.length === launchKey.length && crypto.timingSafeEqual(Buffer.from(k), Buffer.from(launchKey));
+  function useKey(k) {
+    if (!loopback || launch.used || Date.now() > launch.exp || typeof k !== 'string' || k.length !== launchKey.length) return false;
+    if (!crypto.timingSafeEqual(Buffer.from(k), Buffer.from(launchKey))) return false;
+    return (launch.used = true);
+  }
 
   function send(res, status, body, headers = {}) {
     const buf = Buffer.isBuffer(body) ? body : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
@@ -114,12 +120,6 @@ export function createServer(app, { host = '127.0.0.1', port = 7878, allowedHost
     if (p === '/img' && req.method === 'GET') return serveImage(res, url.searchParams);
     if (!p.startsWith('/api/')) {
       if (req.method !== 'GET' && req.method !== 'HEAD') return fail(res, 405, 'method_not_allowed', 'yalnız GET');
-      if (url.searchParams.has('key')) {
-        // Açılış bağlantısı: anahtar doğruysa çerezi ver ve anahtarı adres çubuğundan sil.
-        if (!keyOk(url.searchParams.get('key'))) return fail(res, 403, 'bad_key', 'Açılış anahtarı geçersiz. Kumru\'yu yeniden başlatıp yeni bağlantıyı kullanın.');
-        res.writeHead(302, { Location: '/', 'Set-Cookie': sessionCookie(req), 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
-        return res.end();
-      }
       return serveStatic(req, res, p);
     }
 
@@ -145,7 +145,7 @@ export function createServer(app, { host = '127.0.0.1', port = 7878, allowedHost
     if (p === '/api/login' && req.method === 'POST') {
       if (Date.now() < fails.until) return fail(res, 429, 'too_many_attempts', 'Çok fazla hatalı deneme. Bir dakika sonra yeniden deneyin.');
       const b = await json();
-      const good = (b.key && keyOk(b.key)) || (typeof b.password === 'string' && checkPassword(b.password, app.settings.passwordHash()));
+      const good = useKey(b.key) || (typeof b.password === 'string' && checkPassword(b.password, app.settings.passwordHash()));
       if (!good) {
         if (++fails.n >= 5) { fails.n = 0; fails.until = Date.now() + 60000; }
         return fail(res, 401, 'bad_credentials', 'Parola ya da anahtar hatalı');

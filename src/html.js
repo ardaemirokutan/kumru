@@ -75,23 +75,39 @@ export function renderHtml(html, { cid = () => null, proxy = null, imgSrc = '' }
   return head + out;
 }
 
-// Plain text for AI input: drop hidden elements (white/zero-size text injection), then tags.
+// Düz metin (arama, özet ve AI girdisi için). Gizlenmiş öğelerin (display:none, sıfır punto, beyaz yazı,
+// hidden) içeriği atılır; e-postaya gizlice yazılmış "model talimatları" böylece modele gitmez.
+// shortcut: stil sayfasındaki sınıflarla ya da arka planla aynı renkle gizleme yakalanmaz; gerçek HTML ayrıştırıcıya geçilirse eklenir.
+const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
+const BLOCK = /^(p|div|tr|li|h[1-6]|table|blockquote|section|article|ul|ol)$/;
+const HIDDEN_STYLE = /display:none|visibility:hidden|font-size:0(?![.\d]*[1-9])|max-height:0(?![.\d])|opacity:0(?![.\d]*[1-9])|(?:^|;)color:(#fff\b|#ffffff|white|transparent|rgba?\(255,255,255)|(?:^|;)(?:width|height):0(?![.\d])|(?:left|top|text-indent):-\d{3,}/;
+function hiddenAttrs(attrs) {
+  if (/(?:^|\s)hidden(?=\s|=|$)/i.test(attrs.replace(/"[^"]*"|'[^']*'/g, '""'))) return true;
+  const st = /\sstyle\s*=\s*("[^"]*"|'[^']*')/i.exec(attrs);
+  return !!st && HIDDEN_STYLE.test(decodeEntities(st[1].slice(1, -1)).replace(/\s/g, '').toLowerCase());
+}
+
 export function htmlToText(html) {
   if (!html) return '';
-  let s = String(html)
-    .replace(/<(script|style|head|title)\b[\s\S]*?<\/\1\s*>/gi, ' ')
-    .replace(/<!--[\s\S]*?-->/g, ' ');
-  const HIDDEN = /<([a-z0-9]+)\b[^>]*style\s*=\s*("[^"]*"|'[^']*')[^>]*>[\s\S]*?<\/\1\s*>/gi;
-  const isHidden = (style) => {
-    const st = style.replace(/\s/g, '').toLowerCase();
-    return /display:none|visibility:hidden|font-size:0|max-height:0|opacity:0|color:(#fff\b|#ffffff|white|transparent)|width:0[^.0-9]|height:0[^.0-9]/.test(st + ';');
-  };
-  for (let i = 0; i < 5; i++) {
-    const next = s.replace(HIDDEN, (all, tag, style) => (isHidden(style) ? ' ' : all));
-    if (next === s) break;
-    s = next;
+  const s = String(html).replace(/<!--[\s\S]*?-->/g, ' ').replace(/<(script|style|head|title|template|noscript)\b[\s\S]*?<\/\1\s*>/gi, ' ');
+  const stack = []; // açık öğeler: [ad, gizli mi]
+  let out = '', last = 0, hide = 0;
+  for (const m of s.matchAll(/<(\/?)([a-z][a-z0-9]*)\b((?:"[^"]*"|'[^']*'|[^'">])*)>/gi)) {
+    if (!hide) out += s.slice(last, m.index);
+    last = m.index + m[0].length;
+    const tag = m[2].toLowerCase();
+    if (m[1]) {
+      const i = stack.findLastIndex((e) => e[0] === tag);
+      if (i >= 0) for (const e of stack.splice(i)) if (e[1]) hide--;
+      if (!hide && BLOCK.test(tag)) out += '\n';
+    } else {
+      if (tag === 'br' && !hide) out += '\n';
+      if (VOID.has(tag) || /\/\s*$/.test(m[3])) continue;
+      const hidden = hiddenAttrs(' ' + m[3]);
+      stack.push([tag, hidden]);
+      if (hidden) hide++;
+    }
   }
-  s = s.replace(/<[^>]*\shidden(\s|=|>)[^>]*>[\s\S]*?<\/[a-z0-9]+\s*>/gi, ' ')
-    .replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|tr|li|h[1-6])\s*>/gi, '\n').replace(/<[^>]+>/g, ' ');
-  return decodeEntities(s).replace(/[ \t ]+/g, ' ').replace(/\n\s*\n\s*/g, '\n\n').trim();
+  if (!hide) out += s.slice(last);
+  return decodeEntities(out.replace(/<[^>]*>/g, ' ')).replace(/[ \t ]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{2,}/g, '\n\n').trim();
 }

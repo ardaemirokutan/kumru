@@ -53,6 +53,8 @@ export function createSettings(db, key) {
       // Screener açılırken eski postalar onaya düşmesin diye başlangıç anı yazılır.
       if (next.screener === true && !cur.screener && !('screener_since' in next)) next.screener_since = Date.now();
       for (const [k, v] of Object.entries(next)) write(k, JSON.stringify(v));
+      // Anahtar, kaydedildiği sağlayıcı ve adrese bağlıdır: biri değişirse eski anahtar yeni adrese gitmesin diye silinir.
+      if (['ai_provider', 'ai_base_url'].some((k) => k in next && next[k] !== cur[k])) db.prepare("DELETE FROM settings WHERE key = 'ai_key_enc'").run();
       if ('ai_api_key' in body) {
         const v = body.ai_api_key;
         if (v === null || v === '') db.prepare("DELETE FROM settings WHERE key = 'ai_key_enc'").run();

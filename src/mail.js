@@ -182,8 +182,11 @@ export async function unsubscribe(app, { message_id, method }) {
   if (method === 'mailto') {
     if (!lu.mailto) throw new HttpError(400, 'no_mailto', 'mailto adresi yok');
     const { queueSend } = await import('./outbox.js');
-    const r = queueSend(app, { account_id: m.account_id, to: [lu.mailto.to], subject: lu.mailto.subject, text: lu.mailto.body || 'unsubscribe', send_at: Date.now() });
-    return { ok: true, method, outbox_id: r.id };
+    // Adres, konu ve gövde gönderenin denetiminde: gövde sabit, konu kısaltılır; posta olağan
+    // "gönderimi geri al" süresini bekler ve yanıt, arayüzün gösterebilmesi için ne gideceğini taşır.
+    const subject = String(lu.mailto.subject).replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 100) || 'unsubscribe';
+    const r = queueSend(app, { account_id: m.account_id, to: [lu.mailto.to], subject, text: 'unsubscribe' });
+    return { ok: true, method, outbox_id: r.id, to: lu.mailto.to, subject, send_at: r.send_at };
   }
   throw new HttpError(400, 'bad_request', "method 'one_click' ya da 'mailto' olmalı (bağlantı için arayüz url'i açar)");
 }
