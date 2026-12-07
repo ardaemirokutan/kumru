@@ -12,7 +12,7 @@ async function save(p) {
     S.ai = await get('/api/ai/status');
     cmd.applyPrefs();
     return true;
-  } catch (e) { toastErr(errText(e)); return false; }
+  } catch (e) { toastErr(errText(e)); redraw?.(); return false; }   // kaydedilmeyen ayar ekranda değişmiş görünmesin
 }
 const seg = (label, value, opts, on) => h('fieldset', { class: 'seg' }, h('legend', {}, label),
   opts.map(([v, l]) => h('label', {}, h('input', { type: 'radio', name: label, value: v, checked: v === value, onchange: () => on(v) }), h('span', {}, l))));
@@ -20,6 +20,7 @@ const seg = (label, value, opts, on) => h('fieldset', { class: 'seg' }, h('legen
 const TABS = ['general', 'accounts', 'inbox', 'ai', 'about'];
 const TAB_ICON = { general: 'settings', accounts: 'user', inbox: 'inbox', ai: 'summary', about: 'info' };
 let dlg = null;
+let redraw = null;   // açık ayar bölmesini sunucudaki değerlerle yeniden çizer
 cmd.openSettings = (tab = 'general') => {
   dlg?.close();
   const pane = h('div', { class: 'set-pane', role: 'tabpanel' });
@@ -31,8 +32,9 @@ cmd.openSettings = (tab = 'general') => {
     Promise.resolve(PANES[k](() => show(k), reopen)).then((n) => { if (tab === k) clear(pane, n); }, (e) => clear(pane, h('p', { class: 'form-err' }, errText(e))));
   };
   const reopen = () => cmd.openSettings(tab);
+  redraw = () => show(tab);
   show(tab);
-  dlg = dialog({ title: t('settings'), cls: 'settings', body: h('div', { class: 'set' }, nav, pane), onClose: () => { dlg = null; } });
+  dlg = dialog({ title: t('settings'), cls: 'settings', body: h('div', { class: 'set' }, nav, pane), onClose: () => { dlg = null; redraw = null; } });
 };
 
 const PANES = {

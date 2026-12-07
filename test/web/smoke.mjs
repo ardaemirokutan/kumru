@@ -22,11 +22,12 @@ async function step(name, fn) {
     try { await globalThis.activePage?.reload(); await globalThis.activePage?.waitForSelector('#list'); } catch { /* sayfa yok */ }
   }
 }
+let quiet = false;   // bilerek bozulan isteklerin sınandığı adımlarda hata toplama kapatılır
 function watch(page, tag) {
-  page.on('console', (m) => { if (m.type() === 'error') problems.push(`[${tag}] konsol: ${m.text()}`); });
+  page.on('console', (m) => { if (m.type() === 'error' && !quiet) problems.push(`[${tag}] konsol: ${m.text()}`); });
   page.on('pageerror', (e) => problems.push(`[${tag}] sayfa hatası: ${e.message}`));
   page.on('requestfailed', (r) => { if (!r.url().endsWith('/api/events')) problems.push(`[${tag}] (${current}) istek başarısız: ${r.method()} ${r.url()} ${r.failure()?.errorText}`); });
-  page.on('response', (r) => { if (r.status() >= 400) problems.push(`[${tag}] HTTP ${r.status()}: ${r.request().method()} ${r.url()}`); });
+  page.on('response', (r) => { if (r.status() >= 400 && !quiet) problems.push(`[${tag}] HTTP ${r.status()}: ${r.request().method()} ${r.url()}`); });
 }
 
 // ---- statik denetimler (tarayıcı gerekmez) ----
@@ -337,6 +338,147 @@ try {
     await page.keyboard.press('Escape');
   });
 
+  // ---- yazma penceresi sağlamlığı (Codex bulguları) ----
+  const openNew = async () => { await page.keyboard.press('Escape'); await page.keyboard.press('c'); await page.locator('#c-to').waitFor(); };
+  const drafts = () => page.evaluate(async () => (await (await fetch('/api/drafts')).json()).drafts);
+  const dropDrafts = () => page.evaluate(async () => { for (const d of (await (await fetch('/api/drafts')).json()).drafts) if (d.subject !== 'Hediye fikri') await (await fetch(`/api/drafts/${d.id}`, { method: 'DELETE' })).text(); });
+  const breakApi = (re) => page.route(re, (r) => (r.request().method() === 'GET' ? r.continue() : r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":{"code":"internal","message":"sınama"}}' })));
+  const discard = async () => {
+    await page.locator('.compose .c-foot [aria-label="Taslağı sil"]').click();
+    await page.locator('.dlg.small .btn.danger').click({ timeout: 1500 }).catch(() => {});
+    await page.locator('.compose').waitFor({ state: 'detached' });
+  };
+  const subject = () => page.locator('#c-subject');
+
+  await step('yazma: taslak kaydedilemezse pencere kapanmaz, metin kaybolmaz', async () => {
+    quiet = true;
+    try {
+      await breakApi(/\/api\/drafts/);
+      await openNew();
+      await page.locator('.compose .c-text').fill('bu metin kaybolmasın');
+      await page.locator('.compose .c-head .ib').click();
+      await page.locator('.compose .form-err', { hasText: 'kaydedilemedi' }).waitFor();
+      assert.equal(await page.locator('.compose .c-text').inputValue(), 'bu metin kaybolmasın');
+      await page.unroute(/\/api\/drafts/);
+      await page.locator('.compose .c-head .ib').click();
+      await page.locator('.compose').waitFor({ state: 'detached' });
+      assert.ok((await drafts()).some((d) => d.text === 'bu metin kaybolmasın'), 'ikinci denemede taslak kaydedilmeli');
+    } finally { await page.unroute(/\/api\/drafts/); quiet = false; await dropDrafts(); }
+  });
+
+  await step('yazma: art arda iki Ctrl+Enter tek gönderim yapar', async () => {
+    let sends = 0;
+    const count = (r) => { if (r.method() === 'POST' && r.url().endsWith('/api/send')) sends++; };
+    page.on('request', count);
+    await openNew();
+    await page.locator('#c-to').fill('can@example.net');
+    await subject().fill('Çift gönderim denemesi');
+    await page.locator('.compose .c-text').fill('Bir kez gitmeli.');
+    await page.locator('.compose .c-text').evaluate((el) => { for (let i = 0; i < 2; i++) el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true })); });
+    await page.locator('#toasts .toast', { hasText: 'Gönderiliyor' }).first().waitFor();
+    await page.waitForTimeout(400);
+    page.off('request', count);
+    assert.equal(sends, 1, 'posta iki kez kuyruğa girdi');
+    await toastAction(page).click();
+    await page.locator('.compose .c-text').waitFor();
+    await discard();
+  });
+
+  await step('yazma: gönderim reddedilirse son düzenleme taslağa yazılır', async () => {
+    try {
+      await openNew();
+      await page.locator('#c-to').fill('can@example.net');
+      await subject().fill('Hata denemesi');
+      await page.locator('.compose .c-text').fill('ilk');
+      await page.locator('.compose .c-status', { hasText: 'Taslak kaydedildi' }).waitFor({ timeout: 6000 });
+      quiet = true;
+      await breakApi(/\/api\/send/);
+      await page.locator('.compose .c-text').fill('ilk ve son düzenleme');
+      await page.locator('.compose .c-foot .btn.primary').click();
+      await page.locator('.compose .form-err:not(:empty)').waitFor();
+      await page.unroute(/\/api\/send/);
+      quiet = false;
+      await page.waitForFunction(async () => (await (await fetch('/api/drafts')).json()).drafts.some((d) => d.text === 'ilk ve son düzenleme'), null, { timeout: 6000, polling: 500 });
+      await discard();
+    } finally { await page.unroute(/\/api\/send/); quiet = false; }
+  });
+
+  await step('yazma: "Soyad, Ad <adres>" tek alıcı sayılır', async () => {
+    await openNew();
+    await page.locator('#c-to').fill('"Yılmaz, Deniz" <dy@example.net>; Can Demir <can@example.net>, elif@example.net');
+    await subject().fill('Alıcı ayrıştırma');
+    await page.locator('.compose .c-status', { hasText: 'Taslak kaydedildi' }).waitFor({ timeout: 6000 });
+    const d = (await drafts()).find((x) => x.subject === 'Alıcı ayrıştırma');
+    assert.deepEqual(d.to.map((x) => x.email), ['dy@example.net', 'can@example.net', 'elif@example.net']);
+    assert.equal(d.to[0].name, 'Yılmaz, Deniz');
+    await discard();
+  });
+
+  await step('yazma: yükleme sürerken kapatınca yarım ek taslağa yazılmaz', async () => {
+    await page.route(/\/api\/uploads/, async (r) => { await new Promise((ok) => setTimeout(ok, 1200)); await r.continue(); });
+    try {
+      await openNew();
+      await subject().fill('Yavaş ek');
+      await page.locator('.compose input[type=file]').setInputFiles({ name: 'not.txt', mimeType: 'text/plain', buffer: Buffer.from('merhaba') });
+      await page.locator('.c-files .file.busy').waitFor();
+      await page.locator('.compose .c-head .ib').click();
+      await page.locator('.compose').waitFor({ state: 'detached' });
+      const d = (await drafts()).find((x) => x.subject === 'Yavaş ek');
+      assert.ok(d, 'taslak kaydedilmeli');
+      assert.ok((d.attachments || []).every((x) => Number.isInteger(x)), `taslakta geçersiz ek: ${JSON.stringify(d.attachments)}`);
+      assert.deepEqual((d.attachment_files || []).map((x) => x.filename), ['not.txt'], 'biten yükleme taslakta adıyla durmalı');
+      await side('Taslaklar').click();
+      await rowBySubject(page, 'Yavaş ek').locator('.row-main').click();
+      await page.locator('.c-files .file', { hasText: 'not.txt' }).locator('button').waitFor();
+      await discard();
+    } finally { await page.unroute(/\/api\/uploads/); await dropDrafts(); await side('Gelen Kutusu').click(); }
+  });
+
+  await step('yazma: yalnız Gizli alıcısı olan taslak da kaydedilir', async () => {
+    await openNew();
+    await page.locator('.compose .c-line .linkb').click();
+    await page.locator('#c-bcc').fill('gizli@example.net');
+    await page.locator('.compose .c-head .ib').click();
+    await page.locator('.compose').waitFor({ state: 'detached' });
+    assert.ok((await drafts()).some((d) => (d.bcc || []).some((x) => x.email === 'gizli@example.net')), 'yalnız Bcc içeren taslak atıldı');
+    await dropDrafts();
+  });
+
+  await step('yazma: alıcı önerisi /api/contacts üzerinden gelir', async () => {
+    await openNew();
+    await page.locator('#c-to').pressSequentially('eli');
+    await page.locator('.sug .sug-i', { hasText: 'elif@example.net' }).waitFor();
+    await page.keyboard.press('Enter');
+    assert.match(await page.locator('#c-to').inputValue(), /Elif Kaya <elif@example\.net>/);
+    await discard();
+  });
+
+  await step('ayarlar: kayıt başarısızsa anahtar eski hâline döner', async () => {
+    await palette('Ayarlar: Gelen kutusu');
+    const sw = page.locator('.set-pane .switch input').first();
+    await sw.waitFor();
+    const before = await sw.isChecked();
+    quiet = true;
+    try {
+      await breakApi(/\/api\/settings/);
+      await page.locator('.set-pane .switch').first().click();
+      await page.locator('#toasts .toast.err').waitFor();
+      assert.equal(await page.locator('.set-pane .switch input').first().isChecked(), before, 'kaydedilmeyen ayar açık/kapalı görünmemeli');
+    } finally { await page.unroute(/\/api\/settings/); quiet = false; await page.keyboard.press('Escape'); }
+  });
+
+  await step('screener: kabul de geri alınabilir', async () => {
+    await side('Onay bekleyenler').click();
+    const senders = page.locator('#list .row.static');
+    await senders.first().waitFor();
+    const n = await senders.count();
+    await senders.first().locator('.btn', { hasText: 'Kabul et' }).click();
+    await page.waitForFunction((x) => document.querySelectorAll('#list .row.static').length === x - 1, n);
+    await toastAction(page).click();
+    await page.waitForFunction((x) => document.querySelectorAll('#list .row.static').length === x, n);
+    await side('Gelen Kutusu').click();
+  });
+
   await step('klavye: j/k ile gezinme, u ile listeye dönüş', async () => {
     await side('Gelen Kutusu').click();
     await page.keyboard.press('Escape');
@@ -457,6 +599,19 @@ try {
     await mp.locator('.fab').tap();
     await mp.locator('.compose').waitFor();
     assert.ok(await overflow() <= 0, 'yazma penceresi yatay taşıyor');
+    // tarayıcı geri tuşu: önce yazma penceresi, sonra konuşma kapanır; uygulamadan çıkılmaz
+    await mp.goBack();
+    await mp.locator('.compose').waitFor({ state: 'detached' });
+    await rowBySubject(mp, 'Q4 raporu').locator('.row-main').tap();
+    await mp.locator('.t-dock').waitFor();
+    await mp.locator('.t-dock .dock-b').nth(3).tap();
+    await mp.locator('.compose').waitFor();
+    await mp.goBack();
+    await mp.locator('.compose').waitFor({ state: 'detached' });
+    assert.ok(await mp.locator('.t-dock').isVisible(), 'geri tuşu yalnız yazma penceresini kapatmalı');
+    await mp.goBack();
+    await mp.locator('#reader').waitFor({ state: 'hidden' });
+    assert.ok(await mp.locator('#list .row').first().isVisible(), 'geri tuşu uygulamadan çıkmamalı');
     await m.close();
   });
 } finally {

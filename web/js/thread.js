@@ -49,7 +49,7 @@ function actions(th) {
     th.snoozed_until ? { icon: 'inbox', label: t('snooze.remove'), fn: () => cmd.snooze(ids, null) } : null,
     { icon: 'reply', label: t('act.reply'), key: 'r', fn: () => reply('reply'), narrowOnly: true },
     { icon: th.flagged ? 'starFill' : 'star', on: th.flagged, label: t(th.flagged ? 'act.unstar' : 'act.star'), key: 's', fn: () => cmd.act(th.flagged ? 'unstar' : 'star', ids) },
-    { icon: 'mail', label: t('act.unread'), key: 'U', fn: () => { cmd.act('unread', ids); cmd.go({ t: null }); } },
+    { icon: 'mail', label: t('act.unread'), key: 'U', fn: () => { cmd.act('unread', ids); cmd.back(); } },
     { icon: 'move', label: t('act.move'), fn: (e) => cmd.moveMenu(e?.currentTarget || $('.t-bar'), th) },
     { icon: 'tag', label: t('cat.move'), fn: (e) => cmd.categoryMenu(e?.currentTarget || $('.t-bar'), th) },
     roles.includes('spam') ? { icon: 'shield', label: t('act.not_spam'), fn: () => cmd.act('not_spam', ids) } : { icon: 'spam', label: t('act.spam'), key: '!', fn: () => cmd.act('spam', ids) },
@@ -59,7 +59,7 @@ cmd.threadActions = () => (S.thread?.data ? actions(S.thread.data.thread) : []);
 function bar(th) {
   const all = actions(th);
   const btn = (a) => { const b = iconBtn(a.icon === 'starFill' ? 'star' : a.icon, a.label, a.fn, a.on ? 'on' : ''); return b; };
-  const back = iconBtn('back', t('back'), () => cmd.go({ t: null }), 'back');
+  const back = iconBtn('back', t('back'), () => cmd.back(), 'back');
   if (!S.narrow) return h('div', { class: 't-bar', role: 'toolbar', 'aria-label': t('thread.actions') }, back, all.filter((a) => !a.narrowOnly).map(btn));
   const main = all.slice(0, 4), rest = all.slice(4);
   return h('div', { class: 't-bar', role: 'toolbar', 'aria-label': t('thread.actions') }, back, h('span', { class: 't-bar-title' }, cmd.boxTitle()),
@@ -198,7 +198,7 @@ export function renderThread() {
   const el = reader(); if (!el) return;
   const st = S.thread;
   if (!st) { clear(el, greeting()); return; }
-  const back = iconBtn('back', t('back'), () => cmd.go({ t: null }), 'back');
+  const back = iconBtn('back', t('back'), () => cmd.back(), 'back');
   if (st.error) {
     clear(el, h('div', { class: 't-bar' }, back), h('div', { class: 'empty' }, icon('alert', 36), h('h2', {}, t(st.error.status === 404 ? 'thread.gone' : 'thread.error')), h('p', {}, st.error.status === 404 ? '' : errText(st.error)),
       h('button', { type: 'button', class: 'btn', onclick: () => { st.error = null; renderThread(); fetchThread(); } }, t('retry'))));

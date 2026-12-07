@@ -24,7 +24,7 @@ function dropFromList(ids) {
     const next = S.threads.slice(i + 1).find((x) => !ids.includes(x.id)) || S.threads.slice(0, i).reverse().find((x) => !ids.includes(x.id));
     S.threads = S.threads.filter((x) => !ids.includes(x.id));
     cmd.renderRows();
-    cmd.go({ t: S.narrow ? null : next?.id || null }, true);
+    if (S.narrow) cmd.back(); else cmd.go({ t: next?.id || null }, true);
   } else { S.threads = S.threads.filter((x) => !ids.includes(x.id)); cmd.renderRows(); }
 }
 let inflight = Promise.resolve();   // z'ye erken basılırsa süren işlemin bitmesi beklenir
@@ -108,9 +108,9 @@ cmd.moveMenu = (anchor, th) => {
 cmd.screen = async (s, decision) => {
   try {
     await post('/api/screener', { email: s.email, decision });
-    // Reddi geri almak = kabul etmek (API.md §11). Kabulün geri alınması sözleşmede yok.
-    if (decision === 'block') { S.lastUndo = () => post('/api/screener', { email: s.email, decision: 'accept' }); toast({ text: t('screener.blocked', { who: s.name || s.email }), action: { label: t('undo'), fn: () => undo() }, duration: 8000 }); }
-    else toast({ text: t('screener.accepted', { who: s.name || s.email }) });
+    // Geri al: karar 'pending' ile silinir, gönderici yeniden onay bekleyenlere düşer (API.md §11).
+    if (decision === 'block') { S.lastUndo = () => post('/api/screener', { email: s.email, decision: 'pending' }); toast({ text: t('screener.blocked', { who: s.name || s.email }), action: { label: t('undo'), fn: () => undo() }, duration: 8000 }); }
+    else { S.lastUndo = () => post('/api/screener', { email: s.email, decision: 'pending' }); toast({ text: t('screener.accepted', { who: s.name || s.email }), action: { label: t('undo'), fn: () => undo() }, duration: 8000 }); }
     cmd.softReload(); cmd.threadChanged();
   } catch (e) { toastErr(errText(e)); }
 };

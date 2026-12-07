@@ -1,0 +1,157 @@
+# Kumru
+
+Kumru, kendi bilgisayarınızda çalışan bir e-posta istemcisidir: tek bir Node.js süreci, tarayıcı arayüzü, her IMAP/SMTP hesabı ve yalnız öneride bulunan, isteğe bağlı yapay zekâ.
+
+[English](README.md)
+
+Durum: v0.1, erken sürüm. Önem verdiğiniz bir hesabı bağlamadan önce [Bilinen sınırlar](#bilinen-sınırlar) bölümünü okuyun.
+
+<p>
+  <img src="docs/assets/konusma-1440-light.png" alt="Masaüstünde Kumru: klasörler, bölünmüş gelen kutusu ve özetiyle açık bir konuşma" width="68%">
+  <img src="docs/assets/gelen-kutusu-390-light.png" alt="Telefonda Kumru: tek sütunda gelen kutusu" width="21%">
+</p>
+
+## Neler yapar
+
+- Birden çok hesap tek bir birleşik gelen kutusunda; yazışmalar konuşma olarak gruplanır.
+- Bölünmüş gelen kutusu: Önemli, Diğer, Bülten, Bildirim, Fatura. Yapay zekâ yokken kurallarla ayrılır; açarsanız model düzeltir.
+- Screener: size ilk kez yazanlar kabul ya da reddetmenizi bekler (varsayılan kapalı, kurulumda sorulur).
+- Erteleme, sonra gönderme, gönderimi geri alma; her arşivleme, silme, taşıma ve spam işleminde "Geri al".
+- `from:`, `has:attachment`, `is:unread`, `after:2026-12-01` gibi süzgeçlerle arama.
+- Listelerden çıkma (RFC 8058 tek tık, mailto ya da bağlantı); her zaman onayınızdan sonra.
+- Uzak görseller varsayılan kapalıdır; açtığınızda yerel bir vekil üzerinden yüklenir, izleme pikselleri sayılır.
+- Komut paleti (Ctrl/Cmd+K) ve Gmail benzeri kısayollar; her şey fareyle ve dokunarak da yapılır.
+- Masaüstünde üç bölme, telefonda tek sütun, açık ve koyu tema, PWA olarak kurulabilir.
+- Arayüz Türkçe ve İngilizce.
+
+## Hızlı başlangıç
+
+Node.js 22.13 ya da daha yenisi gerekir. Kumru henüz npm'de yayınlanmadı; depodan kurulur:
+
+```sh
+git clone <repo-url> kumru
+cd kumru
+npm install
+npm start
+```
+
+`npm start`, `127.0.0.1:7878` adresini dinler, tek kullanımlık bir giriş bağlantısı yazar ve tarayıcıda açar. Postalar ve ayarlar `~/.kumru` klasöründe durur (`npm start -- --data <klasör>` ile değişir; tüm seçenekler için `npm start -- --help`).
+
+Hesap bağlamadan göz atmak için:
+
+```sh
+npm run demo
+```
+
+Demo, uydurma yaklaşık 60 postalık bir kutu ve sahte bir yapay zekâ kullanır. Ağa istek atmaz, diske yazmaz.
+
+## Hesap ekleme
+
+Kumru, IMAP ve SMTP'ye normal şifrenizle değil **uygulama şifresiyle** bağlanır. Kurulum ekranı seçtiğiniz sağlayıcı için bu adımları gösterir ve sunucu ayarlarını kendisi doldurur.
+
+| Sağlayıcı | Uygulama şifresi nereden alınır |
+|---|---|
+| Gmail | 2 adımlı doğrulamayı açın, sonra `myaccount.google.com/apppasswords` sayfasında uygulama şifresi oluşturun. Workspace ve Gelişmiş Koruma hesaplarında bu seçenek olmayabilir. |
+| iCloud | `account.apple.com` adresinde oturum açıp "Uygulamaya özel parolalar" bölümünden oluşturun. Kullanıcı adı `@icloud.com` adresinizdir. |
+| Fastmail | Ayarlar > Gizlilik ve Güvenlik > Uygulama parolaları: IMAP/SMTP erişimli yeni bir parola oluşturun. Ana parola çalışmaz. |
+| Yahoo | Ön ayarı vardır; adımlar kurulum ekranında yazar. |
+| Diğer | IMAP ve SMTP sunucusunu, portu ve güvenlik türünü kendiniz yazarsınız. |
+
+**Outlook.com ve Microsoft 365 henüz desteklenmiyor.** Bu hizmetler yalnız OAuth ile giriş kabul ediyor; Kumru v0.1'de OAuth yok.
+
+Bağlantı kurulamazsa Kumru hangi tarafın (gelen ya da giden) neden başarısız olduğunu ve ne deneyebileceğinizi söyler.
+
+## Yapay zekâ (isteğe bağlı)
+
+Ayarlardan bir sağlayıcı seçene kadar yapay zekâ kapalıdır. Kapalıyken hiçbir yapay zekâ düğmesi görünmez ve hiçbir modele bir şey gitmez. Her özelliğin kendi anahtarı vardır.
+
+| Sağlayıcı | Ne girilir |
+|---|---|
+| Anthropic | API anahtarı (model isteğe bağlı) |
+| OpenAI uyumlu sunucu | Sunucu adresi, model, API anahtarı |
+| Ollama | Model (bilgisayarınızda çalışır; posta makineden çıkmaz) |
+
+Modele ne, ne zaman gider:
+
+- **Özetle**: baktığınız konuşma; yalnız "Özetle"ye bastığınızda.
+- **Taslak yanıt**: o konuşma ve yazdığınız yönerge. Taslak düzenleme kutusuna düşer; gönderip göndermemek sizin elinizdedir.
+- **Gelen kutuna sor**: Kumru önce yerelde arar, modele en çok 8 eşleşen posta verir.
+- **Düz dille kural**: model cümlenizi kurala çevirir. Kaç postayı etkilediğini görür, onaylarsınız; onaysız hiçbir şey kaydedilmez.
+- Yeni postaların **kendiliğinden sınıflandırılması** varsayılan kapalıdır. Açıkken yeni postalar modele gider; model yalnız sekmeyi ve "yanıt bekliyor" işaretini değiştirebilir.
+
+Posta bulut modele gitmeden önce doğrulama kodları ile kart, IBAN, telefon ve kimlik numarası benzeri sayılar maskelenir (varsayılan açık; Ollama'da uygulanmaz). Posta metni sınırları belli bir veri bloğu olarak verilir, çağrılar araçsız yapılır, model çıktısı düz metin olarak gösterilir. Model hiçbir zaman posta göndermez, silmez, taşımaz; bu işlemlerin her biri sizin ayrı bir tıklamanızdır.
+
+## Gizlilik ve güvenlik modeli
+
+- Postalar bilgisayarınızdaki bir SQLite veritabanında durur. Hesap şifreleri diskte şifrelidir (AES-256-GCM), anahtar ayrı bir dosyadadır.
+- Telemetri yoktur. Kumru yalnız sizin ayarladığınız posta sunucularına ve yapay zekâ sunucusuna bağlanır.
+- Sunucu `127.0.0.1` adresini dinler. Giriş, beş dakika geçerli tek kullanımlık bir anahtarla (URL parçasında taşınır), sonrasında HttpOnly ve SameSite=Strict bir çerezle yapılır. İsteklerde Origin ve Host denetlenir. Başka bir adresi dinlemek için önce parola belirlemek gerekir (`npm start -- --set-password`).
+- E-posta HTML'i sunucuda yeniden yazılır ve yalnız betik çalıştıramayan, aynı kökene erişemeyen sandbox'lı bir iframe içinde, kendi Content-Security-Policy'siyle gösterilir.
+- Uzak görseller siz isteyene kadar engellidir. İstediğinizde, özel ağ adreslerine gitmeyi reddeden yerel bir vekil tarafından çekilir; gönderen tarayıcınızı görmez. Okundu bilgisi gönderilmez.
+- Ekler her zaman indirilir, tarayıcıda açılmaz.
+
+## Klavye kısayolları
+
+| Tuş | Eylem |
+|---|---|
+| `Ctrl/Cmd+K` | Komut paleti |
+| `j` / `k` | Sonraki / önceki konuşma |
+| `u` ya da `Esc` | Listeye dön |
+| `/` | Ara |
+| `c` | Yeni posta |
+| `r` / `a` / `f` | Yanıtla / tümünü yanıtla / ilet |
+| `Ctrl/Cmd+Enter` | Gönder |
+| `e` | Arşivle |
+| `#` | Sil (çöpe taşı) |
+| `b` | Ertele |
+| `s` | Yıldız |
+| `Shift+U` | Okunmadı yap |
+| `!` | Spam bildir |
+| `z` | Geri al |
+| `g` sonra `i` / `s` / `d` / `t` / `a` | Gelen Kutusu / Yıldızlı / Taslaklar / Gönderilenler / Tüm postalar |
+| `?` | Kısayol listesi |
+
+## Bilinen sınırlar
+
+- Gerçek Gmail ya da iCloud hesabıyla henüz sınanmadı. IMAP/SMTP kodu yalnız GreenMail adlı sınama posta sunucusuyla sınandı.
+- Gerçek Anthropic, OpenAI uyumlu ya da Ollama API'leriyle henüz sınanmadı; yalnız sahte sağlayıcıyla sınandı.
+- Windows'ta sınanmadı. Geliştirme ve testler Linux'ta yapıldı.
+- Arayüz kendiliğinden yalnız Chromium'da sınanıyor; Safari, Firefox ve gerçek telefonlar denetlenmedi.
+- OAuth yok; bu yüzden Outlook.com ve Microsoft 365 yok.
+- Listede çoklu seçim yok; eylemler tek konuşmaya uygulanır.
+- HTML temizleyici regex tabanlıdır. Asıl güvence sandbox'lı iframe ile Content-Security-Policy'dir; temizleyici ek katmandır.
+- HTML postanın yüksekliği kestirilir, çünkü sandbox'lı çerçeve ölçülemez. Her postanın yanında "büyüt" denetimi vardır.
+- Tek kullanıcılıdır; ayrı kullanıcı hesapları yoktur.
+- Yalnız düz metin yazılır.
+
+## Yol haritası
+
+v0.1 kapsamı dışında, sonrası için düşünülenler: OAuth (Gmail ve Microsoft), JMAP, PGP ve S/MIME, takvim ve kişiler, çok kullanıcılı sunucu, yerel mobil uygulama, eklenti sistemi.
+
+## Geliştirme
+
+Sunucuda da arayüzde de derleme adımı yoktur. Klasörler: `src/` sunucu, `web/` arayüz, `test/` testler, `docs/SPEC.md` ürün tanımı, `docs/API.md` ikisi arasındaki HTTP sözleşmesi.
+
+```sh
+npm test            # birim testleri (node:test)
+npm run test:web    # demo sunucuya karşı arayüz duman testi
+npm run test:imap   # IMAP/SMTP bütünleşme testi, Docker ister (GreenMail)
+npm run shots       # docs/assets içindeki ekran görüntülerini yeniden üretir
+```
+
+`test:web` ve `shots`, makinenizde kurulu Playwright'ı kullanır (`npm i -g playwright && npx playwright install chromium`); Playwright bu projenin bağımlılığı değildir. Çalışma zamanı bağımlılıkları `imapflow`, `nodemailer` ve `mailparser`'dır.
+
+## Teşekkür
+
+Kumru'daki fikirler başka posta istemcilerinden geliyor:
+
+- [Inbox Zero](https://github.com/elie222/inbox-zero): düz dille yazılan kurallar, taslak yazan ama göndermeyen yapay zekâ, yanıt bekleyenlerin izlenmesi.
+- [Godwit](https://github.com/godwit-email/godwit): hassas verinin bulut modele gitmeden önce yerelde maskelenmesi, tek tıkla abonelikten çıkma.
+- HEY: ilk kez yazanlar için Screener.
+- Superhuman: klavye öncelikli kullanım, komut paleti ve bölünmüş gelen kutusu.
+- Mailbox ve Google Inbox: erteleme ve kaydırma hareketleri.
+- Mimestream: postanın aracı sunucu olmadan sağlayıcıdan doğrudan makinenize gelmesi.
+
+## Lisans
+
+[MIT](LICENSE)

@@ -112,7 +112,7 @@ function step(dir) {
 let gPending = 0;
 window.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if ($('.palette')) closeTop(); else cmd.openPalette(); return; }
-  if (e.key === 'Escape') { if (closeTop()) e.preventDefault(); else if (S.route.t && !cmd.composeOpen()) cmd.go({ t: null }); return; }
+  if (e.key === 'Escape') { if (closeTop()) e.preventDefault(); else if (S.route.t && !cmd.composeOpen()) cmd.back(); return; }
   if (e.ctrlKey || e.metaKey || e.altKey || overlayOpen() || !S.session?.authenticated) return;
   const el = e.target;
   if (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return;
@@ -127,7 +127,7 @@ window.addEventListener('keydown', (e) => {
   if (k === 'g') gPending = Date.now();
   else if (k === 'j') step(1);
   else if (k === 'k') step(-1);
-  else if (k === 'u') cmd.go({ t: null });
+  else if (k === 'u') cmd.back();
   else if (k === 'c') cmd.openCompose();
   else if (k === '/') focusSearch();
   else if (k === 'z') cmd.undo();

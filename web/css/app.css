@@ -24,7 +24,8 @@ kbd { font: 12px var(--font-mono); padding: 1px 6px; border: 1px solid var(--lin
 .btn.danger { background: var(--danger); border-color: transparent; color: var(--surface); }
 .btn.danger-o { color: var(--danger); }
 .btn.sm { min-height: max(32px, var(--hit-s)); padding: 0 11px; font-size: 13px; }
-.btn:disabled { opacity: .55; cursor: default; }
+.btn:disabled, [data-busy] { opacity: .55; cursor: default; }
+[data-busy] { pointer-events: none; }
 .ib { display: inline-grid; place-items: center; width: var(--hit); height: var(--hit); flex: none; border: 0; border-radius: var(--r-m); background: none; color: var(--text-2); }
 .ib:hover { background: var(--surface-2); color: var(--text); }
 .ib.sm { width: max(30px, var(--hit-s)); height: max(30px, var(--hit-s)); }
@@ -233,7 +234,11 @@ a.file:hover { background: var(--surface-2); }
 .c-fields { padding: 0 16px; }
 .c-line { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); min-height: max(40px, var(--hit)); }
 .c-l { flex: none; width: 56px; font-size: 13px; color: var(--text-3); }
-.c-inp { flex: 1; min-width: 0; border: 0; background: none; padding: 8px 0; outline: none; min-height: 36px; }
+.c-inp { flex: 1; min-width: 0; width: 100%; border: 0; background: none; padding: 8px 0; outline: none; min-height: 36px; }
+.sug-wrap { flex: 1; min-width: 0; position: relative; display: flex; }
+.sug { position: absolute; z-index: 6; left: -8px; right: -8px; top: calc(100% + 2px); padding: 6px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--surface); box-shadow: var(--shadow); max-height: 280px; overflow-y: auto; }
+.sug-i { display: flex; align-items: center; gap: 10px; min-height: var(--hit); padding: 4px 8px; border-radius: var(--r-s); cursor: pointer; color: var(--text-3); }
+.sug-i.on, .sug-i:hover { background: var(--accent-soft); }
 select.c-inp { appearance: none; }
 .c-line:focus-within { border-bottom-color: var(--accent); }
 .compose > .ai-row { padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--bg); }

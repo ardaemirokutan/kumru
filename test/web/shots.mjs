@@ -10,6 +10,10 @@ const { chromium } = loadPlaywright();
 const demo = await startDemo();
 const browser = await chromium.launch();
 const written = [];
+// Telefon boyutunda yalnız telefona özgü değeri olan ek ekranlar tutulur (depo şişmesin).
+const MOBILE_EXTRA = new Set(['html-posta', 'kurulum-giris', 'erteleme']);
+const MAIN = new Set(['gelen-kutusu', 'konusma', 'yazma', 'komut-paleti']);
+for (const f of fs.readdirSync(OUT)) if (f.endsWith('.png')) fs.rmSync(path.join(OUT, f));
 
 try {
   // Tek kullanımlık anahtarla bir kez giriş; diğer bağlamlar çerezi devralır.
@@ -31,10 +35,10 @@ try {
 
   for (const [w, hgt, mobile] of [[1440, 900, false], [390, 844, true]]) {
     for (const theme of ['light', 'dark']) {
-      const ctx = await browser.newContext({ viewport: { width: w, height: hgt }, locale: 'tr-TR', storageState: state, colorScheme: theme, isMobile: mobile, hasTouch: mobile, deviceScaleFactor: mobile ? 2 : 1 });
+      const ctx = await browser.newContext({ viewport: { width: w, height: hgt }, locale: 'tr-TR', storageState: state, colorScheme: theme, isMobile: mobile, hasTouch: mobile });
       ctx.setDefaultTimeout(10000);
       const p = await ctx.newPage();
-      const shot = async (name) => { await p.waitForTimeout(250); const f = `${name}-${w}-${theme}.png`; await p.screenshot({ path: path.join(OUT, f) }); written.push(f); };
+      const shot = async (name) => { if (mobile && !MAIN.has(name) && !MOBILE_EXTRA.has(name)) return; await p.waitForTimeout(250); const f = `${name}-${w}-${theme}.png`; await p.screenshot({ path: path.join(OUT, f) }); written.push(f); };
       const nav = async (hash) => { await p.evaluate((x) => { location.hash = x; }, hash); await p.waitForTimeout(350); };
       const palette = async (text) => { await p.keyboard.press('Control+k'); await p.locator('.pal-i').fill(text); await p.keyboard.press('Enter'); };
       const row = (text) => p.locator('#list .row', { has: p.locator('.row-sub', { hasText: text }) }).locator('.row-main');
@@ -79,7 +83,6 @@ try {
 
         await palette('Hesap ekle');
         await p.locator('.prov').first().waitFor();
-        await shot('kurulum-saglayici');
         await p.locator('.prov', { hasText: 'Gmail' }).click();
         await shot('kurulum-giris');
         await p.keyboard.press('Escape');
@@ -96,23 +99,12 @@ try {
         await shot('gelen-kutuna-sor');
         await p.keyboard.press('Escape');
 
-        await palette('Yeni kural');
-        await p.locator('.dlg.rule .inp').first().fill("Sepetim'den gelenleri Fatura'ya koy");
-        await p.keyboard.press('Enter');
-        await p.locator('.rule-card').waitFor();
-        await shot('kural');
-        await p.keyboard.press('Escape');
-
         await row('Q4 raporu').click();
         await p.locator('.t-subject').waitFor();
         await p.keyboard.press('b');
         await p.locator('.menu').waitFor();
         await shot('erteleme');
         await p.keyboard.press('Escape');
-
-        await nav('#/all?q=fatura');
-        await p.locator('#list .row').first().waitFor();
-        await shot('arama');
       }
       await ctx.close();
     }

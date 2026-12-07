@@ -54,12 +54,15 @@ export function go(p, replace) {
   if (replace) { history.replaceState(null, '', u); onRoute(); } else if (location.hash !== u) location.hash = u; else onRoute();
 }
 cmd.go = go; cmd.href = href;
+cmd.back = () => { if (S.narrow && S.fromList) history.back(); else go({ t: null }, S.narrow); };
 cmd.goBox = (box, extra = {}) => go({ box, tab: 'important', q: '', folder: null, t: null, ...extra });
 const listKey = (r) => [r.box, r.box === 'inbox' ? r.tab || 'important' : '', r.q, r.account, r.folder].join('|');
 
 function onRoute() {
   const prev = S.route, r = parseRoute();
   S.route = r;
+  // Konuşma listeden açıldıysa kapatırken geçmişte geri gidilir; böylece tarayıcı geri tuşu uygulamadan çıkarmaz, yinelenen kayıt da kalmaz.
+  if (!r.t) S.fromList = false; else if (!prev.t && S.listLoaded && listKey(prev) === listKey(r)) S.fromList = true;
   document.body.classList.toggle('has-thread', !!r.t);
   document.body.classList.remove('nav-open');
   if (listKey(prev) !== listKey(r) || !S.listLoaded) { renderSidebar(); renderListHead(); loadList(); }

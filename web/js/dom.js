@@ -6,6 +6,12 @@ export function h(tag, props, ...kids) {
     if (k === 'class') el.className = v;
     else if (k === 'dataset') Object.assign(el.dataset, v);
     else if (k === 'style') el.style.cssText = v;
+    else if (k === 'onclick') el.addEventListener('click', (e) => {
+      // İşleyici bir söz (promise) döndürürse bitene kadar ikinci tıklama yok sayılır: çift tıklama çift eylem olmasın.
+      if (el.dataset.busy) return;
+      const r = v(e);
+      if (r && typeof r.then === 'function') { el.dataset.busy = '1'; const done = () => { delete el.dataset.busy; }; r.then(done, done); }
+    });
     else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
     else if (k in el && !k.startsWith('aria') && k !== 'list' && k !== 'role') el[k] = v;
     else el.setAttribute(k, v === true ? '' : v);
