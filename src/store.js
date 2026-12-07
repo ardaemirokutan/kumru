@@ -272,15 +272,15 @@ export function listFolders(app) {
 // shortcut: her çağrıda tüm postalar taranır; on binlerce postada yavaşlarsa contacts tablosuna sayaç eklenmeli.
 export function suggestContacts(db, q, limit) {
   const mine = myEmails(db), found = new Map();
-  const bump = (name, email, weight, date) => {
+  const bump = (name, email, weight, date, written) => {
     if (!email || mine.has(email)) return;
     const c = found.get(email) || found.set(email, { name: '', email, score: 0, date: 0, written: 0 }).get(email);
     if (name && !c.name) c.name = name;
     c.score += weight; c.date = Math.max(c.date, date);
-    if (weight === 3) c.written = 1; // kullanıcının kendisinin yazdığı adres
+    if (written) c.written = 1; // kullanıcının kendisinin yazdığı adres
   };
   for (const r of db.prepare("SELECT m.to_json, m.cc_json, m.date FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'sent'").all()) {
-    for (const a of [...JSON.parse(r.to_json), ...JSON.parse(r.cc_json)]) bump(a.name, a.email, 3, r.date);
+    for (const a of [...JSON.parse(r.to_json), ...JSON.parse(r.cc_json)]) bump(a.name, a.email, 3, r.date, true);
   }
   // Spam ve çöpteki postalar sayılmaz: benzer görünen sahte adres öneriye giremesin.
   for (const r of db.prepare(`SELECT m.from_name n, m.from_email e, COUNT(*) c, MAX(m.date) d FROM messages m JOIN folders f ON f.id = m.folder_id

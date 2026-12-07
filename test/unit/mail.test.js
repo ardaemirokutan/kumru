@@ -294,4 +294,7 @@ test('kişi önerisi: spam/çöp göndericileri önerilmez; kullanıcının yazd
   for (let i = 0; i < 5; i++) await add({ from: 'Elif Gelen <elif.gelen@example.org>', subject: `gelen ${i}` }); // çok yazan ama hiç yazmadığım
   await add({ folder: 'sent', from: 'ben@example.com', to: 'Elif Kaya <elif@example.net>', subject: 'yazdım' });
   assert.deepEqual(suggestContacts(app.db, 'elif').map((c) => c.email), ['elif@example.net', 'elif.gelen@example.org']);
+  // Tam 3 posta atan gönderici "yazdığım adres" sayılmamalı (ağırlık 3 ile karışmasın).
+  for (let i = 0; i < 3; i++) await add({ from: 'Elif Uc <elif.uc@example.org>', subject: `uc ${i}` });
+  assert.deepEqual(suggestContacts(app.db, 'elif').map((c) => c.email), ['elif@example.net', 'elif.gelen@example.org', 'elif.uc@example.org']);
 });
