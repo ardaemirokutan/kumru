@@ -28,6 +28,9 @@ export async function startDemo() {
     proc.stdout.on('data', on); proc.stderr.on('data', on);
     proc.on('exit', (code) => { clearTimeout(timer); reject(new Error(`demo sunucu kapandı (${code}):\n${out}`)); });
   });
+  // Test yarıda kesilirse (Ctrl+C, zaman aşımı) demo sunucu arkada kalmasın.
+  const bail = () => { proc.kill(); fs.rmSync(data, { recursive: true, force: true }); process.exit(1); };
+  process.once('SIGINT', bail); process.once('SIGTERM', bail);
   const stop = async () => { proc.kill(); await new Promise((r) => proc.once('exit', r)); fs.rmSync(data, { recursive: true, force: true }); };
   return { url, origin: url.split('/#')[0], stop };
 }
