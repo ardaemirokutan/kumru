@@ -93,29 +93,39 @@ export function lazyParts(bs, threshold) {
   return out;
 }
 
-/** Atlananlar dışındaki parçaların alınması gereken BODY[...] anahtarları. */
+/** Atlananlar dışındaki yaprak parçaların BODY[...] anahtarları. */
 export function lazyFetchKeys(bs, skip) {
   const keys = [];
   (function walk(n) {
-    if (n.part) keys.push(`${n.part}.MIME`);
     if (isMulti(n)) n.childNodes.forEach(walk);
     else if (n.part && !skip.has(n.part)) keys.push(n.part);
   })(bs);
   return keys;
 }
 
+// Parça başlıkları sunucudan (BODY[n.MIME]) istenmez, BODYSTRUCTURE'dan kurulur: bazı sunucular iç içe parçalarda yanlış
+// MIME başlığı döndürüyor (GreenMail 2.1.9'da görüldü). Böylece gönderenin parça başlıkları da postaya hiç girmez.
+const param = (k, v) => (/^[\x20-\x7e]*$/.test(v) && !/["\\\r\n]/.test(v) ? `${k}="${v}"` : `${k}*=UTF-8''${encodeURIComponent(v)}`);
+const params = (o) => Object.entries(o || {}).filter(([, v]) => typeof v === 'string').map(([k, v]) => `; ${param(k, v)}`).join('');
+function mimeHeader(n) {
+  const clean = (v) => String(v).replace(/[\r\n]+/g, ' ');
+  const lines = [`Content-Type: ${clean(n.type || 'application/octet-stream')}${clean(params(n.parameters))}`];
+  if (n.encoding) lines.push(`Content-Transfer-Encoding: ${clean(n.encoding)}`);
+  if (n.id) lines.push(`Content-ID: ${clean(n.id)}`);
+  if (n.disposition) lines.push(`Content-Disposition: ${clean(n.disposition)}${clean(params(n.dispositionParameters))}`);
+  return lines.join('\r\n') + '\r\n';
+}
+
 /** Başlık + parçalardan RFC 822 kaynağı kurar; atlanan ekler boş gövdeli, X-Kumru-Part işaretli parça olarak kalır. */
 export function assembleLazy(headers, bs, parts, skip) {
   const get = (k) => { const v = parts.get(k.toLowerCase()); if (v == null) throw new Error(`eksik parça: ${k}`); return v; };
-  // Göndericinin kendi X-Kumru-* başlığı işaret sayılmasın diye ayıklanır.
-  const mime = (part) => Buffer.from(get(`${part}.mime`).toString('latin1').replace(/^x-kumru-[^\r\n]*\r?\n([ \t][^\r\n]*\r?\n)*/gim, '').replace(/[\r\n]+$/, '') + '\r\n', 'latin1');
   const body = (n) => {
     if (!isMulti(n)) return [get(n.part)];
     const b = n.parameters?.boundary;
     if (!b) throw new Error('sınır (boundary) yok');
     const out = [];
     for (const ch of n.childNodes) {
-      out.push(Buffer.from(`--${b}\r\n`), mime(ch.part));
+      out.push(Buffer.from(`--${b}\r\n${mimeHeader(ch)}`));
       if (skip.has(ch.part)) out.push(Buffer.from(`X-Kumru-Part: ${ch.part}\r\nX-Kumru-Size: ${ch.size || 0}\r\n\r\n\r\n`));
       else out.push(Buffer.from('\r\n'), ...body(ch), Buffer.from('\r\n'));
     }

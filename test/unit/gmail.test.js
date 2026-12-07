@@ -208,9 +208,10 @@ const big = () => {
   const p3m = 'Content-Type: text/plain; name="not.txt"\r\nContent-Disposition: attachment; filename="not.txt"\r\n\r\n', p3 = 'kisa not';
   const raw = Buffer.concat([headers, Buffer.from(`--SINIR\r\n${p1m}${p1}\r\n--SINIR\r\n${p2m}${p2}\r\n--SINIR\r\n${p3m}${p3}\r\n--SINIR--\r\n`)]);
   const bodyStructure = { type: 'multipart/mixed', parameters: { boundary: 'SINIR' }, childNodes: [
-    { part: '1', type: 'text/plain', size: p1.length }, { part: '2', type: 'application/pdf', disposition: 'attachment', encoding: 'base64', size: p2.length },
-    { part: '3', type: 'text/plain', disposition: 'attachment', size: p3.length }] };
-  const parts = new Map([['1.mime', Buffer.from(p1m)], ['1', Buffer.from(p1)], ['2.mime', Buffer.from(p2m)], ['2', Buffer.from(p2)], ['3.mime', Buffer.from(p3m)], ['3', Buffer.from(p3)]]);
+    { part: '1', type: 'text/plain', parameters: { charset: 'utf-8' }, encoding: '7bit', size: p1.length },
+    { part: '2', type: 'application/pdf', parameters: { name: 'rapor.pdf' }, disposition: 'attachment', dispositionParameters: { filename: 'yıllık rapor.pdf' }, encoding: 'base64', size: p2.length },
+    { part: '3', type: 'text/plain', disposition: 'attachment', dispositionParameters: { filename: 'not.txt' }, size: p3.length }] };
+  const parts = new Map([['1', Buffer.from(p1)], ['2', Buffer.from(p2)], ['3', Buffer.from(p3)]]);
   return { raw, bodyStructure, parts, headers };
 };
 
@@ -219,10 +220,18 @@ test('tembel ek: yapı çözümü ve yeniden kurma (birim)', () => {
   assert.deepEqual(lazyParts(bodyStructure, 1000).map((n) => n.part), ['2']);
   assert.deepEqual(lazyParts(bodyStructure, 0), [], '0 = tembel indirme kapalı');
   assert.deepEqual(lazyParts({ type: 'application/pdf', size: 9e6 }, 1000), [], 'tek parçalı posta bölünmez');
-  assert.deepEqual(lazyFetchKeys(bodyStructure, new Set(['2'])), ['1.MIME', '1', '2.MIME', '3.MIME', '3']);
+  assert.deepEqual(lazyFetchKeys(bodyStructure, new Set(['2'])), ['1', '3']);
   const out = assembleLazy(headers, bodyStructure, parts, new Set(['2'])).toString();
   assert.ok(!out.includes(PDF.toString('base64').slice(0, 40)), 'büyük ekin içeriği yok');
-  assert.ok(out.includes('X-Kumru-Part: 2') && !out.includes('X-Kumru-Part: 99'), 'göndericinin sahte işareti ayıklanır');
+  assert.ok(out.includes('X-Kumru-Part: 2') && !out.includes('X-Kumru-Part: 99'), 'parça başlıkları BODYSTRUCTURE\'dan kurulur; göndericinin sahte işareti postaya girmez');
+  assert.ok(out.includes("filename*=UTF-8''y%C4%B1ll%C4%B1k%20rapor.pdf"), 'ASCII olmayan dosya adı RFC 2231 ile yazılır');
+  // İç içe yapı: multipart/mixed > multipart/alternative > (text, html)
+  const nested = { type: 'multipart/mixed', parameters: { boundary: 'DIS' }, childNodes: [
+    { part: '1', type: 'multipart/alternative', parameters: { boundary: 'IC' }, childNodes: [{ part: '1.1', type: 'text/plain', size: 3 }, { part: '1.2', type: 'text/html', size: 10 }] },
+    { part: '2', type: 'video/mp4', disposition: 'attachment', dispositionParameters: { filename: 'a"b.mp4' }, size: 9e6 }] };
+  assert.deepEqual(lazyFetchKeys(nested, new Set(['2'])), ['1.1', '1.2']);
+  const n = assembleLazy(Buffer.from('Subject: x\r\nContent-Type: multipart/mixed; boundary="DIS"\r\n\r\n'), nested, new Map([['1.1', Buffer.from('abc')], ['1.2', Buffer.from('<b>abc</b>')]]), new Set(['2'])).toString();
+  assert.match(n, /--DIS\r\nContent-Type: multipart\/alternative; boundary="IC"\r\n\r\n--IC\r\nContent-Type: text\/plain\r\n\r\nabc\r\n--IC\r\nContent-Type: text\/html\r\n\r\n<b>abc<\/b>\r\n--IC--\r\n\r\n--DIS\r\nContent-Type: video\/mp4\r\nContent-Disposition: attachment; filename\*=UTF-8''a%22b\.mp4\r\nX-Kumru-Part: 2/);
   assert.throws(() => assembleLazy(headers, bodyStructure, new Map(), new Set(['2'])), /eksik parça/);
 });
 
