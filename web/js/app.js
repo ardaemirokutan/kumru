@@ -1,0 +1,416 @@
+// Kabuk: açılış, giriş, yönlendirme, kenar çubuğu, konuşma listesi, canlı olaylar.
+import { h, add, clear, $, $$, debounce } from './dom.js';
+import { icon } from './icons.js';
+import { get, post, qs, ApiError } from './api.js';
+import { t, setLang, lang, errText } from './i18n.js';
+import { S, cmd, CATS, aiOn, account, myEmails, fmtShort, fmtWhen, nameOf, avatarColor, initials } from './store.js';
+import { toast, toastErr, iconBtn, menu } from './ui.js';
+import './actions.js';
+import './thread.js';
+import './compose.js';
+import './settings.js';
+import './ai.js';
+import './palette.js';
+
+const root = $('#app');
+const mqNarrow = matchMedia('(max-width: 820px)');
+const mqDark = matchMedia('(prefers-color-scheme: dark)');
+
+// ---- tema ve dil ----
+export function applyPrefs() {
+  const s = S.settings || {};
+  const th = s.theme && s.theme !== 'auto' ? s.theme : (mqDark.matches ? 'dark' : 'light');
+  document.documentElement.dataset.theme = th;
+  $('meta[name=theme-color]').content = th === 'dark' ? '#1b1816' : '#f6f2ec';
+  try { localStorage.setItem('kumru.theme', s.theme || 'auto'); localStorage.setItem('kumru.lang', s.language || 'auto'); } catch { /* özel kip */ }
+  setLang(s.language);
+}
+mqDark.addEventListener('change', () => applyPrefs());
+cmd.applyPrefs = () => { applyPrefs(); renderShell(); };
+
+// ---- yönlendirme ----
+const num = (v) => (v ? Number(v) : null);
+function parseRoute() {
+  const m = location.hash.match(/^#\/([a-z]+)(?:\?(.*))?$/);
+  if (!m) return { box: 'inbox', tab: 'important' };
+  const p = new URLSearchParams(m[2] || '');
+  return { box: m[1], tab: p.get('tab'), q: p.get('q') || '', account: num(p.get('a')), folder: num(p.get('f')), t: num(p.get('t')) };
+}
+export function href(r) {
+  const q = qs({ tab: r.box === 'inbox' ? (r.tab || 'important') : null, q: r.q, a: r.account, f: r.box === 'folder' ? r.folder : null, t: r.t });
+  return `#/${r.box}${q ? `?${q}` : ''}`;
+}
+export function go(p, replace) {
+  const u = href({ ...S.route, ...p });
+  if (replace) { history.replaceState(null, '', u); onRoute(); } else if (location.hash !== u) location.hash = u; else onRoute();
+}
+cmd.go = go; cmd.href = href;
+cmd.goBox = (box, extra = {}) => go({ box, tab: 'important', q: '', folder: null, t: null, ...extra });
+const listKey = (r) => [r.box, r.box === 'inbox' ? r.tab || 'important' : '', r.q, r.account, r.folder].join('|');
+
+function onRoute() {
+  const prev = S.route, r = parseRoute();
+  S.route = r;
+  document.body.classList.toggle('has-thread', !!r.t);
+  document.body.classList.remove('nav-open');
+  if (listKey(prev) !== listKey(r) || !S.listLoaded) { renderSidebar(); renderListHead(); loadList(); }
+  else markSelected();
+  if (r.t) cmd.openThread(r.t); else cmd.closeThread();
+}
+
+// ---- veri ----
+export async function loadMeta() {
+  const [f, a] = await Promise.all([get('/api/folders'), get('/api/accounts')]);
+  S.folders = f.folders; S.counts = f.counts; S.accounts = a.accounts;
+  renderSidebar(); renderTabs();
+}
+cmd.loadMeta = loadMeta;
+const refreshCounts = debounce(async () => {
+  try { const f = await get('/api/folders'); S.folders = f.folders; S.counts = f.counts; renderSidebar(); renderTabs(); } catch { /* sonraki olayda yenilenir */ }
+}, 200);
+cmd.refreshCounts = refreshCounts;
+
+let seq = 0;
+function listParams() {
+  const r = S.route;
+  return { box: r.box, tab: r.box === 'inbox' ? r.tab || 'important' : null, q: r.q, account_id: r.account, folder_id: r.box === 'folder' ? r.folder : null };
+}
+export async function loadList({ silent, more } = {}) {
+  const r = S.route, my = ++seq;
+  if (more && (!S.cursor || S.loading)) return;
+  S.loading = true; S.listError = null;
+  if (!silent && !more) { S.threads = []; S.cursor = null; S.listLoaded = false; renderRows(); }
+  try {
+    const jobs = [];
+    if (r.box === 'outbox') jobs.push(get('/api/outbox').then((d) => { S.outbox = d.outbox; }));
+    else {
+      const limit = more ? 50 : Math.min(200, Math.max(50, silent ? S.threads.length : 0));
+      jobs.push(get(`/api/threads?${qs({ ...listParams(), limit, cursor: more ? S.cursor : null })}`).then((d) => {
+        if (my !== seq) return;
+        S.threads = more ? S.threads.concat(d.threads) : d.threads; S.cursor = d.next_cursor;
+      }));
+      if (r.box === 'drafts') jobs.push(get('/api/drafts').then((d) => { S.drafts = d.drafts; }));
+      if (r.box === 'screener') jobs.push(get('/api/screener').then((d) => { S.screener = d; }));
+    }
+    await Promise.all(jobs);
+  } catch (e) { if (my === seq) S.listError = e; }
+  if (my !== seq) return;
+  S.loading = false; S.listLoaded = true;
+  renderRows();
+}
+cmd.loadList = loadList;
+const softReload = debounce(() => { loadList({ silent: true }); refreshCounts(); }, 150);
+cmd.softReload = softReload;
+
+// ---- canlı olaylar ----
+function connectEvents() {
+  const es = new EventSource('/api/events');
+  const on = (name, fn) => es.addEventListener(name, (e) => { let d = {}; try { d = JSON.parse(e.data); } catch { /* boş */ } fn(d); });
+  es.onopen = () => { if (S.sse === 'lost') softReload(); S.sse = 'on'; renderStatus(); };
+  es.onerror = () => { S.sse = 'lost'; renderStatus(); };
+  on('mail', (d) => { softReload(); cmd.threadChanged(d.thread_ids); });
+  on('snooze', () => softReload());
+  on('outbox', (d) => { cmd.outboxEvent(d); refreshCounts(); if (S.route.box === 'outbox' || S.route.box === 'sent') softReload(); });
+  on('sync', (d) => { S.sync[d.account_id] = d; renderStatus(); });
+  on('accounts', () => loadMeta());
+  on('settings', async () => { S.settings = await get('/api/settings'); S.ai = await get('/api/ai/status'); cmd.applyPrefs(); });
+}
+
+// ---- kabuk ----
+const BOXES = [
+  ['inbox', 'inbox'], ['screener', 'screener'], ['starred', 'star'], ['snoozed', 'clock'], ['drafts', 'draft'], ['outbox', 'outbox'],
+  ['sent', 'send'], ['archive', 'archive'], ['spam', 'spam'], ['trash', 'trash'], ['all', 'all'],
+];
+function boxCount(b) {
+  const c = S.counts;
+  if (b === 'inbox') return Object.values(c.inbox || {}).reduce((x, y) => x + y, 0);
+  return { screener: c.screener, snoozed: c.snoozed, drafts: c.drafts, outbox: c.outbox }[b] || 0;
+}
+export function boxTitle(r = S.route) {
+  if (r.q) return t('search.results');
+  if (r.box === 'folder') return S.folders.find((f) => f.id === r.folder)?.name || t('box.folder');
+  return t(`box.${r.box}`);
+}
+function logo(size = 26) { const s = icon('kumru', size); s.classList.add('logo'); return s; }
+
+function renderShell() {
+  clear(root,
+    h('a', { class: 'skip', href: '#list' }, t('skip')),
+    h('div', { class: 'scrim', onclick: () => document.body.classList.remove('nav-open') }),
+    h('nav', { class: 'side', id: 'side', 'aria-label': t('nav') }),
+    h('section', { class: 'listcol', 'aria-label': t('list') },
+      h('header', { class: 'list-head', id: 'list-head' }),
+      h('div', { class: 'tabs', id: 'tabs', role: 'tablist', 'aria-label': t('tabs') }),
+      h('div', { class: 'rows', id: 'list', tabindex: '-1' })),
+    h('main', { class: 'reader', id: 'reader', 'aria-label': t('reader') }),
+    iconBtn('compose', t('compose'), () => cmd.openCompose(), 'fab'));
+  renderSidebar(); renderListHead(); renderRows(); cmd.renderThread();
+  $('#list').addEventListener('scroll', (e) => { const el = e.currentTarget; if (el.scrollTop + el.clientHeight > el.scrollHeight - 600) loadList({ more: true }); }, { passive: true });
+}
+
+function navItem(label, ic, r, count, active) {
+  return h('a', { class: `nav-i ${active ? 'on' : ''}`, href: href(r), 'aria-current': active ? 'page' : null },
+    icon(ic, 18), h('span', { class: 'nav-l' }, label), count ? h('span', { class: 'nav-c', 'aria-label': t('n.unread', { n: count }) }, count) : null);
+}
+function renderSidebar() {
+  const el = $('#side'); if (!el) return;
+  const r = S.route;
+  const base = { tab: 'important', q: '', folder: null, t: null, account: r.account };
+  const boxes = BOXES.filter(([b]) => b !== 'screener' || S.settings.screener || S.counts.screener);
+  const custom = S.folders.filter((f) => !f.role && (!r.account || f.account_id === r.account));
+  clear(el,
+    h('div', { class: 'brand' }, logo(), h('span', { class: 'brand-n' }, 'Kumru'), S.session.demo ? h('span', { class: 'chip' }, t('demo')) : null,
+      iconBtn('close', t('close'), () => document.body.classList.remove('nav-open'), 'nav-x')),
+    h('button', { type: 'button', class: 'btn primary compose-b', onclick: () => cmd.openCompose() }, icon('compose', 18), t('compose')),
+    h('div', { class: 'nav-g' }, boxes.map(([b, ic]) => navItem(t(`box.${b}`), ic, { ...base, box: b }, boxCount(b), r.box === b && !r.q))),
+    custom.length ? h('div', { class: 'nav-g' }, h('div', { class: 'nav-h' }, t('folders')),
+      custom.map((f) => navItem(f.name, 'folder', { ...base, box: 'folder', folder: f.id, account: f.account_id }, f.unread, r.box === 'folder' && r.folder === f.id))) : null,
+    S.accounts.length > 1 ? h('div', { class: 'nav-g' }, h('div', { class: 'nav-h' }, t('accounts')),
+      h('a', { class: `nav-i ${!r.account ? 'on' : ''}`, href: href({ ...r, account: null, t: null, box: r.box === 'folder' ? 'inbox' : r.box }) }, icon('all', 18), h('span', { class: 'nav-l' }, t('accounts.all'))),
+      S.accounts.map((a, i) => h('a', { class: `nav-i ${r.account === a.id ? 'on' : ''}`, href: href({ ...r, account: a.id, t: null, box: r.box === 'folder' ? 'inbox' : r.box }), title: a.email },
+        h('i', { class: `acc-dot a${i % 4}` }), h('span', { class: 'nav-l' }, a.email)))) : null,
+    h('div', { class: 'side-foot' },
+      aiOn('ask') ? h('button', { type: 'button', class: 'nav-i', onclick: () => cmd.openAsk() }, icon('ask', 18), h('span', { class: 'nav-l' }, t('ask.title'))) : null,
+      h('button', { type: 'button', class: 'nav-i', onclick: () => cmd.openPalette() }, icon('keyboard', 18), h('span', { class: 'nav-l' }, t('palette.title')), h('kbd', {}, /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K')),
+      h('button', { type: 'button', class: 'nav-i', onclick: () => cmd.openSettings() }, icon('settings', 18), h('span', { class: 'nav-l' }, t('settings'))),
+      h('div', { class: 'status', id: 'status', role: 'status' })));
+  renderStatus();
+}
+function renderStatus() {
+  const el = $('#status'); if (!el) return;
+  const errs = Object.values(S.sync).filter((x) => x.state === 'error');
+  const syncing = Object.values(S.sync).some((x) => x.state === 'syncing');
+  if (S.sse === 'lost') clear(el, h('i', { class: 'dot warn' }), t('status.lost'));
+  else if (errs.length) clear(el, h('i', { class: 'dot err' }), h('span', {}, `${account(errs[0].account_id)?.email || ''}: ${t(`conn.${errs[0].error?.code || 'unknown'}`)}`));
+  else if (syncing) clear(el, h('i', { class: 'dot sync' }), t('status.syncing'));
+  else clear(el, h('i', { class: 'dot ok' }), t('status.ok'));
+}
+
+// ---- liste başlığı: başlık, arama, sekmeler ----
+const HINTS = ['from:', 'to:', 'subject:', 'has:attachment', 'is:unread', 'is:starred', 'category:invoice', 'after:2026-12-01'];
+function renderListHead() {
+  const el = $('#list-head'); if (!el) return;
+  const r = S.route;
+  if ($('#q') === document.activeElement) { $('.list-title', el).textContent = boxTitle(); renderTabs(); return; }
+  const input = h('input', { id: 'q', type: 'search', class: 'search-i', placeholder: t('search.ph'), 'aria-label': t('search'), value: r.q || '', autocomplete: 'off', enterKeyHint: 'search' });
+  const hints = h('div', { class: 'hints', hidden: true }, h('span', { class: 'hints-l' }, t('search.hints')),
+    HINTS.map((x) => h('button', { type: 'button', class: 'hint', onmousedown: (e) => e.preventDefault(), onclick: () => {
+      input.value = `${input.value.trim()} ${x}`.trim() + (x.endsWith(':') ? '' : ' '); input.focus(); if (!x.endsWith(':')) run();
+    } }, x)));
+  const run = () => { const q = input.value.trim(); if (q === (S.route.q || '')) return; if (q) go({ box: 'all', q, t: null, folder: null }, !!S.route.q); else go({ box: 'inbox', q: '', t: null }); };
+  const live = debounce(run, 350);
+  input.addEventListener('input', live);
+  input.addEventListener('focus', () => { hints.hidden = false; });
+  input.addEventListener('blur', () => { hints.hidden = true; });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { run(); } else if (e.key === 'Escape') { e.stopPropagation(); if (input.value) { input.value = ''; run(); } input.blur(); } });
+  clear(el,
+    h('div', { class: 'list-bar' },
+      iconBtn('menu', t('nav'), () => document.body.classList.add('nav-open'), 'only-narrow'),
+      h('h1', { class: 'list-title' }, boxTitle())),
+    h('div', { class: 'search' }, icon('search', 18), input),
+    hints);
+  renderTabs();
+}
+function renderTabs() {
+  const el = $('#tabs'); if (!el) return;
+  const r = S.route;
+  el.hidden = r.box !== 'inbox';
+  if (el.hidden) return;
+  const cur = r.tab || 'important';
+  clear(el, CATS.map((c) => h('a', { class: `tab ${cur === c ? 'on' : ''}`, role: 'tab', 'aria-selected': String(cur === c), href: href({ ...r, tab: c, t: null }) },
+    t(`cat.${c}`), S.counts.inbox?.[c] ? h('span', { class: 'tab-c' }, S.counts.inbox[c]) : null)));
+}
+
+// ---- satırlar ----
+export function avatar(a, size = '') {
+  return h('span', { class: `av ${size}`, style: `background:${avatarColor(a?.email || '')}`, 'aria-hidden': 'true' }, initials(a));
+}
+cmd.avatar = avatar;
+function people(th) {
+  const me = myEmails();
+  const others = th.participants.filter((p) => !me.has(p.email.toLowerCase()));
+  const list = others.length ? others : th.participants;
+  const names = list.map((p) => (list.length > 1 ? nameOf(p).split(' ')[0] : nameOf(p)));
+  return { first: list[0], text: names.slice(0, 3).join(', ') + (names.length > 3 ? ` +${names.length - 3}` : '') };
+}
+function threadRow(th) {
+  const r = S.route, p = people(th);
+  const accIdx = S.accounts.findIndex((a) => a.id === th.account_id);
+  const chips = [
+    th.woke ? h('span', { class: 'chip woke' }, t('row.woke')) : null,
+    th.snoozed_until ? h('span', { class: 'chip' }, icon('clock', 13), fmtWhen(th.snoozed_until)) : null,
+    th.needs_reply ? h('span', { class: 'chip reply' }, t('row.needs_reply')) : null,
+    r.box !== 'inbox' && th.category && th.category !== 'important' && th.category !== 'other' ? h('span', { class: 'chip' }, t(`cat.${th.category}`)) : null,
+  ];
+  const main = h('a', { class: 'row-main', href: href({ ...r, t: th.id }), 'aria-current': r.t === th.id ? 'true' : null,
+    'aria-label': `${th.unread ? `${t('unread')}. ` : ''}${p.text}. ${th.subject || t('nosubject')}. ${fmtShort(th.date)}` },
+    h('i', { class: 'unread-dot' }), avatar(p.first),
+    h('div', { class: 'row-body' },
+      h('div', { class: 'row-top' },
+        h('span', { class: 'row-who' }, p.text), th.count > 1 ? h('span', { class: 'row-n' }, th.count) : null,
+        h('span', { class: 'row-meta' },
+          S.accounts.length > 1 && !r.account ? h('i', { class: `acc-dot a${accIdx % 4}`, title: account(th.account_id)?.email }) : null,
+          th.has_attachments ? icon('attach', 14) : null, th.flagged ? h('span', { class: 'starred' }, icon('star', 14)) : null,
+          h('time', { class: 'row-date' }, fmtShort(th.date)))),
+      h('div', { class: 'row-sub' }, th.subject || t('nosubject')),
+      h('div', { class: 'row-snip' }, chips, h('span', { class: 'row-snip-t' }, th.snippet))));
+  const quick = h('div', { class: 'row-quick' },
+    r.box === 'inbox' ? iconBtn('archive', t('act.archive'), () => cmd.act('archive', [th.id]), 'sm') : null,
+    r.box !== 'trash' ? iconBtn('trash', t('act.trash'), () => cmd.act('trash', [th.id]), 'sm') : null,
+    r.box === 'inbox' ? iconBtn('clock', t('act.snooze'), (e) => cmd.snoozeMenu(e.currentTarget, [th.id]), 'sm') : null,
+    iconBtn(th.unread ? 'mailOpen' : 'mail', t(th.unread ? 'act.read' : 'act.unread'), () => cmd.act(th.unread ? 'read' : 'unread', [th.id]), 'sm'));
+  const li = h('div', { class: `row ${th.unread ? 'unread' : ''} ${r.t === th.id ? 'sel' : ''}`, role: 'listitem', dataset: { id: th.id } },
+    h('span', { class: 'sw sw-l' }, icon('clock', 20), t('act.snooze')), h('span', { class: 'sw sw-r' }, t('act.archive'), icon('archive', 20)), main, quick);
+  if (r.box === 'inbox') swipe(li, main, th);
+  return li;
+}
+
+// Dokunmatik: sola kaydır arşivle, sağa kaydır ertele.
+function swipe(li, main, th) {
+  let x0 = 0, y0 = 0, dx = 0, on = null;
+  li.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; on = null; }, { passive: true });
+  li.addEventListener('touchmove', (e) => {
+    dx = e.touches[0].clientX - x0; const dy = e.touches[0].clientY - y0;
+    if (on === null) { if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.5) on = true; else if (Math.abs(dy) > 12) on = false; }
+    if (!on) return;
+    main.style.transform = `translateX(${dx}px)`; main.style.transition = 'none';
+    li.dataset.sw = dx < 0 ? 'r' : 'l'; li.classList.toggle('armed', Math.abs(dx) > 96);
+  }, { passive: true });
+  li.addEventListener('touchend', (e) => {
+    if (!on) return;
+    e.preventDefault();
+    main.style.transition = ''; main.style.transform = ''; li.classList.remove('armed'); delete li.dataset.sw;
+    if (Math.abs(dx) > 96) { if (dx < 0) cmd.act('archive', [th.id]); else cmd.snoozeMenu(li, [th.id]); }
+  });
+}
+
+function draftRow(d) {
+  return h('div', { class: 'row', role: 'listitem' }, h('button', { type: 'button', class: 'row-main', onclick: () => cmd.openCompose({ draft: d }) },
+    h('i', { class: 'unread-dot' }), h('span', { class: 'av plain', 'aria-hidden': 'true' }, icon('draft', 18)),
+    h('div', { class: 'row-body' },
+      h('div', { class: 'row-top' }, h('span', { class: 'row-who' }, (d.to || []).map((x) => (typeof x === 'string' ? x : nameOf(x))).join(', ') || t('draft.norecipient')),
+        h('span', { class: 'row-meta' }, h('span', { class: 'chip' }, t('draft.local')), h('time', { class: 'row-date' }, fmtShort(d.updated_at)))),
+      h('div', { class: 'row-sub' }, d.subject || t('nosubject')),
+      h('div', { class: 'row-snip' }, h('span', { class: 'row-snip-t' }, (d.text || '').trim().slice(0, 140))))));
+}
+function outboxRow(o) {
+  const failed = o.status === 'failed';
+  return h('div', { class: 'row static', role: 'listitem' }, h('div', { class: 'row-main' },
+    h('i', { class: 'unread-dot' }), h('span', { class: `av plain ${failed ? 'bad' : ''}`, 'aria-hidden': 'true' }, icon(failed ? 'alert' : 'clock', 18)),
+    h('div', { class: 'row-body' },
+      h('div', { class: 'row-top' }, h('span', { class: 'row-who' }, o.to.map(nameOf).join(', ')), h('span', { class: 'row-meta' }, h('time', { class: 'row-date' }, fmtWhen(o.send_at)))),
+      h('div', { class: 'row-sub' }, o.subject || t('nosubject')),
+      h('div', { class: `row-snip wrap ${failed ? 'bad' : ''}` }, failed ? cmd.outboxError(o.error) : t(o.status === 'sending' ? 'outbox.sending' : 'outbox.scheduled', { when: fmtWhen(o.send_at) })),
+      h('div', { class: 'row-acts' },
+        failed ? h('button', { type: 'button', class: 'btn sm', onclick: () => cmd.retryOutbox(o) }, t('outbox.retry')) : null,
+        o.status !== 'sending' ? h('button', { type: 'button', class: 'btn sm', onclick: () => cmd.cancelOutbox(o.id) }, t(failed ? 'outbox.todraft' : 'outbox.cancel')) : null))));
+}
+function screenerRow(s) {
+  return h('div', { class: 'row static', role: 'listitem' }, h('div', { class: 'row-main' },
+    h('i', { class: 'unread-dot' }), avatar(s),
+    h('div', { class: 'row-body' },
+      h('div', { class: 'row-top' }, h('span', { class: 'row-who' }, s.name || s.email), s.count > 1 ? h('span', { class: 'row-n' }, s.count) : null, h('span', { class: 'row-meta' }, h('time', { class: 'row-date' }, fmtShort(s.latest_date)))),
+      h('div', { class: 'row-sub muted' }, s.email),
+      h('div', { class: 'row-snip' }, h('span', { class: 'row-snip-t' }, s.latest_subject)),
+      h('div', { class: 'row-acts' },
+        h('button', { type: 'button', class: 'btn sm primary', onclick: () => cmd.screen(s, 'accept') }, icon('check', 16), t('screener.accept')),
+        h('button', { type: 'button', class: 'btn sm', onclick: () => cmd.screen(s, 'block') }, t('screener.block'))))));
+}
+
+const EMPTY = { inbox: 'inbox', starred: 'star', snoozed: 'clock', screener: 'screener', drafts: 'draft', outbox: 'outbox', sent: 'send', archive: 'archive', spam: 'spam', trash: 'trash', all: 'all', folder: 'folder' };
+function skeleton() { return h('div', { class: 'skel', 'aria-hidden': 'true' }, Array.from({ length: 9 }, () => h('div', { class: 'skel-row' }, h('i', { class: 'sk av' }), h('div', {}, h('i', { class: 'sk l1' }), h('i', { class: 'sk l2' }), h('i', { class: 'sk l3' }))))); }
+function renderRows() {
+  const el = $('#list'); if (!el) return;
+  const r = S.route, keep = el.scrollTop;
+  el.setAttribute('aria-busy', String(S.loading));
+  if (!S.listLoaded) { clear(el, skeleton()); return; }
+  if (S.listError) {
+    clear(el, h('div', { class: 'empty' }, icon('alert', 36), h('h2', {}, t('list.error')), h('p', {}, errText(S.listError)),
+      h('button', { type: 'button', class: 'btn', onclick: () => loadList() }, t('retry'))));
+    return;
+  }
+  const parts = [];
+  if (r.box === 'outbox') parts.push(S.outbox.map(outboxRow));
+  if (r.box === 'drafts' && !r.q) parts.push(S.drafts.map(draftRow));
+  if (r.box === 'screener' && !r.q) {
+    parts.push(h('p', { class: 'list-note' }, t('screener.note')), S.screener.senders.map(screenerRow));
+    if (S.threads.length) parts.push(h('div', { class: 'list-sep' }, t('screener.mails')));
+  }
+  if (r.box !== 'outbox') parts.push(S.threads.map(threadRow));
+  const n = r.box === 'outbox' ? S.outbox.length : S.threads.length + (r.box === 'drafts' ? S.drafts.length : 0) + (r.box === 'screener' ? S.screener.senders.length : 0);
+  if (!n) {
+    const key = r.q ? 'search' : r.box === 'inbox' ? `inbox` : r.box;
+    parts.length = 0;
+    parts.push(h('div', { class: 'empty' }, icon(r.q ? 'search' : EMPTY[r.box] || 'inbox', 36), h('h2', {}, t(`empty.${key}.t`)), h('p', {}, t(`empty.${key}.d`)), olderBtn()));
+  } else if (!S.cursor && r.box !== 'outbox') parts.push(h('div', { class: 'list-end' }, olderBtn() || t('list.end')));
+  else if (S.cursor) parts.push(h('div', { class: 'list-end' }, t('loading')));
+  clear(el, h('div', { role: 'list', class: 'rows-in' }, parts));
+  el.scrollTop = keep;
+}
+cmd.renderRows = renderRows;
+// "Daha eskileri getir": klasör başına ilk eşitleme sınırının ötesi.
+function olderBtn() {
+  const r = S.route; if (r.q || S.session.demo) return null;
+  const role = { inbox: 'inbox', sent: 'sent', archive: 'archive', trash: 'trash', spam: 'spam' }[r.box];
+  const fs = r.box === 'folder' ? S.folders.filter((f) => f.id === r.folder) : role ? S.folders.filter((f) => f.role === role && (!r.account || f.account_id === r.account)) : [];
+  if (!fs.length) return null;
+  const b = h('button', { type: 'button', class: 'btn sm', onclick: async () => {
+    b.disabled = true; b.textContent = t('loading');
+    try { const res = await Promise.all(fs.map((f) => post(`/api/folders/${f.id}/older`, {}))); const n = res.reduce((x, y) => x + y.loaded, 0); toast({ text: n ? t('older.loaded', { n }) : t('older.none') }); loadList({ silent: true }); }
+    catch (e) { toastErr(errText(e)); b.disabled = false; b.textContent = t('older'); }
+  } }, t('older'));
+  return b;
+}
+function markSelected() {
+  for (const el of $$('#list .row')) { const on = Number(el.dataset.id) === S.route.t; el.classList.toggle('sel', on); $('.row-main', el)?.setAttribute('aria-current', on ? 'true' : 'false'); }
+}
+
+// ---- giriş ve açılış ----
+function centerCard(...kids) { clear(root, h('div', { class: 'center' }, h('div', { class: 'card-login' }, h('div', { class: 'brand big' }, logo(40), h('span', { class: 'brand-n' }, 'Kumru')), kids))); }
+function showLogin() {
+  const s = S.session;
+  if (!s.password_login) { centerCard(h('h1', {}, t('login.title')), h('p', {}, t('login.restart')), h('pre', { class: 'code' }, 'npx kumru')); return; }
+  const pw = h('input', { type: 'password', class: 'inp', autocomplete: 'current-password', 'aria-label': t('login.password'), placeholder: t('login.password'), required: true });
+  const err = h('p', { class: 'form-err', role: 'alert' });
+  centerCard(h('h1', {}, t('login.title')), h('form', { class: 'stack', onsubmit: async (e) => {
+    e.preventDefault(); err.textContent = '';
+    try { await post('/api/login', { password: pw.value }); start(); } catch (x) { err.textContent = errText(x); pw.select(); }
+  } }, pw, err, h('button', { class: 'btn primary', type: 'submit' }, t('login.submit'))));
+  pw.focus();
+}
+function showOffline() {
+  centerCard(h('h1', {}, t('offline.title')), h('p', {}, t('offline.text')), h('button', { type: 'button', class: 'btn primary', onclick: () => start() }, t('retry')));
+}
+window.addEventListener('kumru:unauth', () => { if (S.session?.authenticated) { S.session.authenticated = false; showLogin(); } });
+
+let started = false;
+async function start() {
+  setLang((() => { try { return localStorage.getItem('kumru.lang'); } catch { return null; } })());
+  const key = new URLSearchParams(location.hash.slice(1)).get('key');
+  if (key) {
+    history.replaceState(null, '', '/');   // anahtar adres çubuğunda kalmasın
+    try { await post('/api/login', { key }); } catch { /* aşağıda oturum durumuna göre giriş ekranı çıkar */ }
+  }
+  try { S.session = await get('/api/session'); } catch (e) { if (e instanceof ApiError && e.code === 'offline') return showOffline(); throw e; }
+  if (!S.session.authenticated) return showLogin();
+  try {
+    [S.settings, S.ai] = await Promise.all([get('/api/settings'), get('/api/ai/status')]);
+    const [f, a] = await Promise.all([get('/api/folders'), get('/api/accounts')]);
+    S.folders = f.folders; S.counts = f.counts; S.accounts = a.accounts;
+  } catch (e) { if (e.code === 'offline') return showOffline(); if (e.status === 401) return; throw e; }
+  applyPrefs();
+  S.narrow = mqNarrow.matches;
+  renderShell();
+  if (!started) {
+    started = true;
+    window.addEventListener('hashchange', onRoute);
+    mqNarrow.addEventListener('change', () => { S.narrow = mqNarrow.matches; cmd.renderThread(); });
+    connectEvents();
+  }
+  S.listLoaded = false;
+  onRoute();
+  if (!S.accounts.length) cmd.openWizard({ first: true });
+}
+cmd.restart = start;
+start();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

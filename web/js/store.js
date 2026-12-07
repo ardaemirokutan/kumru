@@ -1,0 +1,58 @@
+// Ortak durum, komut kaydı ve biçimlendirme yardımcıları.
+import { lang, t } from './i18n.js';
+
+export const S = {
+  session: null, settings: null, ai: { configured: false, features: {} },
+  accounts: [], folders: [], counts: { inbox: {} },
+  route: { box: 'inbox', tab: 'important' }, threads: [], cursor: null, loading: false, listError: null,
+  drafts: [], outbox: [], screener: { senders: [], blocked: [] },
+  thread: null, lastUndo: null, narrow: false, sse: 'off', sync: {},
+};
+// Modüller birbirini içe aktarmadan çağırabilsin diye: cmd.openCompose(...) vb.
+export const cmd = {};
+export const CATS = ['important', 'other', 'newsletter', 'notification', 'invoice'];
+export const aiOn = (f) => !!(S.ai.configured && S.ai.features[f]);
+export const account = (id) => S.accounts.find((a) => a.id === id);
+export const myEmails = () => new Set(S.accounts.map((a) => a.email.toLowerCase()));
+
+const fmt = (o) => new Intl.DateTimeFormat(lang(), o);
+export function fmtShort(ms) {
+  const d = new Date(ms), n = new Date();
+  if (d.toDateString() === n.toDateString()) return fmt({ hour: '2-digit', minute: '2-digit' }).format(d);
+  if (d.getFullYear() === n.getFullYear()) return fmt({ day: 'numeric', month: 'short' }).format(d);
+  return fmt({ day: 'numeric', month: 'short', year: 'numeric' }).format(d);
+}
+export const fmtFull = (ms) => fmt({ weekday: 'short', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(ms));
+export const fmtWhen = (ms) => fmt({ weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(ms));
+export function fmtSize(n) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1048576) return `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`;
+  return `${(n / 1048576).toFixed(1)} MB`;
+}
+export const nameOf = (a) => a?.name || a?.email || '';
+export const addrText = (a) => (a.name ? `${a.name} <${a.email}>` : a.email);
+
+// Erteleme ve "sonra gönder" için hazır zamanlar.
+export function timeOptions() {
+  const n = new Date(), out = [];
+  const at = (days, hh) => { const d = new Date(n); d.setDate(d.getDate() + days); d.setHours(hh, 0, 0, 0); return d.getTime(); };
+  if (n.getHours() < 17) out.push({ label: t('time.tonight'), at: at(0, 18) });
+  else out.push({ label: t('time.in3h'), at: Date.now() + 3 * 3600e3 });
+  out.push({ label: t('time.tomorrow'), at: at(1, 8) });
+  const dow = n.getDay();
+  if (dow >= 1 && dow <= 4) out.push({ label: t('time.weekend'), at: at(6 - dow, 9) });
+  out.push({ label: t('time.nextweek'), at: at(((8 - dow) % 7) || 7, 8) });
+  return out;
+}
+// datetime-local için yerel "YYYY-MM-DDTHH:MM"
+export const localInput = (ms) => { const d = new Date(ms - new Date(ms).getTimezoneOffset() * 60000); return d.toISOString().slice(0, 16); };
+
+const HUES = ['#8a4b32', '#5e6e7a', '#6b7a4a', '#7a5a7c', '#9a6a1f', '#3f6f6a', '#8c4a5a', '#4f6491', '#74603f', '#566b3c'];
+export function avatarColor(email) {
+  let x = 0; for (const c of String(email).toLowerCase()) x = (x * 31 + c.charCodeAt(0)) >>> 0;
+  return HUES[x % HUES.length];
+}
+export function initials(a) {
+  const s = (a?.name || a?.email || '?').replace(/[^\p{L}\p{N} ]/gu, ' ').trim().split(/\s+/);
+  return ((s[0]?.[0] || '?') + (s.length > 1 ? s[s.length - 1][0] : '')).toLocaleUpperCase(lang());
+}
