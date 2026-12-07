@@ -29,7 +29,7 @@ Durum: v0.1, erken sürüm. Önem verdiğiniz bir hesabı bağlamadan önce [Bil
 Node.js 22.13 ya da daha yenisi gerekir. Kumru henüz npm'de yayınlanmadı; depodan kurulur:
 
 ```sh
-git clone <repo-url> kumru
+git clone https://github.com/ardaemirokutan/kumru.git kumru
 cd kumru
 npm install
 npm start

@@ -100,7 +100,7 @@ test('HTML -> metin: gizlenmiş (prompt injection) metin modele gitmez', () => {
 });
 
 test('SSRF: özel, loopback, link-local ve eşlenmiş adresler genel sayılmaz', () => {
-  for (const ip of ['127.0.0.1', '10.1.2.3', '172.16.0.1', '172.31.255.255', '192.168.68.1', '169.254.169.254', '100.64.0.1', '0.0.0.0', '224.0.0.1', '::1', '::', 'fe80::1', 'fd00::1', 'fc00::1',
+  for (const ip of ['127.0.0.1', '10.1.2.3', '172.16.0.1', '172.31.255.255', '192.168.1.1', '169.254.169.254', '100.64.0.1', '0.0.0.0', '224.0.0.1', '::1', '::', 'fe80::1', 'fd00::1', 'fc00::1',
     '::ffff:127.0.0.1', '::ffff:7f00:1', '::ffff:192.168.1.1', '64:ff9b::7f00:1', '2002:7f00:1::', 'ff02::1', 'abc', '']) {
     assert.equal(isPublicAddress(ip), false, ip);
   }
@@ -206,7 +206,7 @@ test('ağa açık kip: anahtarla giriş kapalı, --allowed-host adı kabul edili
     const get = (host) => new Promise((resolve) => http.get(`${s.base}/api/session`, { headers: { host } }, (res) => { res.resume(); resolve(res.statusCode); }));
     assert.equal(await get('posta.example.com'), 200);
     assert.equal(await get('baska.example.com'), 403);
-    assert.equal(await get('192.168.68.10:7878'), 200);
+    assert.equal(await get('192.168.1.10:7878'), 200);
   } finally { await s.close(); }
 });
 

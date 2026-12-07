@@ -29,7 +29,7 @@ Status: v0.1, early. Read [Known limits](#known-limits) before trusting it with 
 You need Node.js 22.13 or newer. Kumru is not published on npm yet, so install it from the repository:
 
 ```sh
-git clone <repo-url> kumru
+git clone https://github.com/ardaemirokutan/kumru.git kumru
 cd kumru
 npm install
 npm start
