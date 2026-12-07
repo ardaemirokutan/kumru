@@ -3,3 +3,4 @@ arastirma/
 data/
 *.db*
 .env
+.claude/
