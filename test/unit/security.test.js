@@ -11,6 +11,10 @@ import { renderHtml, analyzeHtml, htmlToText } from '../../src/html.js';
 import { isPublicAddress, safeRequest } from '../../src/net-guard.js';
 import { proxyUrl } from '../../src/store.js';
 import { createApp } from '../../src/app.js';
+import { execFileSync } from 'node:child_process';
+import { originFor } from '../../src/server.js';
+import { minOf } from '../../src/imap.js';
+import { queueSend } from '../../src/outbox.js';
 import { addAccount, resolveConfig } from '../../src/accounts.js';
 
 test('maskeleme: kod, kart, IBAN, telefon, TC kimlik', () => {
@@ -306,4 +310,63 @@ test('açılış anahtarı süresi dolunca kabul edilmez', async () => {
     assert.equal(s.cookie, '');
     assert.equal((await s.get('/api/accounts')).status, 401);
   } finally { await s.close(); }
+});
+
+test('demo modunda gerçek AI sağlayıcısı seçilse de ağa istek gitmez', async () => {
+  const hits = [];
+  const app = await createApp({ demo: true, quiet: true, fetch: async (u) => { hits.push(String(u)); return new Response('{}'); } });
+  const s = await serve(app);
+  try {
+    assert.deepEqual((await s.post('/api/ai/test', { provider: 'openai', base_url: 'https://llm.example.com/v1', model: 'm', api_key: 'k' })).json, { ok: true, demo: true });
+    await s.req('PATCH', '/api/settings', { ai_provider: 'anthropic', ai_api_key: 'sk-x' });
+    const sum = await s.post('/api/ai/summary', { thread_id: 6 });
+    assert.equal(sum.status, 200, sum.text);
+    assert.equal(sum.json.points.length, 3);
+    assert.deepEqual(hits, []);
+  } finally { await s.close(); }
+});
+
+test('kapanış, süren gönderimi bekler (yeniden başlatmada çift gönderim olmasın)', async () => {
+  const { app, backend } = await makeApp();
+  let release;
+  backend.send = () => new Promise((r) => { release = r; });
+  const q = queueSend(app, { account_id: 1, to: ['ali@example.net'], subject: 'Yolda', text: 'x', send_at: Date.now() });
+  const tick = app.tick(q.send_at + 1);
+  await new Promise((r) => setTimeout(r, 20));
+  let closed = false;
+  const closing = app.close().then(() => { closed = true; });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(closed, false, 'SMTP sürerken veritabanı kapanmamalı');
+  release({ rejected: [] });
+  await closing; await tick;
+  assert.equal(closed, true);
+});
+
+test('açılış bağlantısı gerçek dinlenen adresten kurulur; IPv6 köşeli parantezde', () => {
+  assert.equal(originFor({ address: '127.0.0.1', family: 'IPv4', port: 7878 }), 'http://127.0.0.1:7878');
+  assert.equal(originFor({ address: '127.0.0.2', family: 'IPv4', port: 8000 }), 'http://127.0.0.2:8000');
+  assert.equal(originFor({ address: '::1', family: 'IPv6', port: 7878 }), 'http://[::1]:7878');
+});
+
+test('boşluklu klasörden çalışınca da arayüz dosyaları bulunur', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kumru yol testi '));
+  try {
+    const root = path.resolve(import.meta.dirname, '../..');
+    fs.cpSync(path.join(root, 'src'), path.join(dir, 'src'), { recursive: true });
+    fs.copyFileSync(path.join(root, 'package.json'), path.join(dir, 'package.json'));
+    fs.symlinkSync(path.join(root, 'node_modules'), path.join(dir, 'node_modules'), 'dir');
+    fs.mkdirSync(path.join(dir, 'web'));
+    fs.writeFileSync(path.join(dir, 'web', 'index.html'), 'BOSLUKLU-YOL-TAMAM');
+    const script = `import { createApp } from './src/app.js'; import { createServer } from './src/server.js';
+      const app = await createApp({ quiet: true }); const srv = createServer(app, { port: 0 }); const port = await srv.listen();
+      const r = await fetch('http://127.0.0.1:' + port + '/'); console.log(r.status, await r.text()); await srv.close(); await app.close();`;
+    const out = execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: dir, encoding: 'utf8' });
+    assert.equal(out.trim(), '200 BOSLUKLU-YOL-TAMAM');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('büyük klasörde en küçük uid hesabı argüman sınırına takılmaz', () => {
+  const big = new Map(Array.from({ length: 300000 }, (_, i) => [i + 5, 1]));
+  assert.equal(minOf(big.keys()), 5);
+  assert.equal(minOf([].values()), null);
 });

@@ -8,7 +8,7 @@ import { saveDraft, queueSend } from './outbox.js';
 export const demoBackend = {
   start() {}, async stop() {}, async syncAll() {}, async loadOlder() { return 0; },
   async setFlags() {}, async move() { return new Map(); }, async createFolder(name) { return name; },
-  async send() {}, async appendSent() { return null; }, // null: kopya yerelde "Gönderilenler"e yazılır
+  async send() { return { rejected: [] }; }, async appendSent() { return null; }, // null: kopya yerelde "Gönderilenler"e yazılır
 };
 
 // 1x1 saydam PNG; demo modunda görsel vekili de ağa çıkmak yerine bunu döner.

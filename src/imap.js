@@ -15,6 +15,13 @@ const ROLE_BY_NAME = [
   [/^(archive|archives|arşiv)$/i, 'archive'],
 ];
 
+/** En küçük değer; Math.min(...dizi) büyük klasörde argüman sınırını aşar. */
+export function minOf(values) {
+  let min = null;
+  for (const v of values) if (min === null || v < min) min = v;
+  return min;
+}
+
 export function isLoopbackHost(host) {
   const h = String(host).replace(/^\[|\]$/g, '').toLowerCase();
   return h === 'localhost' || h === '::1' || (net.isIPv4(h) && h.startsWith('127.'));
@@ -209,7 +216,7 @@ export class ImapBackend {
       const remote = new Map();
       if (c.mailbox.exists) {
         const limit = app.settings.get().sync_limit;
-        const minUid = local.size ? Math.min(...local.keys()) : null;
+        const minUid = minOf(local.keys());
         const range = minUid ? `${minUid}:*` : `${Math.max(1, c.mailbox.exists - limit + 1)}:*`;
         for await (const m of c.fetch(range, { uid: true, flags: true }, { uid: !!minUid })) remote.set(m.uid, m.flags);
       }
@@ -280,7 +287,7 @@ export class ImapBackend {
 
   async send(raw, envelope) {
     const t = smtpTransport(this.cfg());
-    try { await t.sendMail({ envelope, raw }); } finally { t.close(); }
+    try { const info = await t.sendMail({ envelope, raw }); return { rejected: (info.rejected || []).map(String) }; } finally { t.close(); }
   }
 
   /** Gönderilenler'e kopya yazar. Gmail kendisi kaydettiği için undefined döner. */

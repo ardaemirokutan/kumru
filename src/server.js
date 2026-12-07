@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
+import { fileURLToPath } from 'node:url';
 import { HttpError } from './http-error.js';
 import { checkPassword } from './secret.js';
 import { checkProxySig } from './store.js';
@@ -21,13 +22,16 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 // Arayüz sayfasının CSP'si. E-posta iframe'i (srcdoc) bunu devralır; satır içi stil o yüzden açık.
 const APP_CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 
+/** server.address() -> "http://adres:port"; IPv6 köşeli parantezle. */
+export const originFor = ({ address, family, port }) => `http://${family === 'IPv6' || family === 6 ? `[${address}]` : address}:${port}`;
+
 const compile = (list) => list.map(([method, pattern, fn, opts]) => {
   const names = [];
   const re = new RegExp('^' + pattern.replace(/:([a-z_]+)/g, (_, n) => { names.push(n); return '([^/]+)'; }) + '$');
   return { method, re, names, fn, opts: opts || {} };
 });
 
-export function createServer(app, { host = '127.0.0.1', port = 7878, allowedHosts = [], launchKeyMs = 5 * 60 * 1000, webDir = new URL('../web', import.meta.url).pathname } = {}) {
+export function createServer(app, { host = '127.0.0.1', port = 7878, allowedHosts = [], launchKeyMs = 5 * 60 * 1000, webDir = fileURLToPath(new URL('../web', import.meta.url)) } = {}) {
   const loopback = isLoopbackHost(host);
   // Açılış anahtarı: tek kullanımlık ve kısa ömürlü. URL parçasında (#key=) taşınır, sunucuya yalnız POST /api/login gövdesinde gelir.
   const launchKey = crypto.randomBytes(24).toString('base64url');
@@ -195,6 +199,7 @@ export function createServer(app, { host = '127.0.0.1', port = 7878, allowedHost
       server.once('error', reject);
       server.listen(port, host, () => resolve(server.address().port));
     }),
+    origin: () => originFor(server.address()),
     close: () => new Promise((resolve) => { server.closeAllConnections?.(); server.close(() => resolve()); }),
   };
 }

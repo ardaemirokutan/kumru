@@ -141,7 +141,7 @@ test('screener, görsel izni, abonelik, kurallar, ayarlar, hesaplar', async () =
 test('AI uçları (sahte sağlayıcı): durum, sınama, özet, taslak, sınıflandırma, sor, kural', async () => {
   const stt = await ok(s.get('/api/ai/status'));
   assert.deepEqual([stt.configured, stt.provider, stt.features.summary], [true, 'mock', true]);
-  assert.deepEqual(await ok(s.post('/api/ai/test', {})), { ok: true });
+  assert.deepEqual(await ok(s.post('/api/ai/test', {})), { ok: true, demo: true });
   const kap = (await ok(s.get('/api/threads?box=inbox&q=Kapadokya'))).threads[0];
   const sum = await ok(s.post('/api/ai/summary', { thread_id: kap.id }));
   assert.equal(sum.points.length, 3);

@@ -41,11 +41,15 @@ export async function createApp(opts = {}) {
   if (demo) await seedDemo(app);
   attachAutoClassify(app);
 
-  let timer = null, busy = false;
-  app.tick = async (now = Date.now()) => {
-    if (busy) return;
-    busy = true;
-    try { wakeSnoozed(app, now); await processOutbox(app, now); } catch (e) { app.log(`zamanlayıcı hatası: ${e.code || e.message}`); } finally { busy = false; }
+  let timer = null, ticking = null, closed = false;
+  app.tick = (now = Date.now()) => {
+    if (closed) return Promise.resolve();
+    if (!ticking) {
+      ticking = (async () => {
+        try { wakeSnoozed(app, now); await processOutbox(app, now); } catch (e) { app.log(`zamanlayıcı hatası: ${e.code || e.message}`); }
+      })().finally(() => { ticking = null; });
+    }
+    return ticking;
   };
   app.start = () => {
     // Süreç gönderim sırasında kapandıysa posta gitmiş olabilir: çift gönderim yerine kullanıcıya bırak.
@@ -55,6 +59,8 @@ export async function createApp(opts = {}) {
   };
   app.close = async () => {
     clearInterval(timer);
+    closed = true;
+    await ticking; // süren SMTP gönderimi bitmeden veritabanı kapanmaz (yoksa posta yeniden başlatmada ikinci kez gider)
     await Promise.all([...app.backends.values()].map((b) => b.stop()));
     app.db.close();
   };

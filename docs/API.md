@@ -72,7 +72,7 @@ Tarayıcı açılamayan ortamlar (`--no-open`, uzak sunucu): kullanıcı termina
 | `hello` | `{}` | Bağlantı kurulunca | - |
 | `mail` | `{"thread_ids": [12, 40]}` ya da `{}` | Posta geldi/değişti/taşındı, bayrak, kategori, screener kararı | Açık listeyi ve `/api/folders` sayılarını yenile; `thread_ids` varsa yalnız onları |
 | `snooze` | `{"thread_ids": [7]}` | Ertelenen konuşma geri döndü | Gelen kutusunu yenile (konuşma `woke: true` ile başta) |
-| `outbox` | `{"id": 3, "status": "queued" \| "sent" \| "failed" \| "cancelled", "error"?: "..."}` | Gönderim kuyruğu değişti | "Gönderildi / Geri al" bildirimi, kuyruk rozetini yenile |
+| `outbox` | `{"id": 3, "status": "queued" \| "sent" \| "failed" \| "cancelled", "error"?: "...", "rejected"?: ["yok@example.net"]}` | Gönderim kuyruğu değişti | "Gönderildi / Geri al" bildirimi, kuyruk rozetini yenile; `failed` ise nedeni gösterin (§9) |
 | `sync` | `{"account_id": 1, "state": "syncing" \| "idle" \| "error", "error"?: {"code", "message"}}` | Hesap eşitleme durumu | Durum göstergesi; `error.code` §4'teki bağlantı kodlarıdır |
 | `accounts` | `{}` | Hesap eklendi/silindi/değişti | `/api/accounts` ve `/api/folders` yenile |
 | `settings` | `{}` | Ayar değişti (başka sekmeden) | `/api/settings` yenile |
@@ -336,6 +336,8 @@ Kendiliğinden kayıt: arayüz yazarken ~2 saniyelik gecikmeyle `POST` (ilk kez)
   Yanıt: `{"id": 3, "filename": "rapor.pdf", "size": 48213, "mime": "application/pdf"}`
 - `DELETE /api/uploads/:id` → `{"ok": true}` (ekten vazgeçilince)
 
+Yükleme, onu kullanan son posta gönderilene kadar saklanır (aynı ek birden çok taslakta/kuyruk kaydında kullanılabilir).
+
 ### `POST /api/send` - kuyruğa al
 İstek: yazma gövdesi + isteğe bağlı `"send_at": 1796736490498` (zamanla) ve `"draft_id": 2` (gönderilince silinecek taslak).
 Yanıt:
@@ -349,7 +351,10 @@ Yanıt:
 
 ### Gönderim kuyruğu
 - `GET /api/outbox` → `{"outbox": [{"id": 1, "account_id": 2, "send_at": 1796736490498, "status": "queued", "error": null, "to": [{"name": "", "email": "burak@sirket.example.com"}], "subject": "Haftalık durum özeti"}]}`
-  `status`: `queued`, `sending`, `failed` (`error` nedeni taşır; `interrupted` = süreç gönderim sırasında kapandı, posta gitmiş olabilir).
+  `status`: `queued`, `sending`, `failed`. `failed` iken `error` nedeni taşır; arayüz şu üç değeri tanıyıp açıklamalı, diğerlerini (SMTP sunucusunun hata metni) olduğu gibi göstermelidir:
+  - `rejected: a@example.net, b@example.net` - **kısmi teslim**: posta diğer alıcılara gitti, sunucu bu adresleri reddetti. Kayıttaki `to` artık yalnız reddedilen alıcılardır; "yeniden dene" yalnız onlara gönderir, vazgeçmek için `DELETE` (taslağa döner).
+  - `attachment_missing` - eklerden biri silinmiş; posta hiç gönderilmedi. `DELETE` ile taslağa alıp eki yeniden ekletin.
+  - `interrupted` - süreç gönderim sırasında kapandı; posta gitmiş olabilir, yeniden denemeden önce kullanıcıya sorun.
 - `DELETE /api/outbox/:id` - **gönderimi geri al / zamanlamayı iptal et**. Posta taslağa döner: `{"ok": true, "draft_id": 7}`. Gönderilmiş ya da gönderilmekteyse `409 too_late`.
 - `POST /api/outbox/:id/retry` - başarısız gönderimi yeniden dene → `{"ok": true}`
 
@@ -441,7 +446,7 @@ Ayarlar ekranındaki "Bağlantıyı sına" düğmesi. Kaydetmeden denemek için 
 ```json
 {"provider": "openai", "base_url": "https://llm.example.com/v1", "model": "m1", "api_key": "sk-..."}
 ```
-Yanıt her zaman 200: `{"ok": true}` ya da `{"ok": false, "error": {"code": "ai_auth", "message": "invalid x-api-key"}}`. Sınama ücretsiz bir uç okur (model listesi), metin üretmez. Kayıtlı bir anahtar varken `provider` ya da `base_url` değiştirilip `api_key` verilmezse `ai_key_required` döner (kayıtlı anahtar başka adrese gönderilmez).
+Yanıt her zaman 200: `{"ok": true}` ya da `{"ok": false, "error": {"code": "ai_auth", "message": "invalid x-api-key"}}`. Sınama ücretsiz bir uç okur (model listesi), metin üretmez. Demo modunda hiçbir sunucuya gidilmez, yanıt `{"ok": true, "demo": true}` olur. Kayıtlı bir anahtar varken `provider` ya da `base_url` değiştirilip `api_key` verilmezse `ai_key_required` döner (kayıtlı anahtar başka adrese gönderilmez).
 
 ### `POST /api/ai/summary` - konuşma özeti (kullanıcı isteyince)
 İstek: `{"thread_id": 6}`
@@ -495,7 +500,7 @@ Kural nesnesi:
 
 `--demo`: 61 uydurma posta (tümü `example.com/.org/.net`), 2 hesap (kişisel `deniz@example.com`, iş `deniz.yilmaz@example.org`), Türkçe + İngilizce; 8 postalık konuşma ("Kapadokya gezisi planı"), ekli postalar, HTML bültenler (uzak görsel + izleme pikseli, tek tık/mailto/bağlantı abonelik türleri), fatura ve doğrulama kodu postaları, 2 prompt injection denemesi ("Hesabınız askıya alınacak" gizli HTML talimatı; "Re: invoice 2291" düz metin talimatı), 3 onay bekleyen gönderici, 1 ertelenmiş konuşma, 1 yıldızlı, 1 taslak, 1 zamanlanmış gönderim. Sahte AI sağlayıcısı (`mock`) açıktır ve tüm AI uçları yanıt verir.
 
-Demo'da gerçek API ile aynı kod yolu çalışır; farklar: posta sunucusuna gidilmez (eylemler yalnız yerelde uygulanır), gönderilen posta yerel Gönderilenler'e düşer, `POST /api/accounts` sınamasız yeni boş hesap ekler, görsel vekili yer tutucu görsel döner, tek tık abonelik `{"demo": true}` ile başarılı döner, veri bellekte tutulur (yeniden başlatınca sıfırlanır).
+Demo'da gerçek API ile aynı kod yolu çalışır; farklar: posta sunucusuna gidilmez (eylemler yalnız yerelde uygulanır), gönderilen posta yerel Gönderilenler'e düşer, `POST /api/accounts` sınamasız yeni boş hesap ekler, görsel vekili yer tutucu görsel döner, AI ayarında hangi sağlayıcı seçilirse seçilsin sahte sağlayıcı yanıt verir (ağa istek gitmez), tek tık abonelik `{"demo": true}` ile başarılı döner, veri bellekte tutulur (yeniden başlatınca sıfırlanır).
 
 ## 16. Hızlı deneme (curl)
 

@@ -66,7 +66,7 @@ try { actual = await srv.listen(); } catch (e) {
 app.start();
 
 const local = isLoopbackHost(args.host);
-const url = local ? `http://127.0.0.1:${actual}/#key=${srv.launchKey}` : `http://${args.host}:${actual}/`;
+const url = local ? `${srv.origin()}/#key=${srv.launchKey}` : `${srv.origin()}/`; // gerçek dinlenen adres (ör. ::1, 127.0.0.2)
 console.log(`Kumru ${args.demo ? '(demo) ' : ''}çalışıyor: ${url}`);
 if (local) console.log('Bu giriş bağlantısı tek kullanımlıktır ve 5 dakika geçerlidir. Süresi dolarsa Kumru\'yu yeniden başlatın ya da "kumru --set-password" ile parola belirleyin.');
 if (!local) console.log('Ağdan erişim açık: giriş parola ile yapılır.');

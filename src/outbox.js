@@ -88,10 +88,13 @@ export function cancelOutbox(app, id) {
 export async function buildRaw(app, data) {
   const acc = account(app, data.account_id);
   const domain = acc.email.split('@')[1] || 'localhost';
-  const atts = [
-    ...data.attachments.map((id) => app.db.prepare('SELECT filename, mime, content FROM uploads WHERE id = ?').get(id)),
-    ...data.forward_attachment_ids.map((id) => app.db.prepare('SELECT filename, mime, content FROM attachments WHERE id = ?').get(id)),
-  ].filter(Boolean).map((a) => ({ filename: a.filename, contentType: a.mime, content: Buffer.from(a.content) }));
+  const need = (table, id) => {
+    const a = app.db.prepare(`SELECT filename, mime, content FROM ${table} WHERE id = ?`).get(id); // tablo adı sabit
+    // Ek kaybolduysa posta eksik gitmesin: gönderimden önce dur.
+    if (!a) throw Object.assign(new Error('attachment_missing'), { code: 'attachment_missing' });
+    return { filename: a.filename, contentType: a.mime, content: Buffer.from(a.content) };
+  };
+  const atts = [...data.attachments.map((id) => need('uploads', id)), ...data.forward_attachment_ids.map((id) => need('attachments', id))];
   const fmt = (l) => l.map((a) => ({ name: a.name, address: a.email }));
   const node = new MailComposer({
     from: { name: acc.name, address: acc.email }, to: fmt(data.to), cc: fmt(data.cc), bcc: fmt(data.bcc),
@@ -102,6 +105,12 @@ export async function buildRaw(app, data) {
   return { raw: await node.build(), envelope: node.getEnvelope() };
 }
 
+// Yükleme, onu kullanan başka bir kuyruk kaydı ya da taslak varken silinmez.
+function uploadInUse(db, id) {
+  const uses = (rows) => rows.some((r) => (JSON.parse(r.data).attachments || []).map(Number).includes(id));
+  return uses(db.prepare('SELECT data FROM outbox').all()) || uses(db.prepare('SELECT data FROM drafts').all());
+}
+
 export async function processOutbox(app, now = Date.now()) {
   const due = app.db.prepare("SELECT * FROM outbox WHERE status = 'queued' AND send_at <= ? ORDER BY send_at").all(now);
   for (const r of due) {
@@ -110,10 +119,11 @@ export async function processOutbox(app, now = Date.now()) {
     try {
       const { raw, envelope } = await buildRaw(app, data);
       const backend = app.backend(r.account_id);
-      await backend.send(raw, envelope);
-      app.db.prepare("UPDATE outbox SET status = 'sent', error = NULL WHERE id = ?").run(r.id);
-      for (const a of [...data.to, ...data.cc, ...data.bcc]) {
-        app.db.prepare('INSERT INTO contacts (email, sent_to) VALUES (?, 1) ON CONFLICT(email) DO UPDATE SET sent_to = 1').run(a.email.toLowerCase());
+      // Sunucu bazı alıcıları reddedip postayı yine de kabul edebilir (kısmi teslim).
+      const rejected = ((await backend.send(raw, envelope))?.rejected || []).map((x) => String(x).toLowerCase());
+      const all = [...data.to, ...data.cc, ...data.bcc];
+      for (const a of all) {
+        if (!rejected.includes(a.email.toLowerCase())) app.db.prepare('INSERT INTO contacts (email, sent_to) VALUES (?, 1) ON CONFLICT(email) DO UPDATE SET sent_to = 1').run(a.email.toLowerCase());
       }
       if (data.reply_to_message_id) app.db.prepare('UPDATE messages SET answered = 1, needs_reply = 0 WHERE id = ?').run(data.reply_to_message_id);
       // Posta gitti; Gönderilenler kopyası yazılamazsa kayıt "failed" olmamalı (yeniden deneme çift gönderir).
@@ -122,9 +132,17 @@ export async function processOutbox(app, now = Date.now()) {
         const uid = await backend.appendSent(sent, raw);
         if (uid !== undefined) await ingest(app, { accountId: r.account_id, folderId: sent.id, uid, raw, flags: new Set(['\\Seen']) });
       } catch (e) { app.log(`Gönderilenler kopyası yazılamadı (hesap ${r.account_id}): ${e.code || e.name}`); }
-      app.db.prepare("DELETE FROM outbox WHERE id = ? AND status = 'sent'").run(r.id);
-      for (const id of data.attachments) app.db.prepare('DELETE FROM uploads WHERE id = ?').run(id);
-      app.emit('outbox', { id: r.id, status: 'sent' });
+      if (rejected.length) {
+        // Kayıt kuyrukta kalır ama alıcıları yalnız reddedilenlerdir: "yeniden dene" kabul edenlere ikinci kez göndermez.
+        const keep = (l) => l.filter((a) => rejected.includes(a.email.toLowerCase()));
+        const error = `rejected: ${rejected.join(', ')}`.slice(0, 300);
+        app.db.prepare("UPDATE outbox SET status = 'failed', error = ?, data = ? WHERE id = ?").run(error, JSON.stringify({ ...data, to: keep(data.to), cc: keep(data.cc), bcc: keep(data.bcc) }), r.id);
+        app.emit('outbox', { id: r.id, status: 'failed', error, rejected });
+      } else {
+        app.db.prepare('DELETE FROM outbox WHERE id = ?').run(r.id);
+        for (const id of data.attachments) if (!uploadInUse(app.db, id)) app.db.prepare('DELETE FROM uploads WHERE id = ?').run(id);
+        app.emit('outbox', { id: r.id, status: 'sent' });
+      }
       app.emit('mail', {});
     } catch (e) {
       app.db.prepare("UPDATE outbox SET status = 'failed', error = ? WHERE id = ?").run(String(e.message).slice(0, 300), r.id);

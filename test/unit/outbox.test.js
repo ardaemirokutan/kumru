@@ -123,3 +123,47 @@ test('Gönderilenler kopyası yazılamazsa posta yeniden gönderilmez', async ()
   assert.equal(backend.calls.filter((c) => c[0] === 'send').length, 1);
   assert.equal(listOutbox(app).length, 0);
 });
+
+test('aynı yüklemeyi kullanan iki kuyruk postası: ek ikisinde de gider, başvuru bitince silinir', async () => {
+  const { app, backend } = await makeApp();
+  const up = saveUpload(app, { filename: 'ortak.txt', mime: 'text/plain', content: Buffer.from('ortak ek') });
+  const a = queueSend(app, { account_id: 1, to: ['ali@example.net'], subject: 'A', text: 'x', attachments: [up.id], send_at: Date.now() });
+  const b = queueSend(app, { account_id: 1, to: ['veli@example.net'], subject: 'B', text: 'x', attachments: [up.id], send_at: Date.now() + 60000 });
+  await processOutbox(app, a.send_at + 1);
+  assert.equal(app.db.prepare('SELECT COUNT(*) n FROM uploads').get().n, 1, 'B hâlâ kullanıyor');
+  await processOutbox(app, b.send_at + 1);
+  const sends = backend.calls.filter((c) => c[0] === 'send');
+  assert.equal(sends.length, 2);
+  for (const s of sends) assert.deepEqual((await simpleParser(s[1])).attachments.map((x) => x.content.toString()), ['ortak ek']);
+  assert.equal(app.db.prepare('SELECT COUNT(*) n FROM uploads').get().n, 0);
+});
+
+test('eki kaybolmuş posta eksik ekle gönderilmez; yükleme kimliği yeniden kullanılmaz', async () => {
+  const { app, backend } = await makeApp();
+  const up = saveUpload(app, { filename: 'a.txt', mime: 'text/plain', content: Buffer.from('a') });
+  const q = queueSend(app, { account_id: 1, to: ['ali@example.net'], subject: 'Ekli', text: 'x', attachments: [up.id], send_at: Date.now() });
+  app.db.prepare('DELETE FROM uploads WHERE id = ?').run(up.id);
+  const other = saveUpload(app, { filename: 'baska.txt', mime: 'text/plain', content: Buffer.from('BAŞKA DOSYA') });
+  assert.notEqual(other.id, up.id, 'silinen kimlik başka dosyaya verilmez');
+  await processOutbox(app, q.send_at + 1);
+  assert.equal(backend.calls.filter((c) => c[0] === 'send').length, 0);
+  assert.deepEqual(listOutbox(app).map((o) => [o.status, o.error]), [['failed', 'attachment_missing']]);
+});
+
+test('kısmi teslim: reddedilen alıcılar bildirilir, yeniden deneme yalnız onlara gider', async () => {
+  const { app, backend } = await makeApp();
+  const events = [];
+  app.on((e) => { if (e.type === 'outbox') events.push(e.data); });
+  backend.send = async (raw, envelope) => { backend.calls.push(['send', raw, envelope]); return { rejected: envelope.to.filter((t) => t.startsWith('yok@')) }; };
+  const q = queueSend(app, { account_id: 1, to: ['ali@example.net', 'yok@example.net'], cc: ['veli@example.net'], subject: 'Kısmi', text: 'x', send_at: Date.now() });
+  await processOutbox(app, q.send_at + 1);
+  const row = listOutbox(app)[0];
+  assert.deepEqual([row.status, row.error, row.to.map((t) => t.email)], ['failed', 'rejected: yok@example.net', ['yok@example.net']]);
+  assert.deepEqual(events.at(-1), { id: q.id, status: 'failed', error: 'rejected: yok@example.net', rejected: ['yok@example.net'] });
+  assert.equal(listThreads(app, { box: 'sent' }).threads.length, 1); // kabul edilenlere gitti: Gönderilenler'de
+  backend.send = async (raw, envelope) => { backend.calls.push(['send', raw, envelope]); return { rejected: [] }; };
+  retryOutbox(app, q.id);
+  await processOutbox(app, Date.now() + 1);
+  assert.deepEqual(backend.calls.filter((c) => c[0] === 'send').map((c) => c[2].to), [['ali@example.net', 'yok@example.net', 'veli@example.net'], ['yok@example.net']]);
+  assert.equal(listOutbox(app).length, 0);
+});

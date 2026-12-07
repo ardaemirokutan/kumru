@@ -87,7 +87,8 @@ function begin(app, feature) {
   const s = app.settings.get();
   if (!s.ai_provider) throw new HttpError(409, 'ai_not_configured', 'AI sağlayıcısı ayarlanmamış');
   if (!s.ai_features[feature]) throw new HttpError(403, 'ai_feature_disabled', 'Bu AI özelliği ayarlardan kapatılmış');
-  const provider = app.opts.aiProvider || makeProvider(aiConfig(app), app.fetch);
+  // Demo ağ kullanmaz: ayarda hangi sağlayıcı seçilirse seçilsin sahte sağlayıcı yanıtlar.
+  const provider = app.opts.aiProvider || (app.demo ? makeProvider({ provider: 'mock' }) : makeProvider(aiConfig(app), app.fetch));
   // Bulut modele gitmeden önce maskeleme; yerel modelde (Ollama) gerekmez.
   const m = !provider.local && s.ai_mask ? mask : (x) => x;
   return { provider, m, lang: s.language === 'en' ? 'English' : s.language === 'tr' ? 'Turkish' : null };
@@ -224,6 +225,7 @@ export const aiRoutes = [
     const b = await json();
     const o = {};
     for (const k of ['provider', 'model', 'base_url', 'api_key']) if (typeof b[k] === 'string' && b[k]) o[k] = b[k];
+    if (app.demo) return { ok: true, demo: true }; // demo ağ kullanmaz
     try { return await (app.opts.aiProvider || makeProvider(aiConfig(app, o), app.fetch)).test(); } catch (e) {
       if (e instanceof HttpError) return { ok: false, error: { code: e.code, message: e.message } };
       throw e;
