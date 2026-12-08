@@ -1,0 +1,30 @@
+[package]
+name = "kumru-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Kumru e-posta motoru: HTTP + SSE sunucusu, yerel posta deposu"
+
+[features]
+# Linux/Windows/masaüstü: SQLite kaynak koddan gömülür (FTS5 açık). iOS'ta bu kapatılıp sistem kitaplığına bağlanılabilir.
+default = ["bundled-sqlite"]
+bundled-sqlite = ["rusqlite/bundled"]
+
+[dependencies]
+aes-gcm = "0.11.1"
+base64 = "0.23.1"
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+fancy-regex = "0.21.0"
+getrandom = "0.4.4"
+hmac = "0.13.0"
+http-body-util = "0.1.5"
+hyper = { version = "1.13.1", default-features = false, features = ["server", "http1"] }
+hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"] }
+regex = "1.13.2"
+rusqlite = { version = "0.43.0", default-features = false }
+scrypt = "0.12.0"
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+sha2 = "0.11.3"
+subtle = "2.6.1"
+tokio = { version = "1.54.1", default-features = false, features = ["rt-multi-thread", "net", "time", "sync", "macros", "io-util", "signal"] }
+unicode-normalization = "0.1.26"
