@@ -46,7 +46,9 @@ export function menu(anchor, items, { title } = {}) {
   const back = h('div', { class: 'menu-back' });
   if (title) add(list, h('div', { class: 'menu-title' }, title));
   let pop;
-  const close = () => { pop(); back.remove(); list.remove(); if (prev?.isConnected) prev.focus(); };
+  // Kapanırken sınıf değişir (.menu-out): kapanış animasyonu oynarken yeni açılan menüyle karışmaz, tıklanamaz.
+  const close = () => { pop(); back.classList.add('out'); list.className = 'menu-out'; list.setAttribute('aria-hidden', 'true'); list.inert = true;
+    setTimeout(() => { back.remove(); list.remove(); }, 240); if (prev?.isConnected) prev.focus(); };
   pop = push({ close });
   for (const it of items) {
     if (!it) continue;

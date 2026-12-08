@@ -310,10 +310,28 @@ function renderTabs() {
   const r = S.route, tt = cmd.tools[r.box]?.tabs;
   el.hidden = r.box !== 'inbox' && !tt;
   if (el.hidden) return;
-  if (tt) { clear(el, tt().map(([k, label]) => h('a', { class: `tab ${(r.tab || '') === k ? 'on' : ''}`, role: 'tab', 'aria-selected': String((r.tab || '') === k), href: href({ ...r, tab: k || null, t: null }) }, label))); return; }
   const cur = r.tab || 'important';
-  clear(el, CATS.map((c) => h('a', { class: `tab ${cur === c ? 'on' : ''}`, role: 'tab', 'aria-selected': String(cur === c), href: href({ ...r, tab: c, t: null }) },
-    t(`cat.${c}`), S.counts.inbox?.[c] ? h('span', { class: 'tab-c' }, S.counts.inbox[c]) : null)));
+  const tabs = tt ? tt().map(([k, label]) => h('a', { class: `tab ${(r.tab || '') === k ? 'on' : ''}`, role: 'tab', 'aria-selected': String((r.tab || '') === k), href: href({ ...r, tab: k || null, t: null }) }, label))
+    : CATS.map((c) => h('a', { class: `tab ${cur === c ? 'on' : ''}`, role: 'tab', 'aria-selected': String(cur === c), href: href({ ...r, tab: c, t: null }) },
+      t(`cat.${c}`), S.counts.inbox?.[c] ? h('span', { class: 'tab-c' }, S.counts.inbox[c]) : null));
+  // Gösterge öğesi yerinde kalır, yalnız sekmeler yenilenir: seçili sekmenin hapı eski yerinden yenisine kayar.
+  for (const x of $$('.tab', el)) x.remove();
+  add(el, tabs);
+  placeTabInd(el, tabKind !== (tabKind = `${r.box}|${!!tt}`));
+}
+let tabKind = '';
+function placeTabInd(el = $('#tabs'), still) {
+  if (!el || el.hidden) return;
+  let ind = $('.tab-ind', el);
+  if (!ind) { ind = h('i', { class: 'tab-ind still', 'aria-hidden': 'true' }); el.prepend(ind); still = true; new ResizeObserver(() => placeTabInd(el, true)).observe(el); }
+  const on = $('.tab.on', el);
+  el.classList.toggle('has-ind', !!on);
+  ind.hidden = !on;
+  if (!on) return;
+  ind.classList.toggle('still', !!still);   // başka kutuya geçişte ve yeniden boyutlanmada kayma yok, yerine oturur
+  ind.style.width = `${on.offsetWidth}px`; ind.style.height = `${on.offsetHeight}px`;
+  ind.style.transform = `translate(${on.offsetLeft}px, ${on.offsetTop}px)`;
+  if (still) { void ind.offsetWidth; ind.classList.remove('still'); }
 }
 
 // ---- satırlar ----
