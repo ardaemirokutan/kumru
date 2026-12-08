@@ -235,8 +235,8 @@ tek yerde dursun diye gizli değer olarak verilir.
 6. `ios.yml` varsayılan dalda (`main`) olmalı: GitHub elle çalıştırmayı (`workflow_dispatch`) yalnız o zaman sunar.
 7. Actions > iOS > Run workflow: dal `ios-kabuk` (ya da `main`), **testflight** işaretli. Gerçek posta bağlantısı
    gelene kadar **demo** da işaretlenmeli; yoksa derleme boş kutu ve hesap sihirbazıyla açılır.
-8. İlk yüklemeden sonra App Store Connect > Apps > Kumru > TestFlight: şifreleme sorusunu yanıtla (Kumru yalnız
-   sistemin standart şifrelemesini, HTTPS/TLS, kullanır), kendini iç sınayıcı ekle, iPhone'a TestFlight uygulamasını
+8. İlk yüklemeden sonra App Store Connect > Apps > Kumru > TestFlight: şifreleme sorusunu yanıtla (Kumru posta ve yapay zekâ
+   sunucularına standart TLS ile bağlanır; beyan hesap sahibinindir), kendini iç sınayıcı ekle, iPhone'a TestFlight uygulamasını
    kur. Dış sınayıcılar için Beta App Review gerekir.
 
 Gizli değer yoksa ya da `testflight` işaretlenmediyse kapı işi yalnız eksik **adları** yazar ve yükleme işi atlanır

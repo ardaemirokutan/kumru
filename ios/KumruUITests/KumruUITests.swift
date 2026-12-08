@@ -70,19 +70,33 @@ final class KumruUITests: XCTestCase {
         tap("label == %@", "Yeni posta", .button)
         let body = app.webViews.textViews["Posta metni"]
         XCTAssertTrue(body.waitForExistence(timeout: 20), "yazma penceresi açılmadı:\n\(app.debugDescription)")
-        XCTAssertTrue(app.webViews.buttons["Gönder"].exists)
+        // Pencere açılınca "Kime" alanı odaklanır ve klavye gelir. Klavye açıkken pencerenin tamamı klavyenin üstünde
+        // görünmeli: başlık ve "Gönder" dokunulabilir, hepsi ekranın içinde.
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 10), "klavye açılmadı")
         shot("4-yazma-acik")
-        // Web textarea'sının erişilebilirlik çerçevesi yanlış geliyor (dokunulamaz sayılıyor, deneme 1-2): metin alanına
-        // ekran koordinatıyla dokunulur (klavye açıkken yazma penceresinin gövde bölgesi).
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.42)).tap()
+        let title = app.webViews.staticTexts["Yeni posta"].firstMatch
+        let send = app.webViews.buttons["Gönder"].firstMatch
+        XCTAssertTrue(title.isHittable, "klavye açıkken pencere başlığı ekranda değil: \(title.frame)")
+        XCTAssertTrue(send.isHittable, "klavye açıkken Gönder düğmesi ekranda değil: \(send.frame)")
+        XCTAssertGreaterThanOrEqual(title.frame.minY, 0)
+        XCTAssertLessThanOrEqual(send.frame.maxY, keyboard.frame.minY + 1, "Gönder klavyenin altında kalıyor")
+
+        // Gövdeye dokun ve yaz. Web textarea'sına `element.tap()` çalışmıyor (deneme 1-2): başlık ile Gönder arasındaki
+        // bölgenin alt yarısına, yani gövdeye, ekran koordinatıyla dokunulur.
+        let y = (title.frame.maxY + send.frame.minY * 3) / 4
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: y)).tap()
         sleep(2)
+        XCTAssertEqual(app.state, .runningForeground, "gövdeye dokununca uygulama kapandı")
         app.typeText("Merhaba, bu satir simulatorde yazildi.") // odaktaki alana yazar
-        print("KUMRU-SINAMA klavye görünür: \(app.keyboards.count > 0)")
         shot("4-yazma-klavye")
-        let typed = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "value CONTAINS %@", "simulatorde yazildi")).firstMatch
-        XCTAssertTrue(typed.waitForExistence(timeout: 10), "yazılan metin hiçbir alanda görünmüyor:\n\(app.debugDescription)")
-        // Teşhis (deneme 3): ekran görüntüsünde yazma penceresinin üstü boş görünüyor; metnin hangi alanda, nerede olduğu.
-        print("KUMRU-SINAMA yazılan alan: \(typed.elementType.rawValue) \(typed.label) çerçeve \(typed.frame); metin alanı \(body.frame); ekran \(app.frame)")
+
+        // Yazılan metin gövdede ve gövde ekranda, başlığın altında ve klavyenin üstünde.
+        let typed = app.webViews.textViews.matching(NSPredicate(format: "value CONTAINS %@", "simulatorde yazildi")).firstMatch
+        XCTAssertTrue(typed.waitForExistence(timeout: 10), "yazılan metin gövdede yok:\n\(app.debugDescription)")
+        XCTAssertGreaterThanOrEqual(typed.frame.minY, title.frame.maxY - 1, "gövde ekranın üstüne taşıyor: \(typed.frame)")
+        XCTAssertLessThan(typed.frame.minY + 40, app.keyboards.firstMatch.frame.minY, "gövdenin başı klavyenin altında: \(typed.frame)")
+        XCTAssertTrue(title.isHittable, "yazarken pencere başlığı ekrandan çıktı")
     }
 
     func test3Arama() {
@@ -140,18 +154,14 @@ final class KumruUITests: XCTestCase {
         sleep(3)
         XCUIDevice.shared.press(.home)
         sleep(2)
-        // Bu bölüm CI simülatöründe titrek: Safari açıkken uygulamayı öne getirme isteği zaman aşımına uğrayabiliyor
-        // (deneme 2'de geçti, 3'te düştü). Düşerse sınamayı kırmaz, günlükte "beklenen hata" olarak görünür.
-        let options = XCTExpectedFailure.Options()
-        options.isStrict = false
-        XCTExpectFailure("Safari'den dönüş CI simülatöründe zaman aşımına uğrayabiliyor", options: options) {
-            safari.terminate()
-            app.activate()
-            let stayed = any("evil.example.net").waitForExistence(timeout: 20)
-            print("KUMRU-SINAMA dönüşte aynı konuşma: \(stayed)")
-            XCTAssertTrue(stayed, "Kumru dış adrese gitmiş olabilir")
-            shot("10-dis-baglantidan-donus")
-        }
+        // Kumru yerinde kaldı mı: kullanıcının yapacağı gibi durum çubuğundaki "geri dön" bağlantısıyla dönülür.
+        // (`app.activate()` Safari öndeyken CI simülatöründe "launch" zaman aşımına uğruyordu: deneme 3.)
+        let crumb = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["breadcrumb"]
+        XCTAssertTrue(crumb.waitForExistence(timeout: 15), "Safari'de Kumru'ya dönüş bağlantısı yok")
+        crumb.tap()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30), "Kumru öne gelmedi")
+        XCTAssertTrue(any("evil.example.net").waitForExistence(timeout: 20), "Kumru dış adrese gitmiş olabilir")
+        shot("10-dis-baglantidan-donus")
     }
 
     func test8ArkaPlandanDonus() {

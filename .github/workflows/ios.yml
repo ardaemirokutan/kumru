@@ -91,7 +91,7 @@ jobs:
           xcrun simctl io "$UDID" screenshot "$CIKTI/ekran/12-simctl-gelen-kutusu.png"
           test -s "$CIKTI/ekran/1-gelen-kutusu.png"
 
-      - name: Gerçek kip (Release, demo yok) simülatörde: ilk açılışta hesap sihirbazı
+      - name: "Gerçek kip (Release, demo yok) simülatörde: ilk açılışta hesap sihirbazı"
         env:
           TEST_RUNNER_EKRAN_KLASORU: ${{ runner.temp }}/cikti/ekran
         run: |
@@ -117,6 +117,13 @@ jobs:
             || { grep -E "error:|Undefined symbols|ld: " "$CIKTI/cihaz-derleme.log" | head -n 40; tail -n 80 "$CIKTI/cihaz-derleme.log"; exit 1; }
           tail -n 5 "$CIKTI/cihaz-derleme.log"
 
+      - name: Çökme raporlarını topla
+        if: always()
+        run: |
+          mkdir -p "$CIKTI/cokme"
+          cp ~/Library/Logs/DiagnosticReports/*Kumru* "$CIKTI/cokme/" 2>/dev/null || echo "Kumru çökme raporu yok"
+          ls -l "$CIKTI/cokme"
+
       - name: Çıktıları yükle
         if: always()
         uses: actions/upload-artifact@v7
@@ -124,6 +131,7 @@ jobs:
           name: kumru-ios
           path: |
             ${{ runner.temp }}/cikti/ekran
+            ${{ runner.temp }}/cikti/cokme
             ${{ runner.temp }}/cikti/*.log
           if-no-files-found: warn
 

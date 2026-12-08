@@ -4,7 +4,7 @@ Oturum kesilirse buradan devam edilir. Dal: `ios-kabuk` (yalnız bu dala itilir;
 
 ## Tur 2: gerçek motor (kumru-core, demo kipi)
 
-- **CI denemesi (bu tur):** 4 / 12 (itildi, sonuç bekleniyor)
+- **CI denemesi (bu tur):** 6 / 12 (itildi, sonuç bekleniyor)
 - **Deneme 1** (https://github.com/ardaemirokutan/kumru/actions/runs/48057647118, 84fbac2): KIRMIZI, 6/8 sınama geçti.
   Görülenler: kumru-core + gömülü SQLite iki iOS hedefine derlendi (`core/` değişmeden), bağlandı
   (`KUMRU_RUST_LIBS = -framework CoreFoundation -liconv -lSystem -lc -lm`), macOS'ta `cargo test` geçti; simülatörde
@@ -27,6 +27,19 @@ Oturum kesilirse buradan devam edilir. Dal: `ios-kabuk` (yalnız bu dala itilir;
   GÖRÜNTÜDE BULUNAN GERÇEK KUSUR: klavye açılınca yazma penceresinin üstü (başlık, Kime, Konu) ekrandan çıkıyordu.
   Deneme 4: SwiftUI klavye alanını yok saymıyor (`ignoresSafeArea(.container)`), görünüm klavyenin üstüne küçülüyor.
   Bakılacak görüntü: `4-yazma-acik.png` ve `4-yazma-klavye.png` (başlık ve yazılan metin görünmeli).
+- **Deneme 4** (https://github.com/ardaemirokutan/kumru/actions/runs/48106571509, 7f9a19e): KIRMIZI. Demo sınamaları 7/8.
+  DOĞRULANDI (görüntü `4-yazma-acik.png`): klavye düzeltmesi çalışıyor; yazma penceresinin tamamı (başlık, Kimden,
+  Kime, Konu, gövde, Gönder) klavyenin üstünde görünüyor.
+  YENİ KUSUR: gövdeye (textarea) dokununca uygulama KAPANDI ("Application is not running"). Günlükte çökme ayrıntısı
+  yok. Deneme 3'te (görünüm klavyede küçülmüyorken) aynı dokunuş çalışmıştı: şüpheli, `ignoresSafeArea(.container)`
+  ile gelen yeniden boyutlanma. Kök neden BİLİNMİYOR.
+  (Gerçek kip sınaması bu çalışmada demo derlemesine karşı koştuğu için düştü; anlamlı değil.)
+- **Deneme 5** (8ad6910, öteki ajanın itmesi): iş akışı YAML hatasıyla hiç başlamadı (adım adında tırnaksız `:`).
+- **Deneme 6'da değişen:** YAML düzeltildi; çökme raporları (`~/Library/Logs/DiagnosticReports/*Kumru*`) artifact'a
+  alınıyor (`cokme/`); yazma sınaması sıkılaştırıldı (klavye açıkken başlık ve Gönder ekranda ve klavyenin üstünde,
+  yazılan metin gövdede ve gövde ekranda; dokunuştan sonra uygulama hâlâ açık mı); dış bağlantı sınamasında gevşetme
+  (`XCTExpectFailure`) GERİ ALINDI, dönüş durum çubuğundaki geri bağlantısıyla yapılıyor ve katı doğrulanıyor.
+  Beklenti: yazma sınaması yine düşebilir; amaç çökme raporunu görmek. Sonra kök neden.
 - **Bilinen not:** yerel `main`'de itilmemiş `kumru-mail` commit'leri vardı; bu dal onları yayımlamamak için
   `origin/main` ile birleştirildi. `kumru-core` ileride `kumru-mail`'e (TLS) bağlanınca `kumru-ffi/Cargo.lock`
   yenilenmeli ve TLS sandığının iOS derlemesi bu hatta görülmeli.
