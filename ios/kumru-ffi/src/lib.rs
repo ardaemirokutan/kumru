@@ -1,9 +1,7 @@
 //! Kumru iOS köprüsü. Bu dosya yalnız C sınırıdır (`include/kumru.h`); `unsafe` yalnız burada bulunur.
-//! Motorun kendisi `engine` takma adının gösterdiği modüldür: bugün yer tutucu, yarın `kumru-core`
-//! (bkz. ios/README.md, "Gerçek motora geçiş").
+//! Motor `kumru-core`'dur; `engine` modülü onu bu dört işleve uyarlar.
 
-pub mod placeholder;
-use placeholder as engine;
+pub mod engine;
 
 use std::ffi::{c_char, CStr, CString};
 use std::path::Path;
@@ -50,8 +48,8 @@ pub unsafe extern "C" fn kumru_start(data_dir: *const c_char, web_dir: *const c_
 
 #[no_mangle]
 pub extern "C" fn kumru_launch_key() -> *mut c_char {
-    let key = lock().as_ref().and_then(|e| e.launch_key().ok());
-    // Anahtar onaltılık yazıdır, içinde NUL olamaz.
+    let key = lock().as_mut().and_then(|e| e.launch_key().ok());
+    // Anahtar base64url yazıdır, içinde NUL olamaz.
     key.and_then(|k| CString::new(k).ok()).map_or(std::ptr::null_mut(), CString::into_raw)
 }
 

@@ -1,4 +1,4 @@
-# Kumru iOS köprüsü: Swift kabuğunun çağırdığı C ABI. Kendi başına bir sandıktır (kök çalışma alanına bağlı değil).
+# Kumru iOS köprüsü: Swift kabuğunun çağırdığı C ABI. Motor kumru-core'dur; bu sandık yalnız ince sarmalayıcıdır.
 [package]
 name = "kumru-ffi"
 version = "0.0.1"
@@ -7,15 +7,17 @@ license = "MIT"
 publish = false
 
 [lib]
-# staticlib: Xcode'un bağladığı libkumru_ffi.a. rlib: sınamalar ve örnek için.
+# staticlib: Xcode'un bağladığı libkumru_ffi.a. rlib: sınamalar için.
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
-# Açılış anahtarı ve oturum belirteci için işletim sisteminin rastgele kaynağı (std bunu kararlı API ile vermiyor).
-getrandom = "0.3"
+# Varsayılan özellik (bundled-sqlite) açık: SQLite kaynaktan, FTS5 ile derlenir; iOS'un sistem SQLite'ına güvenilmez.
+kumru-core = { path = "../../core/kumru-core" }
+# Motorun çalışma zamanını bu sandık kurar (kumru-core çok iş parçacıklı tokio varsayar).
+tokio = { version = "1.54.1", default-features = false, features = ["rt-multi-thread", "time"] }
 
 [profile.release]
-panic = "abort"   # panik C sınırını aşamaz
+opt-level = 2 # core/Cargo.toml ile aynı
 
-# Bu sandık depo kökündeki (ileride gelecek) çalışma alanının üyesi değildir.
+# Kendi çalışma alanı ve kilit dosyası: core/ çalışma alanına üye değildir, ona dokunmaz.
 [workspace]

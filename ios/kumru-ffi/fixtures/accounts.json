@@ -1,1 +1,0 @@
-{"accounts":[{"status":{"state":"connected","error":null,"last_sync":null},"id":1,"name":"Yer Tutucu","email":"yer-tutucu@example.com","provider":"other","username":"yer-tutucu@example.com","signature":"","is_gmail":false,"imap":{"host":"imap.example.com","port":993,"security":"tls"},"smtp":{"host":"smtp.example.com","port":465,"security":"tls"}}]}
