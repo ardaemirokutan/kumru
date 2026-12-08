@@ -4,7 +4,7 @@ import { icon } from './icons.js';
 import { get, post, put, del, api, qs } from './api.js';
 import { t, errText } from './i18n.js';
 import { S, cmd, aiOn, account, fmtSize, fmtShort } from './store.js';
-import { toastErr, iconBtn, confirm, menu, dialog } from './ui.js';
+import { toastErr, iconBtn, confirm, menu, dialog, sheetDrag } from './ui.js';
 
 let C = null;   // açık pencere
 const MAX = 25 * 1024 * 1024;
@@ -320,6 +320,7 @@ function render() {
   c.el.addEventListener('dragover', (e) => { e.preventDefault(); c.el.classList.add('drop'); });
   c.el.addEventListener('dragleave', (e) => { if (!c.el.contains(e.relatedTarget)) c.el.classList.remove('drop'); });
   c.el.addEventListener('drop', (e) => { e.preventDefault(); c.el.classList.remove('drop'); if (e.dataTransfer?.files.length) upload([...e.dataTransfer.files]); });
+  sheetDrag(c.el, $('.c-head', c.el), () => closeCompose());
   $('#layer').before(c.el);
   history.pushState({ kumruCompose: true }, '');
   document.body.classList.add('composing');

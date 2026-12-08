@@ -70,9 +70,34 @@ export function menu(anchor, items, { title } = {}) {
     let x = Math.min(r.left, innerWidth - w - 8), y = r.bottom + 4;
     if (y + hh > innerHeight - 8) y = Math.max(8, r.top - hh - 4);
     list.style.left = `${Math.max(8, x)}px`; list.style.top = `${y}px`;
+    // Menü, onu açan düğmeden büyüyerek çıkar.
+    list.style.transformOrigin = `${Math.round(r.left + r.width / 2 - Math.max(8, x))}px ${y < r.top ? '100%' : '0'}`;
   }
   ($('.mi', list) || list).focus();
   return { close };
+}
+
+// Alt sayfa: tutamaçtan aşağı çekilince parmağı birebir izler; yeterince çekilir ya da hızla bırakılırsa kapanır, yoksa yaylanıp yerine döner.
+export function sheetDrag(el, handle, close) {
+  let id = null, y0 = 0, dy = 0, last = [0, 0], v = 0;
+  handle.addEventListener('pointerdown', (e) => {
+    if (!S.narrow || e.target.closest('button, input, select, a')) return;
+    id = e.pointerId; y0 = e.clientY; dy = 0; v = 0; last = [e.clientY, e.timeStamp];
+    try { handle.setPointerCapture(id); } catch { /* yakalanamadıysa da izlenir */ }
+  });
+  handle.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== id) return;
+    dy = Math.max(0, e.clientY - y0);
+    const dt = e.timeStamp - last[1]; if (dt > 0) v = (e.clientY - last[0]) / dt; last = [e.clientY, e.timeStamp];
+    el.style.transition = 'none'; el.style.transform = `translateY(${dy}px)`;
+  });
+  const end = (e) => {
+    if (e.pointerId !== id) return;
+    id = null; el.style.transition = '';
+    if (e.type === 'pointerup' && (dy > 160 || (dy > 30 && v > 0.5))) { el.style.transform = 'translateY(100%)'; setTimeout(() => { Promise.resolve(close()).then((ok) => { if (ok === false) el.style.transform = ''; }); }, 160); }
+    else el.style.transform = '';
+  };
+  handle.addEventListener('pointerup', end); handle.addEventListener('pointercancel', end);
 }
 
 // ---- iletişim kutusu ----

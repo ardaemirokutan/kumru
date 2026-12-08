@@ -17,7 +17,8 @@ cmd.openThread = async (id) => {
   const th = S.thread?.data?.thread;
   if (th && th.id === id && th.unread) cmd.act('read', [id]);
 };
-cmd.closeThread = () => { if (S.thread) { S.thread = null; renderThread(); } };
+// Telefonda okuma bölmesi kayarak kapanır; içerik geçiş bitene kadar yerinde kalır.
+cmd.closeThread = () => { if (!S.thread) return; S.thread = null; if (S.narrow) setTimeout(() => { if (!S.thread) renderThread(); }, 420); else renderThread(); };
 cmd.threadChanged = (ids) => { if (S.thread && (!ids?.length || ids.includes(S.thread.id))) fetchThread(true); };
 
 async function fetchThread(silent) {

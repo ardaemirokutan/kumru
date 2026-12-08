@@ -185,7 +185,7 @@ cmd.openWizard = async ({ first } = {}) => {
   const pickProvider = () => clear(body, steps(0),
     first ? h('p', { class: 'lead' }, t('wiz.lead')) : null,
     h('div', { class: 'prov-list' }, data.providers.map((p) => h('button', { type: 'button', class: 'prov', onclick: () => creds(p) },
-      h('span', { class: 'av', style: `background:${{ gmail: '#8a4b32', icloud: '#5e6e7a', fastmail: '#4f6491', yahoo: '#7a5a7c' }[p.id] || '#74603f'}`, 'aria-hidden': 'true' }, p.id === 'other' ? icon('mail', 18) : p.name[0]),
+      h('span', { class: 'av', style: `background-color:${{ gmail: '#c5221f', icloud: '#0064e6', fastmail: '#1e3a8a', yahoo: '#6d28d9' }[p.id] || '#5b5b63'}`, 'aria-hidden': 'true' }, p.id === 'other' ? icon('mail', 18) : p.name[0]),
       h('span', { class: 'prov-t' }, h('b', {}, p.id === 'other' ? t('wiz.other') : p.name), h('span', {}, p.imap ? p.imap.host : t('wiz.other.h'))), icon('right', 18)))),
     h('p', { class: 'note warn' }, icon('info', 16), h('span', {}, data.unsupported[L] || data.unsupported.tr)));
 

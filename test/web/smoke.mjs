@@ -505,7 +505,7 @@ try {
     await page.locator('#list[aria-busy="false"]').waitFor();
     await page.waitForFunction(() => document.querySelectorAll('#list .row').length >= 16);
     const before = await page.locator('#list .row').count();
-    await page.locator('#list').evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await page.locator('#lscroll').evaluate((el) => { el.scrollTop = el.scrollHeight; });
     await page.waitForFunction((n) => document.querySelectorAll('#list .row').length > n, before);
     const ids = await page.locator('#list .row').evaluateAll((els) => els.map((e) => e.dataset.id));
     assert.equal(new Set(ids).size, ids.length, 'sayfalar arasında yinelenen satır var');
@@ -1130,7 +1130,7 @@ try {
     await page.waitForTimeout(2200);   // geç yanıt bu sırada gelir
     await page.locator('#list[aria-busy="false"]').waitFor();
     const before = await page.locator('#list .row').count();
-    await page.locator('#list').evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await page.locator('#lscroll').evaluate((el) => { el.scrollTop = el.scrollHeight; });
     await page.waitForFunction((n) => document.querySelectorAll('#list .row').length > n, before);
     await page.unroute(/\/api\/threads\?/); await page.unroute(/\/api\/ai\/today$/);
     await side('Gelen Kutusu').click();
