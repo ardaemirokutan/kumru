@@ -94,6 +94,8 @@ export const MIGRATIONS = [
   },
   // 2 (v0.2): engellenen göndericinin önceki screener durumu (engel kalkınca geri dönülür).
   (db) => { db.exec('ALTER TABLE contacts ADD COLUMN screen_before TEXT'); },
+  // 3 (v0.3): hesabın kimlik türü. 'oauth' hesabında secret_enc şifre yerine yenileme anahtarını (refresh token) tutar.
+  (db) => { db.exec("ALTER TABLE accounts ADD COLUMN auth TEXT NOT NULL DEFAULT 'password'"); },
 ];
 
 export function migrate(db) {

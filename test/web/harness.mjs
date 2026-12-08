@@ -20,7 +20,9 @@ export function loadPlaywright() {
 
 export async function startDemo() {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'kumru-web-'));
-  const proc = spawn(process.execPath, [path.join(ROOT, 'bin/kumru.js'), '--demo', '--no-open', '--port', '0', '--data', data], { stdio: ['ignore', 'pipe', 'pipe'] });
+  // KUMRU_SERVER_CMD: aynı sınamayı başka bir motora (ör. core/target/release/kumru) karşı çalıştırır; boşsa Node sunucusu.
+  const [cmd, pre] = process.env.KUMRU_SERVER_CMD ? [process.env.KUMRU_SERVER_CMD, []] : [process.execPath, [path.join(ROOT, 'bin/kumru.js')]];
+  const proc = spawn(cmd, [...pre, '--demo', '--no-open', '--port', '0', '--data', data], { stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '';
   const url = await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(`demo sunucu açılmadı:\n${out}`)), 15000);

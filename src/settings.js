@@ -16,6 +16,8 @@ export const DEFAULTS = {
   ai_model: '',
   ai_base_url: '',
   ai_mask: true,
+  oauth_microsoft_client_id: '', // OAuth istemci kimlikleri gizli değildir; Google "masaüstü" istemcisinin sırrı ayrı anahtarda şifreli durur
+  oauth_google_client_id: '',
   ai_features: { summary: true, draft: true, classify: false, ask: true, rules: true, today: true, rewrite: true, translate: true },
 };
 const ENUMS = { language: ['auto', 'tr', 'en'], theme: ['auto', 'light', 'dark'], ai_provider: [null, 'anthropic', 'openai', 'ollama', 'mock'] };
@@ -35,13 +37,13 @@ export function createSettings(db, key) {
       return (cache = s);
     },
     /** API'ye dönen görünüm: sır yok, yalnız "anahtar var mı". */
-    public() { return { ...api.get(), ai_has_key: read('ai_key_enc') !== undefined }; },
+    public() { return { ...api.get(), ai_has_key: read('ai_key_enc') !== undefined, oauth_google_has_secret: read('oauth_google_secret_enc') !== undefined }; },
     patch(body) {
       if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'bad_request', 'JSON nesnesi gerekli');
       const cur = api.get();
       const next = {};
       for (const [k, v] of Object.entries(body)) {
-        if (k === 'ai_api_key') continue;
+        if (k === 'ai_api_key' || k === 'oauth_google_client_secret') continue;
         if (!(k in DEFAULTS)) throw new HttpError(400, 'bad_request', `bilinmeyen ayar: ${k}`);
         if (ENUMS[k]) { if (!ENUMS[k].includes(v)) throw new HttpError(400, 'bad_request', `${k} geçersiz`); }
         else if (k === 'ai_features') {
@@ -51,6 +53,7 @@ export function createSettings(db, key) {
         if (k === 'sync_limit' && !(Number.isInteger(v) && v >= 10 && v <= 5000)) throw new HttpError(400, 'bad_request', 'sync_limit 10-5000 olmalı');
         if (k === 'attachment_lazy_bytes' && !(Number.isInteger(v) && v >= 0 && v <= 100 * 1024 * 1024)) throw new HttpError(400, 'bad_request', 'attachment_lazy_bytes 0-104857600 olmalı');
         if (k === 'ai_base_url' && v && !/^https?:\/\/[^\s]+$/.test(v)) throw new HttpError(400, 'bad_request', 'ai_base_url http(s) adresi olmalı');
+        if (k.startsWith('oauth_') && !/^[\w.-]{0,200}$/.test(v)) throw new HttpError(400, 'bad_request', `${k} geçersiz (harf, rakam, nokta, tire)`);
         next[k] = k === 'ai_features' ? { ...cur.ai_features, ...v } : v;
       }
       // Screener açılırken eski postalar onaya düşmesin diye başlangıç anı yazılır.
@@ -64,12 +67,25 @@ export function createSettings(db, key) {
         else if (typeof v === 'string' && v.length <= 500) write('ai_key_enc', encrypt(key, v));
         else throw new HttpError(400, 'bad_request', 'ai_api_key metin olmalı');
       }
+      // Google istemci sırrı kimliğiyle birlikte anlamlıdır: kimlik değişirken sır aynı istekte verilmezse silinir.
+      if ('oauth_google_client_id' in next && next.oauth_google_client_id !== cur.oauth_google_client_id) db.prepare("DELETE FROM settings WHERE key = 'oauth_google_secret_enc'").run();
+      if ('oauth_google_client_secret' in body) {
+        const v = body.oauth_google_client_secret;
+        if (v === null || v === '') db.prepare("DELETE FROM settings WHERE key = 'oauth_google_secret_enc'").run();
+        else if (typeof v === 'string' && v.length <= 500) write('oauth_google_secret_enc', encrypt(key, v));
+        else throw new HttpError(400, 'bad_request', 'oauth_google_client_secret metin olmalı');
+      }
       cache = null;
       return api.public();
     },
+    googleSecret() { const e = read('oauth_google_secret_enc'); return e === undefined ? null : decrypt(key, e); },
     aiKey() { const e = read('ai_key_enc'); return e === undefined ? null : decrypt(key, e); },
     passwordHash() { return read('password_hash') ?? null; },
-    setPasswordHash(h) { write('password_hash', h); },
+    /** Oturum dönemi: oturum çerezinin imzasına girer; artınca var olan tüm oturumlar düşer. Değer düz tam sayı (Rust motoru da okur). */
+    sessionEpoch() { return Number(read('session_epoch') ?? 0) || 0; },
+    revokeSessions() { write('session_epoch', String(api.sessionEpoch() + 1)); },
+    /** Parola değişince eski oturumlar düşer; revoke: false yalnız barındırılan demonun açılışta ortamdan parola yazması için. */
+    setPasswordHash(h, { revoke = true } = {}) { write('password_hash', h); if (revoke) api.revokeSessions(); },
   };
   return api;
 }

@@ -163,6 +163,8 @@ try {
     assert.match(await page.locator('.pal-it.on').innerText(), /Ayarlar: Genel/);
     await page.keyboard.press('Enter');
     await page.locator('.dlg.settings').waitFor();
+    await page.locator('.set-tab').last().click();   // Hakkında: çıkış tüm cihazlardan çıkıştır (oturum dönemi)
+    await page.locator('.dlg.settings .note', { hasText: 'tüm cihazlardan' }).waitFor();
     await page.keyboard.press('Escape');
     await page.locator('.dlg.settings').waitFor({ state: 'detached' });
     await page.keyboard.press('?');
@@ -266,10 +268,11 @@ try {
   });
 
   await step('ayarlar: tema ve dil; AI kapanınca AI düğmeleri kaybolur', async () => {
-    await palette('Ayarlar: Genel');
+    await palette('Ayarlar: Görünüm');   // tema artık Görünüm bölmesinde
     await page.locator('.seg label', { hasText: 'Koyu' }).click();
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
     await page.locator('.seg label', { hasText: 'Sisteme göre' }).first().click();
+    await page.locator('.set-tab', { hasText: 'Genel' }).click();
     await page.locator('.seg label', { hasText: 'English' }).click();
     await page.locator('#side .nav-i.on', { hasText: 'Inbox' }).waitFor();
     await page.locator('.seg label', { hasText: 'Türkçe' }).click();
@@ -319,11 +322,53 @@ try {
     await page.keyboard.press('Escape');
   });
 
-  await step('hesap ekleme sihirbazı: sağlayıcı, adımlar, Outlook uyarısı; hesabı kaldır', async () => {
+  await step('görünüm stili: Sade / Canlı / Keskin; tarayıcıda saklanır, ilk boyamadan önce uygulanır; her stil ve temada metin kontrastı >= 4.5', async () => {
+    await palette('Ayarlar: Görünüm');
+    await page.locator('.style-o.s-canli').click();
+    await page.waitForFunction(() => document.documentElement.dataset.style === 'canli');
+    assert.equal(await page.evaluate(() => localStorage.getItem('kumru.style')), 'canli');
+    assert.ok(await page.locator('.style-o.s-canli input').isChecked());
+    // Yeniden yüklemede stil, uygulama betiği çalışmadan önce (boot.js) kök öğede olmalı.
+    await page.route(/\/js\/app\.js$/, async (r) => { await new Promise((x) => setTimeout(x, 400)); await r.continue(); });
+    await page.goto(demo.origin, { waitUntil: 'commit' });
+    await page.waitForFunction(() => document.documentElement.dataset.style === 'canli' && !document.querySelector('#list'));
+    await page.unroute(/\/js\/app\.js$/);
+    await page.waitForSelector('#list .row');
+    // Kontrast: metin ve vurgu renkleri, üç opak zeminin her birinde; dolgu üstü yazı kendi dolgusunda.
+    const worst = await page.evaluate(() => {
+      const probe = document.createElement('span'); document.body.append(probe);
+      const rgb = (v) => { probe.style.color = `var(${v})`; return getComputedStyle(probe).color.match(/[\d.]+/g).slice(0, 3).map(Number); };
+      const lum = (c) => { const [r, g, b] = c.map((x) => { x /= 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+      const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+      const out = [];
+      for (const style of ['sade', 'canli', 'keskin']) for (const theme of ['light', 'dark']) {
+        document.documentElement.dataset.theme = theme;
+        if (style === 'sade') delete document.documentElement.dataset.style; else document.documentElement.dataset.style = style;
+        for (const bg of ['--base', '--bg', '--surface']) for (const fg of ['--text', '--text-2', '--text-3', '--accent', '--warn', '--danger', '--ok'])
+          out.push({ k: `${style}/${theme} ${fg} / ${bg}`, r: ratio(rgb(fg), rgb(bg)) });
+        out.push({ k: `${style}/${theme} --on-accent / --accent-fill`, r: ratio(rgb('--on-accent'), rgb('--accent-fill')) });
+      }
+      probe.remove();
+      return out.filter((x) => x.r && x.r < 4.5).map((x) => `${x.k}: ${x.r.toFixed(2)}`);
+    });
+    assert.deepEqual(worst, [], 'kontrastı 4.5 altında kalan renk çifti');
+    await page.reload(); await page.waitForSelector('#list .row');
+    await palette('Ayarlar: Görünüm');
+    await page.locator('.style-o.s-keskin').click();
+    await page.waitForFunction(() => document.documentElement.dataset.style === 'keskin');
+    await page.locator('.style-o.s-sade').click();
+    await page.waitForFunction(() => !document.documentElement.dataset.style);
+    assert.equal(await page.evaluate(() => localStorage.getItem('kumru.style')), 'sade');
+    await page.keyboard.press('Escape');
+  });
+
+  await step('hesap ekleme sihirbazı: sağlayıcı (Outlook ve Microsoft 365 dahil), adımlar; hesabı kaldır', async () => {
     await palette('Hesap ekle');
     await page.locator('.prov').first().waitFor();
-    assert.equal(await page.locator('.prov').count(), 5);
-    assert.match(await page.locator('.wiz .note.warn').innerText(), /Outlook/);
+    assert.equal(await page.locator('.prov').count(), 7);
+    // v0.3: Outlook artık "desteklenmiyor" notu değil, seçilebilir sağlayıcı (OAuth adımları aşağıda ayrıca sınanır).
+    assert.equal(await page.locator('.prov', { hasText: 'Outlook.com' }).count(), 1);
+    assert.equal(await page.locator('.prov', { hasText: 'Microsoft 365' }).count(), 1);
     await page.locator('.prov', { hasText: 'Gmail' }).click();
     assert.ok(await page.locator('.wiz-help ol li').count() >= 3, 'uygulama şifresi adımları');
     await page.locator('.wiz input[type=email]').fill('yeni@example.com');
@@ -505,7 +550,7 @@ try {
     await page.locator('#list[aria-busy="false"]').waitFor();
     await page.waitForFunction(() => document.querySelectorAll('#list .row').length >= 16);
     const before = await page.locator('#list .row').count();
-    await page.locator('#list').evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await page.locator('#lscroll').evaluate((el) => { el.scrollTop = el.scrollHeight; });
     await page.waitForFunction((n) => document.querySelectorAll('#list .row').length > n, before);
     const ids = await page.locator('#list .row').evaluateAll((els) => els.map((e) => e.dataset.id));
     assert.equal(new Set(ids).size, ids.length, 'sayfalar arasında yinelenen satır var');
@@ -712,6 +757,8 @@ try {
     await page.waitForFunction(() => { const n = document.querySelectorAll('#list .row').length; return n >= 1 && n < 5; });
     assert.equal(await page.locator('#list .row .chip.reply').count(), await page.locator('#list .row').count(), 'yalnız okunmamışı olanlar');
     await page.locator('#tabs .tab', { hasText: 'Tümü' }).click();
+    // "Okunmamış" süzgecinde de tek satır olabilir: aramadan önce tam listenin geri geldiği beklenir (yoksa aşağıdaki "1 satır" koşulu eski listeyle sağlanır).
+    await page.waitForFunction(() => document.querySelectorAll('#list .row').length === 5);
     await page.locator('#q').fill('kitap');
     await page.waitForFunction(() => document.querySelectorAll('#list .row').length === 1);
     assert.match(await rows.first().innerText(), /Kitap Kulübü/);
@@ -1130,7 +1177,7 @@ try {
     await page.waitForTimeout(2200);   // geç yanıt bu sırada gelir
     await page.locator('#list[aria-busy="false"]').waitFor();
     const before = await page.locator('#list .row').count();
-    await page.locator('#list').evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await page.locator('#lscroll').evaluate((el) => { el.scrollTop = el.scrollHeight; });
     await page.waitForFunction((n) => document.querySelectorAll('#list .row').length > n, before);
     await page.unroute(/\/api\/threads\?/); await page.unroute(/\/api\/ai\/today$/);
     await side('Gelen Kutusu').click();
@@ -1262,6 +1309,198 @@ try {
     await anon.close();
   });
 
+  // ---- OAuth ile giriş (v0.3). Demo sunucu OAuth'u kapalı döndürür (reason: demo) ve gerçek Microsoft/Google akışı ağsız
+  // taklit edilemez: bu adımlarda /api/oauth/* yanıtları page.route ile taklit edilir; ayar kaydı gerçek sunucuya gider. ----
+  const J = (r, o, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(o) });
+  const SETUP = { url: 'https://learn.microsoft.com/en-us/entra/identity-platform/quickstart-register-app', tr: ['Birinci adım (sınama).', 'İkinci adım (sınama).'], en: ['Step one.', 'Step two.'] };
+  const oaStatus = (ms, g) => page.route(/\/api\/oauth\/status$/, (r) => J(r, {
+    microsoft: { available: ms === null, reason: ms, message: 'sınama', flow: 'device_code', providers: ['outlook', 'microsoft365'], setup: SETUP },
+    google: { available: g === null, reason: g, message: 'sınama', flow: 'redirect', providers: ['gmail'], setup: SETUP } }));
+  const PENDING = { flow_id: 'f1', state: 'pending', user_code: 'ABCD-1234', verification_uri: 'https://login.microsoft.com/device', expires_in: 900, interval: 5, email: 'ad@outlook.com' };
+  // Akış taklidi: answers sırayla döner (sonuncusu yinelenir); başlatma gövdeleri ve iptal çağrıları kaydedilir.
+  const oaFlow = async (kind, startBody, answers) => {
+    const log = { starts: [], cancelled: 0, polls: 0 };
+    await page.route(new RegExp(`/api/oauth/${kind}/start$`), (r) => { log.starts.push(r.request().postDataJSON()); return J(r, startBody); });
+    await page.route(/\/api\/oauth\/flows\/f1$/, (r) => {
+      if (r.request().method() === 'DELETE') { log.cancelled++; return J(r, { flow_id: 'f1', kind, state: 'cancelled', error: null }); }
+      const a = answers[Math.min(log.polls++, answers.length - 1)];
+      return J(r, { flow_id: 'f1', kind, expires_in: 880, interval: 5, error: null, reauthorized: false, ...a });
+    });
+    return log;
+  };
+  const oaClear = async () => { await page.unroute(/\/api\/oauth\/status$/); await page.unroute(/\/api\/oauth\/(microsoft|google)\/start$/).catch(() => {}); await page.unroute(/\/api\/oauth\/flows\/f1$/).catch(() => {}); };
+  const outlook = async () => { await palette('Hesap ekle'); await page.locator('.prov', { hasText: 'Outlook.com' }).click(); };
+  const msStart = async () => { await outlook(); await page.locator('.wiz input[type=email]').fill('ad@outlook.com'); await page.locator('.wiz .btn.primary', { hasText: 'Microsoft ile giriş yap' }).click(); await page.locator('.oa-code').waitFor(); };
+
+  await step('OAuth (taklit yanıt, page.route): kimlik girilmemişse dürüst açıklama + Ayarlar; Outlook şifre formu göstermez; kimlik kaydet/sil (gerçek uç)', async () => {
+    await oaStatus('no_client_id', 'no_client_id');
+    await outlook();
+    await page.locator('.oa-setup', { hasText: 'Bu giriş için bir uygulama kimliği gerekiyor' }).waitFor();
+    assert.equal(await page.locator('.wiz input[type=password]').count(), 0, 'oauth_only sağlayıcıda şifre formu olmamalı');
+    assert.equal(await page.locator('.oa-setup ol li').count(), 2, 'kurulum adımları');
+    assert.match(await page.locator('.oa-setup').innerText(), /genel istemci akışlarına izin ver/);
+    assert.equal(await page.locator('.wiz .btn', { hasText: 'Microsoft ile giriş yap' }).count(), 0, 'kimlik yokken giriş düğmesi olmamalı');
+    // Gmail: Google düğmesi yok, neden yazıyor, uygulama şifresi formu duruyor
+    await page.locator('.wiz .btn', { hasText: 'Geri' }).click();
+    await page.locator('.prov', { hasText: 'Gmail' }).click();
+    await page.locator('.wiz input[type=password]').waitFor();
+    assert.equal(await page.locator('#oa-google').count(), 0, 'kimlik yokken Google düğmesi görünmemeli');
+    assert.match(await page.locator('.oa-gnote').innerText(), /uygulama kimliği gerekiyor/);
+    await page.locator('.oa-gnote .linkb').click();
+    await page.locator('.set-tab.on', { hasText: 'Giriş kimlikleri' }).waitFor();
+    assert.equal(await page.locator('.dlg.wizard').count(), 0, 'sihirbaz kapanmalı');
+    // kimlik ve sır gerçek ayar ucuna kaydedilir; sır geri gösterilmez
+    await page.locator('#oa-ms-id').fill('11111111-2222-3333-4444-555555555555');
+    await page.locator('.acc[aria-label=Microsoft] .btn.primary').click();
+    await toastText('Kaydedildi').waitFor();
+    await page.waitForFunction(() => document.querySelector('#oa-ms-id')?.value === '11111111-2222-3333-4444-555555555555' && !!document.querySelector('.acc[aria-label=Microsoft] .danger-o'));
+    await page.locator('#oa-g-id').fill('sinama.apps.googleusercontent.com');
+    await page.locator('#oa-g-secret').fill('GOCSPX-sinama');
+    await page.locator('.acc[aria-label=Google] .btn.primary').click();
+    await page.waitForFunction(() => document.querySelector('#oa-g-secret')?.placeholder.startsWith('Kayıtlı') && document.querySelector('#oa-g-secret').value === '');
+    const st = await page.evaluate(async () => (await fetch('/api/settings')).json());
+    assert.equal(st.oauth_microsoft_client_id, '11111111-2222-3333-4444-555555555555');
+    assert.equal(st.oauth_google_has_secret, true);
+    assert.ok(!JSON.stringify(st).includes('GOCSPX'), 'sır hiçbir yanıtta dönmemeli');
+    await page.locator('.acc[aria-label=Google] .danger-o').click();
+    await page.waitForFunction(() => document.querySelector('#oa-g-id')?.value === '' && !document.querySelector('.acc[aria-label=Google] .danger-o'));
+    await page.locator('.acc[aria-label=Microsoft] .danger-o').click();
+    await page.waitForFunction(() => document.querySelector('#oa-ms-id')?.value === '' && !document.querySelector('.acc[aria-label=Microsoft] .danger-o'));
+    const st2 = await page.evaluate(async () => (await fetch('/api/settings')).json());
+    assert.ok(!st2.oauth_microsoft_client_id && !st2.oauth_google_client_id && !st2.oauth_google_has_secret, 'kimlikler silinmeli');
+    await page.keyboard.press('Escape');
+    await oaClear();
+  });
+
+  await step('OAuth (taklit yanıt, page.route): Microsoft cihaz kodu mutlu yol; kapatırken uyarı + iptal ucu', async () => {
+    await oaStatus(null, 'no_client_id');
+    const log = await oaFlow('microsoft', PENDING, [{ state: 'pending' }, { state: 'done', account: { id: 99, auth: 'oauth' } }]);
+    await msStart();
+    assert.deepEqual(log.starts[0], { provider: 'outlook', email: 'ad@outlook.com' });
+    assert.equal(await page.locator('.oa-code').innerText(), 'ABCD-1234');
+    const open = page.locator('.oa-open');
+    assert.equal(await open.getAttribute('href'), 'https://login.microsoft.com/device');
+    assert.equal(await open.getAttribute('target'), '_blank');
+    assert.match(await open.getAttribute('rel'), /noopener/);
+    assert.match(await page.locator('.oa-left').innerText(), /Kalan süre 1[45]:\d\d/);
+    assert.ok(await page.locator('.oa-codebox .copy-b').isVisible(), 'kod kopyalanabilir olmalı');
+    await page.locator('.wiz .empty', { hasText: 'Hesabınız bağlandı' }).waitFor();   // yoklama: bekliyor -> tamam
+    assert.ok(log.polls >= 2, 'akış yoklanmalı');
+    assert.equal(log.cancelled, 0);
+    await page.locator('.wiz .empty .btn.primary').click();
+    await page.locator('.dlg.wizard').waitFor({ state: 'detached' });
+    // akış sürerken kapatma: önce sorulur, onaylanırsa iptal ucu çağrılır
+    await page.unroute(/\/api\/oauth\/flows\/f1$/); await page.unroute(/\/api\/oauth\/microsoft\/start$/);
+    const log2 = await oaFlow('microsoft', PENDING, [{ state: 'pending' }]);
+    await msStart();
+    await page.locator('.dlg.wizard .dlg-head .ib').click();
+    await page.locator('.dlg.small', { hasText: 'Giriş yarım kalacak' }).waitFor();
+    await page.locator('.dlg.small .btn', { hasText: 'Vazgeç' }).click();
+    assert.ok(await page.locator('.oa-code').isVisible(), 'vazgeçince akış sürmeli');
+    assert.equal(log2.cancelled, 0);
+    await page.keyboard.press('Escape');
+    await page.locator('.dlg.small .btn.danger', { hasText: 'Girişi iptal et' }).click();
+    await page.locator('.dlg.wizard').waitFor({ state: 'detached' });
+    assert.equal(log2.cancelled, 1, 'iptal ucu çağrılmalı');
+    await oaClear();
+  });
+
+  await step('OAuth (taklit yanıt, page.route): süresi dolma -> yeniden başlat, reddedilme, account_mismatch yardım adımları, iptal', async () => {
+    await oaStatus(null, 'no_client_id');
+    let log = await oaFlow('microsoft', PENDING, [{ state: 'expired' }]);
+    await msStart();
+    await page.locator('.oa .note.bad', { hasText: 'Süre doldu' }).waitFor();
+    assert.equal(await page.locator('.oa-code').count(), 0, 'süresi dolan kod ekranda kalmamalı');
+    await page.unroute(/\/api\/oauth\/flows\/f1$/); await page.unroute(/\/api\/oauth\/microsoft\/start$/);
+    log = await oaFlow('microsoft', { ...PENDING, user_code: 'WXYZ-9876' }, [{ state: 'declined' }]);
+    await page.locator('.oa .btn.primary', { hasText: 'Yeniden başlat' }).click();
+    await page.locator('.oa-code', { hasText: 'WXYZ-9876' }).waitFor();
+    await page.locator('.oa .note.bad', { hasText: 'İzin verilmedi' }).waitFor();
+    await page.unroute(/\/api\/oauth\/flows\/f1$/); await page.unroute(/\/api\/oauth\/microsoft\/start$/);
+    log = await oaFlow('microsoft', PENDING, [{ state: 'error', error: { code: 'account_mismatch', message: '<b>sınama</b>' } }]);
+    await page.locator('.oa .btn.primary', { hasText: 'Yeniden başlat' }).click();
+    await page.locator('.oa .note.bad', { hasText: 'IMAP' }).waitFor();
+    assert.ok(await page.locator('.oa .wiz-help ol li').count() >= 1, 'sağlayıcının yardım adımları');
+    assert.equal(await page.locator('.oa b', { hasText: 'sınama' }).count(), 0, 'sunucu metni HTML olarak basılmamalı');
+    // bilinmeyen hata kodu: sunucunun iletisi düz metin olarak gösterilir
+    await page.unroute(/\/api\/oauth\/flows\/f1$/); await page.unroute(/\/api\/oauth\/microsoft\/start$/);
+    log = await oaFlow('microsoft', PENDING, [{ state: 'error', error: { code: 'yeni_kod', message: '<i>düz metin</i>' } }]);
+    await page.locator('.oa .btn.primary', { hasText: 'Yeniden başlat' }).click();
+    await page.locator('.oa .note.bad', { hasText: '<i>düz metin</i>' }).waitFor();
+    // iptal düğmesi: iptal ucu + forma dönüş
+    await page.unroute(/\/api\/oauth\/flows\/f1$/); await page.unroute(/\/api\/oauth\/microsoft\/start$/);
+    log = await oaFlow('microsoft', PENDING, [{ state: 'pending' }]);
+    await page.locator('.oa .btn.primary', { hasText: 'Yeniden başlat' }).click();
+    await page.locator('.oa-code').waitFor();
+    await page.locator('.oa .btn', { hasText: 'Vazgeç' }).click();
+    await page.locator('.wiz .btn.primary', { hasText: 'Microsoft ile giriş yap' }).waitFor();
+    assert.equal(log.cancelled, 1);
+    await page.keyboard.press('Escape');
+    await page.locator('.dlg.wizard').waitFor({ state: 'detached' });
+    await oaClear();
+  });
+
+  await step('OAuth (taklit yanıt, page.route): Google düğmesi yalnız kullanılabilirken; giriş yeni sekmede, akış yoklanır', async () => {
+    await oaStatus('no_client_id', 'not_loopback');
+    await palette('Hesap ekle');
+    await page.locator('.prov', { hasText: 'Gmail' }).click();
+    await page.locator('.wiz input[type=password]').waitFor();
+    assert.equal(await page.locator('#oa-google').count(), 0, 'yerel adres değilken Google düğmesi görünmemeli');
+    assert.match(await page.locator('.oa-gnote').innerText(), /127\.0\.0\.1/);
+    await page.keyboard.press('Escape');
+    await page.locator('.dlg.wizard').waitFor({ state: 'detached' });
+    await page.unroute(/\/api\/oauth\/status$/);
+    await oaStatus('no_client_id', null);
+    const AUTH = 'https://accounts.google.com/o/oauth2/v2/auth?client_id=sinama';
+    const log = await oaFlow('google', { flow_id: 'f1', state: 'pending', auth_url: AUTH, expires_in: 600, email: 'ad@gmail.com' }, [{ state: 'pending' }, { state: 'done', account: { id: 98, auth: 'oauth' } }]);
+    await page.evaluate(() => { window.__opened = []; window.__open = window.open; window.open = (u, target, feat) => { window.__opened.push([u, target, feat]); return null; }; });   // gerçek Google'a gidilmesin
+    await palette('Hesap ekle');
+    await page.locator('.prov', { hasText: 'Gmail' }).click();
+    await page.locator('#oa-google').waitFor();
+    assert.ok(await page.locator('.wiz input[type=password]').isVisible(), 'uygulama şifresi formu durmalı');
+    await page.locator('.wiz input[type=email]').fill('ad@gmail.com');
+    await page.locator('#oa-google').click();
+    await page.locator('.oa-open').waitFor();
+    assert.deepEqual(log.starts[0], { email: 'ad@gmail.com' });
+    assert.deepEqual(await page.evaluate(() => window.__opened), [[AUTH, '_blank', 'noopener']]);
+    assert.equal(await page.locator('.oa-open').getAttribute('href'), AUTH);
+    assert.equal(await page.locator('.wiz iframe').count(), 0, 'Google sayfası gömülmemeli');
+    await page.locator('.wiz .empty', { hasText: 'Hesabınız bağlandı' }).waitFor();
+    await page.locator('.wiz .empty .btn.primary').click();
+    await page.locator('.dlg.wizard').waitFor({ state: 'detached' });
+    await page.evaluate(() => { window.open = window.__open; });
+    await oaClear();
+  });
+
+  await step('OAuth (taklit yanıt, page.route): oturumu düşen OAuth hesabında "Yeniden giriş yap" ({account_id} ile), şifre kutusu yok', async () => {
+    // Hesap listesi taklidi: ilk hesap OAuth'lu ve yenileme anahtarı reddedilmiş (reauth_required).
+    await page.route(/\/api\/accounts$/, async (r) => {
+      if (r.request().method() !== 'GET') return r.continue();
+      const res = await r.fetch(), d = await res.json();
+      Object.assign(d.accounts[0], { auth: 'oauth', provider: 'outlook', status: { state: 'auth_error', error: { code: 'reauth_required', message: 'sınama' }, last_sync: Date.now() - 3600e3 } });
+      await r.fulfill({ response: res, json: d });
+    });
+    await oaStatus(null, 'no_client_id');
+    const log = await oaFlow('microsoft', PENDING, [{ state: 'done', reauthorized: true, account: { id: 1, auth: 'oauth' } }]);
+    await page.reload(); await page.waitForSelector('#list .row');
+    await page.locator('#notice .notice.err', { hasText: 'Yeniden giriş gerekiyor' }).waitFor();
+    await page.locator('#notice .notice.err .btn').click();
+    const acc = page.locator('.set-pane .acc').first();
+    await acc.locator('.btn.primary', { hasText: 'Yeniden giriş yap' }).waitFor();
+    assert.equal(await acc.locator('.acc-pw').count(), 0, 'OAuth hesabında "Şifreyi güncelle" olmamalı');
+    assert.ok(await page.locator('.set-pane .acc').nth(1).locator('.acc-pw').count() === 1, 'şifreli hesapta "Şifreyi güncelle" durmalı');
+    await acc.locator('.btn.primary', { hasText: 'Yeniden giriş yap' }).click();
+    await page.locator('.oa-code', { hasText: 'ABCD-1234' }).waitFor();
+    const id = await page.evaluate(async () => (await (await fetch('/api/accounts')).json()).accounts[0].id);
+    assert.deepEqual(log.starts[0], { account_id: id });
+    await toastText('Yeniden giriş yapıldı').waitFor();
+    await page.locator('.oa-code').waitFor({ state: 'detached' });
+    await page.keyboard.press('Escape');
+    await page.unroute(/\/api\/accounts$/);
+    await oaClear();
+    await page.reload(); await page.waitForSelector('#list .row');
+  });
+
   await step('390 px: tek sütun, konuşma, alt eylem çubuğu, taşma yok', async () => {
     const m = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'tr-TR', hasTouch: true, isMobile: true, storageState: await ctx.storageState() });
     m.setDefaultTimeout(8000);
@@ -1305,6 +1544,21 @@ try {
     await sw.waitFor({ state: 'detached' });
     await mp.locator('#toasts .toast-act').tap();
     await sw.waitFor();
+    // Aramada arşiv satırı listeden kaldırmaz: kaydırılan satır yerine döner, ekran dışında kalmaz.
+    await mp.evaluate(() => { location.hash = `#/inbox?q=${encodeURIComponent('askıya')}`; });
+    const sq = rowBySubject(mp, 'Hesabınız askıya');
+    await sq.waitFor();
+    await sq.evaluate((el) => {
+      const r = el.getBoundingClientRect(), y = r.top + r.height / 2;
+      const fire = (type, x) => { const t = new Touch({ identifier: 1, target: el, clientX: x, clientY: y }); el.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: type === 'touchend' ? [] : [t], changedTouches: [t] })); };
+      fire('touchstart', 320); fire('touchmove', 290); fire('touchmove', 180); fire('touchmove', 120); fire('touchend', 120);
+    });
+    await mp.locator('#toasts .toast-act').waitFor();
+    assert.equal(await sq.locator('.row-main').evaluate((el) => el.style.transform), '', 'aramada kaydırılan satır ekran dışında kaldı');
+    await mp.locator('#toasts .toast-act').tap();
+    await mp.locator('#toasts .toast-act').waitFor({ state: 'detached' });
+    await mp.evaluate(() => { location.hash = '#/inbox'; });
+    await sq.waitFor();
     await rowBySubject(mp, 'Q4 raporu').locator('.row-main').tap();
     await mp.locator('.t-dock').waitFor();
     await mp.locator('.t-bar .back').tap();

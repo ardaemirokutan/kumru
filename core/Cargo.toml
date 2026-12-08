@@ -1,0 +1,12 @@
+[workspace]
+members = ["kumru-core", "kumru"]
+resolver = "2"
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+
+[profile.release]
+opt-level = 2
+strip = true

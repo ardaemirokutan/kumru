@@ -8,7 +8,8 @@ const OUT = path.join(ROOT, 'docs/assets');
 fs.mkdirSync(OUT, { recursive: true });
 const { chromium } = loadPlaywright();
 const demo = await startDemo();
-const browser = await chromium.launch();
+// Yazı tipi ipuçlaması kapalı ve GPU bileşimi açık: bulanık (backdrop-filter) çubuklar ve harf aralıkları gerçek cihazdaki gibi çıksın.
+const browser = await chromium.launch({ args: ['--font-render-hinting=none', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-gpu-rasterization'] });
 const written = [];
 // Telefon boyutunda yalnız telefona özgü değeri olan ek ekranlar tutulur (depo şişmesin).
 const MOBILE_EXTRA = new Set(['html-posta', 'kurulum-giris', 'erteleme', 'coklu-secim', 'dogrulama-kodu', 'guvenlik-uyarisi', 'abonelikler', 'ekler', 'bugun', 'davet', 'kurallar', 'hesap-durumu']);
@@ -31,11 +32,13 @@ try {
 
   // PWA simgeleri
   const svg = fs.readFileSync(path.join(ROOT, 'web/icons/kumru.svg'), 'utf8');
-  for (const [name, size, pad] of [['kumru-180', 180, 0], ['kumru-192', 192, 0], ['kumru-512', 512, 0], ['kumru-maskable-512', 512, 0.1]]) {
+  // Zemin rengi SVG'den okunur (tek kaynak). full: köşesiz tam kare; iOS ana ekran simgesi (180) saydam köşeyi siyaha boyar, köşeyi kendisi yuvarlar.
+  const bg = svg.match(/<rect[^>]*fill="(#[0-9a-f]{6})"/i)[1];
+  for (const [name, size, pad, full] of [['kumru-180', 180, 0, true], ['kumru-192', 192, 0, false], ['kumru-512', 512, 0, false], ['kumru-maskable-512', 512, 0.1, true]]) {
     const inner = Math.round(size * (1 - pad * 2));
     await fp.setViewportSize({ width: size, height: size });
-    await fp.setContent(`<body style="margin:0;background:#a8472a;display:grid;place-items:center;height:100vh"><div style="width:${inner}px;height:${inner}px">${svg.replace('rx="14"', pad ? 'rx="0"' : 'rx="14"')}</div></body>`);
-    await fp.screenshot({ path: path.join(ROOT, 'web/icons', `${name}.png`), omitBackground: !pad, clip: { x: 0, y: 0, width: size, height: size } });
+    await fp.setContent(`<body style="margin:0;background:${full ? bg : 'transparent'};display:grid;place-items:center;height:100vh"><div style="width:${inner}px;height:${inner}px">${full ? svg.replace('rx="14"', 'rx="0"') : svg}</div></body>`);
+    await fp.screenshot({ path: path.join(ROOT, 'web/icons', `${name}.png`), omitBackground: !full, clip: { x: 0, y: 0, width: size, height: size } });
   }
   await first.close();
 
@@ -48,7 +51,7 @@ try {
       await p.addInitScript(() => { const ES = window.EventSource; window.EventSource = class extends ES { constructor(...a) { super(...a); window.__es = this; } }; });
       const emit = (name, data) => p.evaluate(([n, d]) => window.__es.dispatchEvent(new MessageEvent(n, { data: JSON.stringify(d) })), [name, data]);
       const tool = async (name) => { if (mobile) await p.locator('.list-bar [aria-label="Klasörler"]').tap(); await p.locator('#side .nav-i', { hasText: name }).click(); };
-      const shot = async (name) => { if (mobile && !MAIN.has(name) && !MOBILE_EXTRA.has(name)) return; await p.waitForTimeout(250); const f = `${name}-${w}-${theme}.png`; await p.screenshot({ path: path.join(OUT, f) }); written.push(f); };
+      const shot = async (name) => { if (mobile && !MAIN.has(name) && !MOBILE_EXTRA.has(name)) return; await p.waitForTimeout(750); const f = `${name}-${w}-${theme}.png`; await p.screenshot({ path: path.join(OUT, f) }); written.push(f); };
       const nav = async (hash) => { await p.evaluate((x) => { location.hash = x; }, hash); await p.waitForTimeout(350); };
       const palette = async (text) => { await p.keyboard.press('Control+k'); await p.locator('.pal-i').fill(text); await p.keyboard.press('Enter'); };
       const row = (text) => p.locator('#list .row', { has: p.locator('.row-sub', { hasText: text }) }).locator('.row-main');

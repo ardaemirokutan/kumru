@@ -1,0 +1,179 @@
+// Uygulama bağlamı: veritabanı, anahtarlar, olay yayını, zamanlayıcı. Node karşılığı: src/app.js.
+// Posta sunucusuyla konuşan arka uç (IMAP/SMTP) aşama 2'de eklenir; demo kipinde arka uç yoktur (her şey yerel).
+use crate::util::*;
+use rusqlite::Connection;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use tokio::sync::broadcast;
+
+#[derive(Default, Clone)]
+pub struct AppOptions {
+    /// None: her şey bellekte (demo/test).
+    pub data_dir: Option<PathBuf>,
+    pub demo: bool,
+    pub quiet: bool,
+    /// Demo'da uzak ek indirme taklidinin adım gecikmesi (varsayılan 250 ms).
+    pub demo_delay_ms: Option<u64>,
+}
+
+/// Geri alma kaydı: işlemden önceki posta durumu.
+#[derive(Clone)]
+pub struct Prior {
+    pub id: i64,
+    pub folder_id: i64,
+    pub seen: i64,
+    pub flagged: i64,
+    pub snoozed_until: Option<i64>,
+    pub category: String,
+    pub category_source: String,
+}
+
+pub struct App {
+    pub demo: bool,
+    pub opts: AppOptions,
+    pub key: [u8; 32],
+    pub proxy_key: Vec<u8>,
+    pub cookie_key: Vec<u8>,
+    db: Mutex<Connection>,
+    pub settings_cache: Mutex<Option<Obj>>,
+    /// jeton -> (an, önceki durum); ekleme sırasıyla.
+    pub undo: Mutex<Vec<(String, i64, Vec<Prior>)>>,
+    /// Süren uzak ek indirmeleri (aynı ek için tek indirme): ek kimliği -> sonucu bekleyenler.
+    pub loading: Mutex<HashMap<i64, broadcast::Sender<Result<(), HttpError>>>>,
+    bus: broadcast::Sender<Arc<(String, String)>>,
+    last_unread: Mutex<Option<i64>>,
+    classify_gen: AtomicU64,
+    classify_running: AtomicBool,
+    pub demo_seq: AtomicU64,
+    closed: AtomicBool,
+    me: Weak<App>,
+}
+
+impl App {
+    pub fn create(opts: AppOptions) -> Result<Arc<App>, String> {
+        let dir = if opts.demo { None } else { opts.data_dir.clone() };
+        if let Some(d) = &dir {
+            std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700));
+            }
+        }
+        let key = crate::secret::load_key(dir.as_deref())?;
+        let db = crate::db::open_db(dir.as_ref().map(|d| d.join("kumru.db")).as_deref())?;
+        let sub = |label: &str| crate::secret::hmac_sha256(&key, label.as_bytes());
+        let app = Arc::new_cyclic(|me| App {
+            demo: opts.demo, key, proxy_key: sub("img-proxy"), cookie_key: sub("cookie"), db: Mutex::new(db), settings_cache: Mutex::new(None),
+            undo: Mutex::new(Vec::new()), loading: Mutex::new(HashMap::new()), bus: broadcast::channel(256).0, last_unread: Mutex::new(None),
+            classify_gen: AtomicU64::new(0), classify_running: AtomicBool::new(false), demo_seq: AtomicU64::new(0), closed: AtomicBool::new(false), opts, me: me.clone(),
+        });
+        if app.demo {
+            let db = app.db();
+            crate::demo::seed(&app, &db, now_ms()).map_err(|e| format!("demo kutusu kurulamadı: {}", e.detail.unwrap_or(e.message)))?;
+        }
+        Ok(app)
+    }
+
+    /// Veritabanı kilidi. Tek kullanıcılı yerel uygulama: istekler sırayla işlenir; kilit await boyunca TUTULMAZ.
+    pub fn db(&self) -> MutexGuard<'_, Connection> {
+        self.db.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Günlük: yalnız kısa durum satırı; şifre, anahtar, posta gövdesi yazılmaz.
+    pub fn log(&self, line: &str) {
+        if !self.opts.quiet {
+            eprintln!("[kumru] {line}");
+        }
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<Arc<(String, String)>> {
+        self.bus.subscribe()
+    }
+
+    /// SSE olayı yayar. Posta durumunu değiştiren olaylardan sonra okunmamış sayısı değiştiyse "unread" olayı da çıkar.
+    pub fn emit(&self, db: &Connection, kind: &str, data: J) {
+        let _ = self.bus.send(Arc::new((kind.to_string(), data.to_string())));
+        if ["mail", "snooze", "reminder", "accounts"].contains(&kind) {
+            if let Ok(n) = crate::store::unread_count(db) {
+                let mut last = self.last_unread.lock().expect("kilit");
+                if *last != Some(n) {
+                    *last = Some(n);
+                    let _ = self.bus.send(Arc::new(("unread".into(), serde_json::json!({ "count": n }).to_string())));
+                }
+            }
+        }
+        if kind == "mail" {
+            self.schedule_classify(db);
+        }
+    }
+
+    // Yeni gelen postaları (son 3 gün) kendiliğinden sınıflandırır; yalnız ai_features.classify açıksa. Son "mail" olayından 2 sn sonra.
+    fn schedule_classify(&self, db: &Connection) {
+        let Ok(s) = crate::settings::get(self, db) else { return };
+        if g(&s, "ai_provider").is_null() || !gb(s["ai_features"].as_object().unwrap_or(&Obj::new()), "classify") || self.classify_running.load(Ordering::SeqCst) {
+            return;
+        }
+        let gen = self.classify_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let (Some(app), Ok(rt)) = (self.me.upgrade(), tokio::runtime::Handle::try_current()) else { return };
+        rt.spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            if app.classify_gen.load(Ordering::SeqCst) != gen || app.closed.load(Ordering::SeqCst) {
+                return;
+            }
+            app.classify_running.store(true, Ordering::SeqCst);
+            let r = {
+                let db = app.db();
+                crate::ai::classify_messages(&app, &db, &serde_json::json!({ "since": now_ms() - 3 * 24 * 3600 * 1000 }))
+            };
+            app.classify_running.store(false, Ordering::SeqCst);
+            if let Err(e) = r {
+                app.log(&format!("otomatik sınıflandırma başarısız: {}", e.code));
+            }
+        });
+    }
+
+    /// Zamanlayıcı adımı: ertelenenleri uyandır, hatırlatmaları ateşle, gönderim kuyruğunu işle.
+    pub fn tick(&self, now: i64) {
+        if self.closed.load(Ordering::SeqCst) {
+            return;
+        }
+        let db = self.db();
+        let r = crate::mail::wake_snoozed(self, &db, now).and_then(|_| crate::mail::fire_reminders(self, &db, now)).and_then(|_| crate::outbox::process_outbox(self, &db, now));
+        if let Err(e) = r {
+            self.log(&format!("zamanlayıcı hatası: {}", e.detail.unwrap_or(e.code)));
+        }
+    }
+
+    /// Saniyelik zamanlayıcıyı başlatır (tokio çalışma zamanı içinde çağrılır).
+    pub fn start(self: &Arc<Self>) {
+        {
+            // Süreç gönderim sırasında kapandıysa posta gitmiş olabilir: çift gönderim yerine kullanıcıya bırak.
+            let db = self.db();
+            let _ = crate::db::exec(&db, "UPDATE outbox SET status = 'failed', error = 'interrupted' WHERE status = 'sending'", []);
+        }
+        let app = self.clone();
+        tokio::spawn(async move {
+            let mut t = tokio::time::interval(std::time::Duration::from_secs(1));
+            t.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            while !app.closed.load(Ordering::SeqCst) {
+                t.tick().await;
+                app.tick(now_ms());
+            }
+        });
+    }
+
+    /// Kapanış: zamanlayıcı durur; süren adım veritabanı kilidini bırakınca döner.
+    pub fn close(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+        let db = self.db();
+        let _ = db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)");
+    }
+
+    /// Posta sunucusu gerektiren iş: demo'da yereldir; demo dışında arka uç aşama 2'de gelir.
+    pub fn remote(&self, what: &str) -> Res<()> {
+        if self.demo { Ok(()) } else { Err(not_implemented(what)) }
+    }
+}

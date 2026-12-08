@@ -14,6 +14,7 @@ import { isLoopbackHost } from './imap.js';
 import { routes } from './routes.js';
 import { aiRoutes } from './ai/index.js';
 import { extraRoutes } from './extras.js';
+import { GOOGLE_CALLBACK } from './oauth.js';
 
 export const VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const COOKIE = 'kumru_session';
@@ -50,7 +51,27 @@ export function createServer(app, { host = '127.0.0.1', port = 7878, allowedHost
     return !loopback && net.isIP(name.replace(/^\[|\]$/g, '')) !== 0; // ağa açık kipte IP ile erişim (rebinding alan adı ister)
   }
 
-  const sign = (exp) => crypto.createHmac('sha256', app.cookieKey).update(`session:${exp}`).digest('base64url');
+  // Google OAuth yalnız bu makineden açılmış arayüzde sunulur: istek loopback soketinden, loopback Host adıyla ve vekilsiz gelmiş
+  // olmalı. Dönen değer yönlendirme adresinin köküdür ve İSTEKTEN DEĞİL sunucunun kendi dinlediği adresten kurulur.
+  function loopbackBase(req) {
+    const h = req.headers;
+    if (!isLoopbackHost(hostname(h.host)) || !isLoopbackHost(String(req.socket.remoteAddress || '').replace(/^::ffff:/i, ''))) return null;
+    if (h['x-forwarded-for'] || h['x-forwarded-host'] || h['x-forwarded-proto'] || h.forwarded || h['cf-connecting-ip']) return null;
+    const a = server.address();
+    if (!a) return null;
+    if (a.address === '::1') return `http://[::1]:${a.port}`;
+    if (net.isIPv4(a.address) && isLoopbackHost(a.address)) return `http://${a.address}:${a.port}`;
+    return a.address === '0.0.0.0' || a.address === '::' ? `http://127.0.0.1:${a.port}` : null;
+  }
+  // Google'dan dönüş sayfası: sabit metin (istekten hiçbir şey yansıtılmaz), betik yok.
+  const callbackPage = (ok) => `<!doctype html><html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Kumru</title>
+<body style="font: 16px system-ui, sans-serif; max-width: 32rem; margin: 15vh auto; padding: 0 1rem"><h1 style="font-size: 1.3rem">${ok ? 'Giriş tamamlandı' : 'Giriş tamamlanamadı'}</h1>
+<p>${ok ? 'Bu sekmeyi kapatıp Kumru\'ya dönebilirsiniz.' : 'Bağlantı geçersiz, süresi dolmuş ya da giriş reddedilmiş. Kumru\'ya dönün; ayrıntı orada yazar, gerekirse girişi yeniden başlatın.'}</p>
+<p lang="en" style="color: #666">${ok ? 'Sign-in complete. You can close this tab and return to Kumru.' : 'Sign-in could not be completed. Return to Kumru for details and start again if needed.'}</p></body></html>`;
+
+  // İmzaya oturum dönemi (session_epoch) girer: çıkış ve parola değişimi dönemi artırır, eski çerezlerin hepsi geçersiz olur.
+  // Biçim Rust motoruyla ortaktır (aynı veritabanı ve anahtar).
+  const sign = (exp) => crypto.createHmac('sha256', app.cookieKey).update(`session:${exp}:${app.settings.sessionEpoch()}`).digest('base64url');
   function authed(req) {
     const m = new RegExp(`(?:^|;\\s*)${COOKIE}=(\\d+)\\.([\\w-]+)`).exec(req.headers.cookie || '');
     if (!m || Number(m[1]) < Date.now()) return false;
@@ -123,6 +144,13 @@ export function createServer(app, { host = '127.0.0.1', port = 7878, allowedHost
     const origin = `${proto}://${req.headers.host}`;
 
     if (p === '/img' && req.method === 'GET') return serveImage(res, url.searchParams);
+    // Google OAuth geri çağırması: tarayıcı Google'dan yönlendirilerek gelir (çerez SameSite=Strict olduğu için gelmez, Origin denetimi
+    // de uygulanamaz). Yetki: yalnız loopback + tek kullanımlık, kısa ömürlü state (oauth.js) + PKCE.
+    if (p === GOOGLE_CALLBACK && req.method === 'GET') {
+      if (!loopbackBase(req)) return fail(res, 403, 'loopback_only', 'Bu adres yalnız bu bilgisayardan açılabilir');
+      const ok = await app.oauth.googleCallback(url.searchParams);
+      return send(res, ok ? 200 : 400, callbackPage(ok), { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'", 'X-Frame-Options': 'DENY' });
+    }
     if (!p.startsWith('/api/')) {
       if (req.method !== 'GET' && req.method !== 'HEAD') return fail(res, 405, 'method_not_allowed', 'yalnız GET');
       return serveStatic(req, res, p);
@@ -148,8 +176,10 @@ export function createServer(app, { host = '127.0.0.1', port = 7878, allowedHost
       return send(res, 200, { authenticated: authed(req), password_login: !!app.settings.passwordHash(), demo: app.demo, version: VERSION });
     }
     if (p === '/api/login' && req.method === 'POST') {
-      if (Date.now() < fails.until) return fail(res, 429, 'too_many_attempts', 'Çok fazla hatalı deneme. Bir dakika sonra yeniden deneyin.');
+      // Gövde, sınır denetiminden ÖNCE okunur: denetim, parola doğrulaması (eşzamanlı) ve sayaç artışı araya await girmeden aynı adımda
+      // çalışır; yoksa gövdesini geç gönderen eşzamanlı istekler sınırı geçip parola dener.
       const b = await json();
+      if (Date.now() < fails.until) return fail(res, 429, 'too_many_attempts', 'Çok fazla hatalı deneme. Bir dakika sonra yeniden deneyin.');
       const good = useKey(b.key) || (typeof b.password === 'string' && checkPassword(b.password, app.settings.passwordHash()));
       if (!good) {
         if (++fails.n >= 5) { fails.n = 0; fails.until = Date.now() + 60000; }
@@ -158,7 +188,10 @@ export function createServer(app, { host = '127.0.0.1', port = 7878, allowedHost
       fails.n = 0;
       return send(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(req) });
     }
-    if (p === '/api/logout' && req.method === 'POST') return send(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(req, true) });
+    if (p === '/api/logout' && req.method === 'POST') {
+      if (authed(req)) app.settings.revokeSessions(); // tek kullanıcılı: tüm cihazlardan çıkış; oturumsuz istek kimseyi düşüremez
+      return send(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(req, true) });
+    }
     if (!authed(req)) return fail(res, 401, 'unauthorized', 'Oturum yok ya da süresi dolmuş');
 
     if (p === '/api/events' && req.method === 'GET') {
@@ -177,7 +210,7 @@ export function createServer(app, { host = '127.0.0.1', port = 7878, allowedHost
       pathMatched = true;
       if (r.method !== req.method) continue;
       const params = Object.fromEntries(r.names.map((n, i) => [n, decodeURIComponent(m[i + 1])]));
-      const ctx = { app, req, params, query: url.searchParams, origin, json, raw: (limit) => readBody(req, limit) };
+      const ctx = { app, req, params, query: url.searchParams, origin, json, loopbackBase: loopbackBase(req), raw: (limit) => readBody(req, limit) };
       const out = await r.fn(ctx);
       if (out && out.__raw) return send(res, out.status || 200, out.body, out.headers);
       return send(res, 200, out ?? { ok: true });

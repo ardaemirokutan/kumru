@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import crypto from 'node:crypto';
 import { makeApp, serve } from './helpers.js';
 import { mask } from '../../src/mask.js';
 import { loadKey, encrypt, decrypt, hashPassword, checkPassword } from '../../src/secret.js';
@@ -71,7 +72,8 @@ test('parola özeti ve hesap ayarı doğrulaması', () => {
   assert.throws(() => resolveConfig({ ...other, imap: { host: 'imap.example.com', port: 143, security: 'none' } }), { code: 'insecure_not_allowed' });
   assert.equal(resolveConfig({ ...other, imap: { host: '127.0.0.1', port: 1143, security: 'none' } }).imap_security, 'none');
   assert.throws(() => resolveConfig({ ...other, imap: { host: 'a b', port: 993, security: 'tls' } }), { code: 'bad_request' });
-  assert.throws(() => resolveConfig({ provider: 'outlook', email: 'a@example.com', password: 'x' }), { code: 'bad_request' });
+  assert.throws(() => resolveConfig({ provider: 'outlook', email: 'a@example.com', password: 'x' }), { code: 'oauth_only' }); // v0.3: Outlook artık var ama şifreyle eklenemez
+  assert.throws(() => resolveConfig({ provider: 'yok', email: 'a@example.com', password: 'x' }), { code: 'bad_request' });
 });
 
 test('HTML: uzak kaynaklar engellenir, betikler ayıklanır, cid gömülür, CSP eklenir', () => {
@@ -370,4 +372,51 @@ test('büyük klasörde en küçük uid hesabı argüman sınırına takılmaz',
   const big = new Map(Array.from({ length: 300000 }, (_, i) => [i + 5, 1]));
   assert.equal(minOf(big.keys()), 5);
   assert.equal(minOf([].values()), null);
+});
+
+test('oturum iptali: çıkış ve parola değişimi var olan tüm çerezleri geçersiz kılar (session_epoch)', async () => {
+  const { app } = await makeApp();
+  app.settings.setPasswordHash(hashPassword('uzun-bir-parola'));
+  const s = await serve(app);
+  try {
+    const anon = { cookie: '' };
+    const other = (await s.post('/api/login', { password: 'uzun-bir-parola' }, anon)).headers.get('set-cookie').split(';')[0];
+    assert.equal((await s.get('/api/accounts', { cookie: other })).status, 200);
+    // Ortak biçim (Rust motoru da aynısını üretir): `<exp>.<HMAC-SHA256(cookieKey, "session:<exp>:<epoch>") base64url>`.
+    const [exp, sig] = s.cookie.split('=')[1].split('.');
+    assert.equal(sig, crypto.createHmac('sha256', app.cookieKey).update(`session:${exp}:${app.settings.sessionEpoch()}`).digest('base64url'));
+    // Oturumsuz çıkış isteği kimseyi düşürmez.
+    assert.equal((await s.post('/api/logout', {}, anon)).status, 200);
+    assert.equal((await s.get('/api/accounts', { cookie: other })).status, 200);
+    // Çıkış: tek kullanıcılı uygulama, tüm cihazlardan çıkış; tarayıcı eski çerezi saklasa da geçmez.
+    await s.post('/api/logout');
+    assert.equal((await s.get('/api/accounts')).status, 401);
+    assert.equal((await s.get('/api/accounts', { cookie: other })).status, 401);
+    // Parola değişimi de eski oturumları düşürür; barındırılan demonun açılıştaki parolası düşürmez.
+    const fresh = (await s.post('/api/login', { password: 'uzun-bir-parola' }, anon)).headers.get('set-cookie').split(';')[0];
+    app.settings.setPasswordHash(hashPassword('uzun-bir-parola'), { revoke: false });
+    assert.equal((await s.get('/api/accounts', { cookie: fresh })).status, 200);
+    app.settings.setPasswordHash(hashPassword('baska-uzun-parola'));
+    assert.equal((await s.get('/api/accounts', { cookie: fresh })).status, 401);
+  } finally { await s.close(); }
+});
+
+test('giriş deneme sınırı eşzamanlı isteklerle aşılamaz', async () => {
+  const { app } = await makeApp();
+  app.settings.setPasswordHash(hashPassword('uzun-bir-parola'));
+  const s = await serve(app);
+  try {
+    // Saldırgan başlıkları hemen, gövdeyi geç gönderir: tüm istekler sınır denetimine gövde okunmadan varır.
+    const body = JSON.stringify({ password: 'yanlis' });
+    const reqs = Array.from({ length: 20 }, () => {
+      const r = http.request(`${s.base}/api/login`, { method: 'POST', agent: false, headers: { origin: s.base, 'content-type': 'application/json', 'content-length': body.length } });
+      r.flushHeaders();
+      return { r, done: new Promise((ok, no) => { r.on('response', (res) => { res.resume(); ok(res.statusCode); }); r.on('error', no); }) };
+    });
+    await new Promise((ok) => setTimeout(ok, 200));
+    for (const { r } of reqs) r.end(body);
+    const codes = await Promise.all(reqs.map((x) => x.done));
+    assert.equal(codes.filter((c) => c === 401).length, 5, 'parolası denenen istek sayısı sınırı aşmamalı');
+    assert.equal(codes.filter((c) => c === 429).length, 15);
+  } finally { await s.close(); }
 });

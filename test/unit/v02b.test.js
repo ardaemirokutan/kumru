@@ -96,7 +96,7 @@ test('demo: uzak (remote) ek sahte gecikmeyle indirilir; demo tetikleri new_mail
   const top = (await s.get('/api/threads?box=inbox&limit=1')).json.threads[0];
   assert.deepEqual([top.id, top.reminded], [rm.json.thread_id, true]);
   assert.equal((await s.post('/api/demo/event', { type: 'sil' })).status, 400);
-  assert.equal((await s.get('/api/session')).json.version, '0.2.0');
+  assert.equal((await s.get('/api/session')).json.version, '0.3.0');
   await s.close();
 });
 

@@ -19,6 +19,8 @@ const ST_LEVEL = { connecting: 'sync', syncing: 'sync', connected: 'ok', auth_er
 export function accStatus(a) {
   const st = a?.status || {}, state = st.state || 'connected', code = st.error?.code;
   const fixKey = state === 'auth_error' ? 'auth_error' : state === 'offline' ? 'offline' : code === 'over_quota' || code === 'too_many_connections' ? code : state === 'error' ? 'error' : null;
+  // OAuth hesabında sorun şifre değil, süresi dolmuş/geri alınmış izindir: çözüm "Yeniden giriş yap".
+  if (state === 'auth_error' && a?.auth === 'oauth') return { state, level: ST_LEVEL[state] || 'ok', text: t('acc.st.reauth'), fix: t('acc.fix.reauth'), short: t('acc.short.reauth'), detail: '', last: st.last_sync || null };
   return { state, level: ST_LEVEL[state] || 'ok', text: t(`acc.st.${state}`, null, state), fix: fixKey ? t(`acc.fix.${fixKey}`) : '', short: fixKey ? t(`acc.short.${fixKey}`) : '', detail: state === 'error' && !fixKey?.includes('_') ? st.error?.message || '' : '', last: st.last_sync || null };
 }
 // İlk eşitleme sürüyor mu (liste boşken "postalar getiriliyor" göstermek için)?
@@ -59,7 +61,7 @@ export function timeOptions() {
 // datetime-local için yerel "YYYY-MM-DDTHH:MM"
 export const localInput = (ms) => { const d = new Date(ms - new Date(ms).getTimezoneOffset() * 60000); return d.toISOString().slice(0, 16); };
 
-const HUES = ['#8a4b32', '#5e6e7a', '#6b7a4a', '#7a5a7c', '#9a6a1f', '#3f6f6a', '#8c4a5a', '#4f6491', '#74603f', '#566b3c'];
+const HUES = ['#0064e6', '#c2410c', '#15803d', '#be185d', '#0e7490', '#b45309', '#4f46e5', '#b91c1c', '#0f766e', '#6d28d9'];
 export function avatarColor(email) {
   let x = 0; for (const c of String(email).toLowerCase()) x = (x * 31 + c.charCodeAt(0)) >>> 0;
   return HUES[x % HUES.length];

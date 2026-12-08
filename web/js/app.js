@@ -19,12 +19,20 @@ const root = $('#app');
 const mqNarrow = matchMedia('(max-width: 820px)');
 const mqDark = matchMedia('(prefers-color-scheme: dark)');
 
-// ---- tema ve dil ----
+// ---- tema, stil ve dil ----
+const STYLES = ['sade', 'canli', 'keskin'];
+export function getStyle() { try { const v = localStorage.getItem('kumru.style'); return STYLES.includes(v) ? v : 'sade'; } catch { return 'sade'; } }
+cmd.getStyle = getStyle;
+cmd.setStyle = (v) => { try { localStorage.setItem('kumru.style', STYLES.includes(v) ? v : 'sade'); } catch { /* özel kip: yalnız bu oturumda geçerli olmaz */ } applyPrefs(); };
 export function applyPrefs() {
   const s = S.settings || {};
   const th = s.theme && s.theme !== 'auto' ? s.theme : (mqDark.matches ? 'dark' : 'light');
   document.documentElement.dataset.theme = th;
-  $('meta[name=theme-color]').content = th === 'dark' ? '#1b1816' : '#f6f2ec';
+  // Stil (Sade / Canlı / Keskin) yalnız bu tarayıcıda saklanır; sunucu ayarı değildir.
+  const st = getStyle();
+  if (st === 'sade') delete document.documentElement.dataset.style; else document.documentElement.dataset.style = st;
+  // Durum çubuğu rengi her stil ve temada liste zeminiyle aynı olur.
+  $('meta[name=theme-color]').content = getComputedStyle(document.documentElement).getPropertyValue('--base').trim() || (th === 'dark' ? '#000000' : '#ffffff');
   try { localStorage.setItem('kumru.theme', s.theme || 'auto'); localStorage.setItem('kumru.lang', s.language || 'auto'); } catch { /* özel kip */ }
   setLang(s.language);
 }
@@ -123,7 +131,7 @@ export async function loadList({ silent, more } = {}) {
 }
 // Liste sonuna yaklaşıldıysa (ya da ilk sayfa ekranı doldurmadıysa) sonraki sayfayı getir.
 function nearEnd() {
-  const el = $('#list');
+  const el = $('#lscroll');
   if (el && S.cursor && !S.listError && el.scrollTop + el.clientHeight > el.scrollHeight - 600) loadList({ more: true });
 }
 cmd.loadList = loadList;
@@ -181,14 +189,17 @@ function renderShell() {
     h('nav', { class: 'side', id: 'side', 'aria-label': t('nav') }),
     h('section', { class: 'listcol', 'aria-label': t('list') },
       h('div', { class: 'bulk', id: 'bulk', hidden: true }),
-      h('header', { class: 'list-head', id: 'list-head' }),
-      h('div', { id: 'notice' }),
-      h('div', { class: 'tabs', id: 'tabs', role: 'tablist', 'aria-label': t('tabs') }),
-      h('div', { class: 'rows', id: 'list', tabindex: '-1' })),
+      // Büyük başlık ve arama içerikle birlikte kayar; üstte yalnız ince çubuk ve sekmeler yapışık kalır.
+      h('div', { class: 'lscroll', id: 'lscroll' },
+        h('header', { class: 'list-head', id: 'list-head' }),
+        h('div', { id: 'notice' }),
+        h('div', { class: 'tabs', id: 'tabs', role: 'tablist', 'aria-label': t('tabs') }),
+        h('div', { class: 'rows', id: 'list', tabindex: '-1' }))),
     h('main', { class: 'reader', id: 'reader', 'aria-label': t('reader') }),
     iconBtn('compose', t('compose'), () => cmd.openCompose(), 'fab'));
   renderSidebar(); renderListHead(); renderNotice(); renderRows(); cmd.renderThread(); cmd.renderBulk();
-  $('#list').addEventListener('scroll', nearEnd, { passive: true });
+  const sc = $('#lscroll');
+  sc.addEventListener('scroll', () => { sc.parentNode.classList.toggle('scrolled', sc.scrollTop > 34); nearEnd(); }, { passive: true });
 }
 
 function navItem(label, ic, r, count, active) {
@@ -270,7 +281,7 @@ function renderListHead() {
   const saveBtn = () => (!r.q || tool ? null : saved
     ? iconBtn('bookmark', t('view.menu', { name: saved.name }), (e) => menu(e.currentTarget, [{ label: t('view.rename'), icon: 'compose', fn: () => cmd.saveSearch(saved.query, saved) }, { label: t('view.del'), icon: 'trash', danger: true, fn: () => cmd.removeSearch(saved) }], { title: saved.name }), 'on view-b')
     : iconBtn('bookmark', t('view.save'), () => cmd.saveSearch(r.q), 'view-b'));
-  if ($('#q') === document.activeElement && $('#q').dataset.box === r.box) { $('.list-title', el).textContent = boxTitle(); $('.view-b', el)?.remove(); const b = saveBtn(); if (b) $('.list-bar', el).append(b); renderTabs(); return; }
+  if ($('#q') === document.activeElement && $('#q').dataset.box === r.box) { $('.list-title', el).textContent = $('.list-mini', el).textContent = boxTitle(); $('.view-b', el)?.remove(); const b = saveBtn(); if (b) $('.list-bar', el).append(b); renderTabs(); return; }
   const input = h('input', { id: 'q', type: 'search', class: 'search-i', dataset: { box: r.box }, placeholder: t(tool?.search || 'search.ph'), 'aria-label': t('search'), value: r.q || '', autocomplete: 'off', enterKeyHint: 'search' });
   const hints = h('div', { class: 'hints', hidden: true }, h('span', { class: 'hints-l' }, t('search.hints')),
     HINTS.map((x) => h('button', { type: 'button', class: 'hint', onmousedown: (e) => e.preventDefault(), onclick: () => {
@@ -289,9 +300,9 @@ function renderListHead() {
   clear(el,
     h('div', { class: 'list-bar' },
       iconBtn('menu', t('nav'), () => document.body.classList.add('nav-open'), 'only-narrow'),
-      h('h1', { class: 'list-title' }, boxTitle()), saveBtn()),
-    tool && !tool.search ? null : h('div', { class: 'search' }, icon('search', 18), input),
-    hints);
+      h('span', { class: 'list-mini', 'aria-hidden': 'true' }, boxTitle()), saveBtn()),
+    h('h1', { class: 'list-title' }, boxTitle()),
+    tool && !tool.search ? null : h('div', { class: 'search-wrap' }, h('div', { class: 'search' }, icon('search', 18), input), hints));
   renderTabs();
 }
 function renderTabs() {
@@ -299,15 +310,33 @@ function renderTabs() {
   const r = S.route, tt = cmd.tools[r.box]?.tabs;
   el.hidden = r.box !== 'inbox' && !tt;
   if (el.hidden) return;
-  if (tt) { clear(el, tt().map(([k, label]) => h('a', { class: `tab ${(r.tab || '') === k ? 'on' : ''}`, role: 'tab', 'aria-selected': String((r.tab || '') === k), href: href({ ...r, tab: k || null, t: null }) }, label))); return; }
   const cur = r.tab || 'important';
-  clear(el, CATS.map((c) => h('a', { class: `tab ${cur === c ? 'on' : ''}`, role: 'tab', 'aria-selected': String(cur === c), href: href({ ...r, tab: c, t: null }) },
-    t(`cat.${c}`), S.counts.inbox?.[c] ? h('span', { class: 'tab-c' }, S.counts.inbox[c]) : null)));
+  const tabs = tt ? tt().map(([k, label]) => h('a', { class: `tab ${(r.tab || '') === k ? 'on' : ''}`, role: 'tab', 'aria-selected': String((r.tab || '') === k), href: href({ ...r, tab: k || null, t: null }) }, label))
+    : CATS.map((c) => h('a', { class: `tab ${cur === c ? 'on' : ''}`, role: 'tab', 'aria-selected': String(cur === c), href: href({ ...r, tab: c, t: null }) },
+      t(`cat.${c}`), S.counts.inbox?.[c] ? h('span', { class: 'tab-c' }, S.counts.inbox[c]) : null));
+  // Gösterge öğesi yerinde kalır, yalnız sekmeler yenilenir: seçili sekmenin hapı eski yerinden yenisine kayar.
+  for (const x of $$('.tab', el)) x.remove();
+  add(el, tabs);
+  placeTabInd(el, tabKind !== (tabKind = `${r.box}|${!!tt}`));
+}
+let tabKind = '';
+function placeTabInd(el = $('#tabs'), still) {
+  if (!el || el.hidden) return;
+  let ind = $('.tab-ind', el);
+  if (!ind) { ind = h('i', { class: 'tab-ind still', 'aria-hidden': 'true' }); el.prepend(ind); still = true; new ResizeObserver(() => placeTabInd(el, true)).observe(el); }
+  const on = $('.tab.on', el);
+  el.classList.toggle('has-ind', !!on);
+  ind.hidden = !on;
+  if (!on) return;
+  ind.classList.toggle('still', !!still);   // başka kutuya geçişte ve yeniden boyutlanmada kayma yok, yerine oturur
+  ind.style.width = `${on.offsetWidth}px`; ind.style.height = `${on.offsetHeight}px`;
+  ind.style.transform = `translate(${on.offsetLeft}px, ${on.offsetTop}px)`;
+  if (still) { void ind.offsetWidth; ind.classList.remove('still'); }
 }
 
 // ---- satırlar ----
 export function avatar(a, size = '') {
-  return h('span', { class: `av ${size}`, style: `background:${avatarColor(a?.email || '')}`, 'aria-hidden': 'true' }, initials(a));
+  return h('span', { class: `av ${size}`, style: `background-color:${avatarColor(a?.email || '')}`, 'aria-hidden': 'true' }, initials(a));
 }
 cmd.avatar = avatar;
 function people(th) {
@@ -376,24 +405,33 @@ function hold(li, th) {
   li.addEventListener('contextmenu', (e) => { if (Date.now() - touching < 1500) e.preventDefault(); });   // uzun basışta bağlantı menüsü çıkmasın
 }
 
-// Dokunmatik: sola kaydır arşivle, sağa kaydır ertele.
+// Dokunmatik: sola kaydır arşivle, sağa kaydır ertele. Satır parmağı birebir izler; eşik (96 px) geçilince eylem "kurulur".
 function swipe(li, main, th) {
-  let x0 = 0, y0 = 0, dx = 0, on = null;
-  li.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; on = null; }, { passive: true });
+  let x0 = 0, y0 = 0, dx = 0, on = null, armed = false;
+  li.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; on = null; armed = false; }, { passive: true });
   li.addEventListener('touchmove', (e) => {
     if (S.sel.size) return;
     dx = e.touches[0].clientX - x0; const dy = e.touches[0].clientY - y0;
     if (on === null) { if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.5) on = true; else if (Math.abs(dy) > 12) on = false; }
     if (!on) return;
     main.style.transform = `translateX(${dx}px)`; main.style.transition = 'none';
-    li.dataset.sw = dx < 0 ? 'r' : 'l'; li.classList.toggle('armed', Math.abs(dx) > 96);
+    li.dataset.sw = dx < 0 ? 'r' : 'l';
+    const now = Math.abs(dx) > 96;
+    if (now !== armed) { armed = now; li.classList.toggle('armed', now); if (now) navigator.vibrate?.(8); }
   }, { passive: true });
   li.addEventListener('touchend', (e) => {
     if (!on) return;
     e.preventDefault();
-    main.style.transition = ''; main.style.transform = ''; li.classList.remove('armed'); delete li.dataset.sw;
-    if (Math.abs(dx) > 96) { if (dx < 0) cmd.act('archive', [th.id]); else cmd.snoozeMenu(li, [th.id]); }
+    const go = Math.abs(dx) > 96, left = dx < 0;
+    main.style.transition = '';
+    // Arşiv: satır geldiği yönde ekrandan çıkar, eylem hemen uygulanır (geri al bildirimiyle).
+    main.style.transform = go && left ? 'translateX(-105%)' : '';
+    if (!(go && left)) { li.classList.remove('armed'); setTimeout(() => { if (!main.style.transform) delete li.dataset.sw; }, 320); }
+    if (go) { if (left) cmd.act('archive', [th.id]); else cmd.snoozeMenu(li, [th.id]); }
+    // Arşiv satırı bu görünümden kaldırmadıysa (ör. aramada) satır ekran dışında kalmasın: renderRows aynı düğümü yeniden kullanır.
+    if (go && left && S.threads.some((x) => x.id === th.id)) { main.style.transform = ''; li.classList.remove('armed'); delete li.dataset.sw; }
   });
+  li.addEventListener('touchcancel', () => { main.style.transition = ''; main.style.transform = ''; li.classList.remove('armed'); delete li.dataset.sw; on = null; });
 }
 
 function draftRow(d) {
@@ -434,7 +472,7 @@ function skeleton() { return h('div', { class: 'skel', 'aria-hidden': 'true' }, 
 let rowCache = new Map();
 function renderRows() {
   const el = $('#list'); if (!el) return;
-  const r = S.route, keep = el.scrollTop;
+  const sc = $('#lscroll'), r = S.route, keep = sc.scrollTop;
   el.setAttribute('aria-busy', String(S.loading));
   const tool = cmd.tools[r.box];
   if (!S.listLoaded) { clear(el, skeleton()); return; }
@@ -443,7 +481,7 @@ function renderRows() {
       h('button', { type: 'button', class: 'btn', onclick: () => loadList() }, t('retry'))));
     return;
   }
-  if (tool) { clear(el, h('div', { class: 'rows-in tool' }, tool.render())); el.scrollTop = keep; return; }
+  if (tool) { clear(el, h('div', { class: 'rows-in tool' }, tool.render())); sc.scrollTop = keep; return; }
   const parts = [];
   if (r.box === 'outbox') parts.push(S.outbox.map(outboxRow));
   if (r.box === 'drafts' && !r.q) parts.push(S.drafts.map(draftRow));
@@ -475,7 +513,7 @@ function renderRows() {
   else if (S.cursor) parts.push(h('div', { class: 'list-end' }, t('loading')));
   if (n && syncing) parts.unshift(h('div', { class: 'sync-note', role: 'status' }, h('i', { class: 'dot sync' }), h('div', {}, h('b', {}, t('sync.first.t')), h('span', {}, t('sync.more')))));
   clear(el, h('div', { role: 'list', class: `rows-in ${S.sel.size ? 'selecting' : ''}` }, parts));
-  el.scrollTop = keep;
+  sc.scrollTop = keep;
 }
 cmd.renderRows = renderRows;
 // "Daha eskileri getir": klasör başına ilk eşitleme sınırının ötesi.

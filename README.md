@@ -4,12 +4,12 @@ Kumru is an email client that runs on your own computer: one Node.js process, a 
 
 [Türkçe](README.tr.md)
 
-Status: v0.2, early. Read [Known limits](#known-limits) before trusting it with an account you care about.
+Status: v0.3, early. Read [Known limits](#known-limits) before trusting it with an account you care about.
 
 <p>
   <img src="docs/assets/konusma-1440-light.png" alt="Kumru on a desktop: folders, tools, the split inbox and an open conversation with a summary" width="62%">
   <img src="docs/assets/gelen-kutusu-390-light.png" alt="Kumru on a phone: the inbox in a single column" width="17%">
-  <img src="docs/assets/coklu-secim-390-light.png" alt="Multi-select on a phone: three conversations selected, with the bulk action bar on top" width="17%">
+  <img src="docs/assets/konusma-390-light.png" alt="A conversation on a phone: the summary card on top, messages below, the action bar at the bottom" width="17%">
 </p>
 
 ## What it does
@@ -35,6 +35,7 @@ Status: v0.2, early. Read [Known limits](#known-limits) before trusting it with 
 - Account status (connected, syncing, password not accepted, offline) and what to do about it are shown in the interface; the password can be updated without removing the account.
 - Command palette (Ctrl/Cmd+K) and Gmail-style shortcuts; everything also works with mouse or touch.
 - Three panes on a desktop, one column on a phone, light and dark themes, installable as a PWA.
+- Three appearance styles under Settings > Appearance: Plain (the default: white background, one blue accent, round shapes), Vivid (fuchsia and mint, heavier titles) and Sharp (cool gray and cobalt, small corners, tighter rows). The choice is stored in the browser, not on the server.
 - Interface in English and Turkish.
 
 ## Quick start
@@ -68,7 +69,11 @@ The `desktop/` folder holds Kumru packaged with Electron: double-click it, it op
 
 ## Adding an account
 
-Kumru signs in with IMAP and SMTP using an **app password**, not your normal password. The setup screen shows these steps for the provider you pick and fills in the server settings.
+Kumru connects with IMAP and SMTP. There are two sign-in methods.
+
+### Sign-in methods
+
+**App password (the default).** Works with every provider in the table below. You create a separate password for Kumru at your provider; your normal password is never entered. The setup screen shows the steps for the provider you pick and fills in the server settings.
 
 | Provider | Where to get the app password |
 |---|---|
@@ -78,7 +83,12 @@ Kumru signs in with IMAP and SMTP using an **app password**, not your normal pas
 | Yahoo | Preset included; the setup screen lists the steps. |
 | Other | Enter the IMAP and SMTP host, port and security yourself. |
 
-**Outlook.com and Microsoft 365 are not supported yet.** They only accept OAuth sign-in, and Kumru has no OAuth.
+**OAuth (Microsoft and Google).** Outlook.com, Hotmail and Microsoft 365 accept only OAuth, so for them this is the only way in. Gmail can use either method. Kumru ships no client ID of its own: you register your own app with Microsoft or Google and paste its ID under Settings > Sign-in IDs. The reason: a shared Gmail client would need Google's verification for the restricted `https://mail.google.com/` scope, which includes a paid third-party security assessment, so no shared ID is embedded.
+
+- Microsoft (device code sign-in): in Microsoft Entra, create an app registration with the account type "Accounts in any organizational directory and personal Microsoft accounts". No redirect URI is needed. Under Authentication, set "Allow public client flows" to Yes. Kumru then shows a short code; you enter it on Microsoft's page in any browser.
+- Google (browser sign-in with PKCE): in Google Cloud, enable the Gmail API, add the `https://mail.google.com/` scope to the consent screen, publish the app (while it stays in Testing, sign-in expires every 7 days) and create an OAuth client of type "Desktop app". Paste the client ID and client secret into Kumru. Google sign-in works only while Kumru is opened on the same computer (`127.0.0.1`).
+- Tokens are stored encrypted like passwords and refreshed automatically. If a refresh is rejected (you revoked access, or the token expired), the account shows "sign in again" and your local mail stays in place.
+- **Not yet tested with a real Google or Microsoft account.** The flows are tested only against mock responses.
 
 If the connection fails, Kumru tells you which side failed (incoming or outgoing), why, and what to try. If the app password changes later, enter the new one under Settings > Accounts > "Update password"; it is tested against the server before it is saved, and your mail and settings stay in place.
 
@@ -109,7 +119,7 @@ Before mail goes to a cloud model, verification codes and card, IBAN, phone and 
 
 - Mail lives in a SQLite database on your computer. Account passwords are encrypted on disk (AES-256-GCM) with the key in a separate file.
 - No telemetry. Kumru connects only to the mail servers and the AI server you configure.
-- The server listens on `127.0.0.1`. Sign-in uses a single-use key that is valid for five minutes and travels in the URL fragment, then an HttpOnly, SameSite=Strict cookie. Requests are checked for Origin and Host. Listening on another address requires a password first (`npm start -- --set-password`).
+- The server listens on `127.0.0.1`. Sign-in uses a single-use key that is valid for five minutes and travels in the URL fragment, then an HttpOnly, SameSite=Strict cookie. Signing out, or setting a new password, ends every session on every device. Requests are checked for Origin and Host. Listening on another address requires a password first (`npm start -- --set-password`).
 - Email HTML is rewritten by the server and shown only inside a sandboxed iframe without scripts and without same-origin access, under its own Content-Security-Policy.
 - Remote images are blocked until you ask. They are then fetched by a local proxy that refuses private network addresses, so senders do not see your browser. No read receipts are sent.
 - Attachments are always downloaded, never opened inline.
@@ -147,7 +157,8 @@ Before mail goes to a cloud model, verification codes and card, IBAN, phone and 
 - Printing prints the plain text of a message; the HTML view is not printed.
 - Calendar invitations show a summary only; Kumru does not send a reply to the invitation.
 - The interface is tested automatically in Chromium only; Safari, Firefox and real phones have not been checked.
-- No OAuth, so no Outlook.com or Microsoft 365.
+- OAuth sign-in (Microsoft and Google) has not been tried with a real account, and it needs your own app registration (see [Sign-in methods](#sign-in-methods)).
+- Google sign-in works only when Kumru is opened on the same computer; a Kumru opened over the network or a domain name has to use an app password for Gmail.
 - The HTML cleaner is regex-based. The actual protection is the sandboxed iframe plus the Content-Security-Policy; the cleaner is an extra layer.
 - The height of an HTML message is estimated, because a sandboxed frame cannot be measured. A "make taller" control is next to each message.
 - Single user. There are no separate user accounts.
@@ -155,7 +166,7 @@ Before mail goes to a cloud model, verification codes and card, IBAN, phone and 
 
 ## Roadmap
 
-Out of scope for v0.2 and planned later: OAuth (Gmail and Microsoft), JMAP, PGP and S/MIME, calendar and contact sync, a multi-user server, App Store / Play Store mobile apps, a plugin system.
+Out of scope for v0.3 and planned later: JMAP, PGP and S/MIME, calendar and contact sync, a multi-user server, App Store / Play Store mobile apps, a plugin system.
 
 ## Development
 

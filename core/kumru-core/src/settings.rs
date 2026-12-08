@@ -1,0 +1,149 @@
+// Ayarlar: settings tablosunda anahtar -> JSON. Sırlar (AI anahtarı, parola özeti) ayrı anahtarlarda durur, get() ile dönmez.
+use crate::app::App;
+use crate::db::{exec, row};
+use crate::secret::{decrypt, encrypt};
+use crate::util::*;
+use rusqlite::Connection;
+use serde_json::json;
+
+pub fn defaults() -> Obj {
+    crate::demo::SEED["settings_defaults"].as_object().cloned().unwrap_or_default()
+}
+fn read(db: &Connection, k: &str) -> Res<Option<String>> {
+    Ok(row(db, "SELECT value FROM settings WHERE key = ?", [k])?.map(|r| gs(&r, "value").to_string()))
+}
+fn write(db: &Connection, k: &str, v: &str) -> Res<()> {
+    exec(db, "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [k, v]).map(|_| ())
+}
+fn del(db: &Connection, k: &str) -> Res<()> {
+    exec(db, "DELETE FROM settings WHERE key = ?", [k]).map(|_| ())
+}
+
+pub fn get(app: &App, db: &Connection) -> Res<Obj> {
+    if let Some(c) = app.settings_cache.lock().expect("kilit").clone() {
+        return Ok(c);
+    }
+    let mut s = defaults();
+    for k in defaults().keys() {
+        let Some(raw) = read(db, k)? else { continue };
+        let v: J = serde_json::from_str(&raw)?;
+        if k == "ai_features" {
+            if let (Some(cur), Some(new)) = (s.get_mut(k).and_then(|x| x.as_object_mut()), v.as_object()) {
+                cur.extend(new.clone());
+            }
+        } else {
+            s.insert(k.clone(), v);
+        }
+    }
+    *app.settings_cache.lock().expect("kilit") = Some(s.clone());
+    Ok(s)
+}
+
+/// API'ye dönen görünüm: sır yok, yalnız "anahtar var mı".
+pub fn public(app: &App, db: &Connection) -> Res<J> {
+    let mut s = get(app, db)?;
+    s.insert("ai_has_key".into(), json!(read(db, "ai_key_enc")?.is_some()));
+    s.insert("oauth_google_has_secret".into(), json!(read(db, "oauth_google_secret_enc")?.is_some()));
+    Ok(J::Object(s))
+}
+
+fn js_type(v: &J) -> &'static str {
+    match v { J::Null | J::Array(_) | J::Object(_) => "object", J::Bool(_) => "boolean", J::Number(_) => "number", J::String(_) => "string" }
+}
+fn int_in(v: &J, lo: i64, hi: i64) -> bool {
+    safe_int_f(v.as_f64().unwrap_or(f64::NAN)).is_some_and(|n| n >= lo && n <= hi)
+}
+
+pub fn patch(app: &App, db: &Connection, body: &Obj) -> Res<J> {
+    let (cur, defs) = (get(app, db)?, defaults());
+    let mut next = Obj::new();
+    for (k, v) in body {
+        if k == "ai_api_key" || k == "oauth_google_client_secret" {
+            continue;
+        }
+        let Some(def) = defs.get(k) else { return Err(bad(format!("bilinmeyen ayar: {k}"))) };
+        let enums: Option<Vec<J>> = match k.as_str() {
+            "language" => Some(vec![json!("auto"), json!("tr"), json!("en")]),
+            "theme" => Some(vec![json!("auto"), json!("light"), json!("dark")]),
+            "ai_provider" => Some(vec![J::Null, json!("anthropic"), json!("openai"), json!("ollama"), json!("mock")]),
+            _ => None,
+        };
+        if let Some(e) = enums {
+            if !e.contains(v) { return Err(bad(format!("{k} geçersiz"))); }
+        } else if k == "ai_features" {
+            let feats = def.as_object().cloned().unwrap_or_default();
+            if !v.as_object().is_some_and(|o| o.iter().all(|(f, on)| feats.contains_key(f) && on.is_boolean())) { return Err(bad("ai_features geçersiz")); }
+        } else if js_type(v) != js_type(def) {
+            return Err(bad(format!("{k} türü yanlış")));
+        }
+        if k == "undo_send_seconds" && !int_in(v, 0, 120) { return Err(bad("undo_send_seconds 0-120 olmalı")); }
+        if k == "sync_limit" && !int_in(v, 10, 5000) { return Err(bad("sync_limit 10-5000 olmalı")); }
+        if k == "attachment_lazy_bytes" && !int_in(v, 0, 100 * 1024 * 1024) { return Err(bad("attachment_lazy_bytes 0-104857600 olmalı")); }
+        let sv = v.as_str().unwrap_or("");
+        if k == "ai_base_url" && !sv.is_empty() && !crate::re!(r"^https?://[^\s]+$").is_match(sv) { return Err(bad("ai_base_url http(s) adresi olmalı")); }
+        if k.starts_with("oauth_") && !crate::re!(r"^[A-Za-z0-9_.-]{0,200}$").is_match(sv) { return Err(bad(format!("{k} geçersiz (harf, rakam, nokta, tire)"))); }
+        let val = if k == "ai_features" {
+            let mut f = cur["ai_features"].as_object().cloned().unwrap_or_default();
+            f.extend(v.as_object().cloned().unwrap_or_default());
+            J::Object(f)
+        } else {
+            v.clone()
+        };
+        next.insert(k.clone(), val);
+    }
+    // Screener açılırken eski postalar onaya düşmesin diye başlangıç anı yazılır.
+    if next.get("screener") == Some(&J::Bool(true)) && !gb(&cur, "screener") && !next.contains_key("screener_since") {
+        next.insert("screener_since".into(), json!(now_ms()));
+    }
+    for (k, v) in &next {
+        write(db, k, &v.to_string())?;
+    }
+    // Anahtar, kaydedildiği sağlayıcı ve adrese bağlıdır: biri değişirse eski anahtar yeni adrese gitmesin diye silinir.
+    if ["ai_provider", "ai_base_url"].iter().any(|k| next.get(*k).is_some_and(|v| v != g(&cur, k))) {
+        del(db, "ai_key_enc")?;
+    }
+    // Google istemci sırrı kimliğiyle birlikte anlamlıdır: kimlik değişirken sır aynı istekte verilmezse silinir.
+    if next.get("oauth_google_client_id").is_some_and(|v| v != g(&cur, "oauth_google_client_id")) {
+        del(db, "oauth_google_secret_enc")?;
+    }
+    for (field, store) in [("ai_api_key", "ai_key_enc"), ("oauth_google_client_secret", "oauth_google_secret_enc")] {
+        match body.get(field) {
+            None => {}
+            Some(J::Null) => del(db, store)?,
+            Some(J::String(s)) if s.is_empty() => del(db, store)?,
+            Some(J::String(s)) if s.encode_utf16().count() <= 500 => write(db, store, &encrypt(&app.key, s))?,
+            Some(_) => return Err(bad(format!("{field} metin olmalı"))),
+        }
+    }
+    *app.settings_cache.lock().expect("kilit") = None;
+    public(app, db)
+}
+
+fn secret(app: &App, db: &Connection, k: &str) -> Res<Option<String>> {
+    match read(db, k)? {
+        Some(e) => decrypt(&app.key, &e).map(Some).map_err(internal),
+        None => Ok(None),
+    }
+}
+pub fn ai_key(app: &App, db: &Connection) -> Res<Option<String>> {
+    secret(app, db, "ai_key_enc")
+}
+pub fn google_secret(app: &App, db: &Connection) -> Res<Option<String>> {
+    secret(app, db, "oauth_google_secret_enc")
+}
+pub fn password_hash(db: &Connection) -> Res<Option<String>> {
+    read(db, "password_hash")
+}
+/// Parolayı belirler/değiştirir. revoke: var olan oturum çerezleri geçersiz kalır (barındırılan demonun açılışta ortamdan
+/// parola yazması dışında her zaman true).
+pub fn set_password_hash(db: &Connection, h: &str, revoke: bool) -> Res<()> {
+    write(db, "password_hash", h)?;
+    if revoke { bump_session_epoch(db) } else { Ok(()) }
+}
+/// Oturum dönemi (yoksa 0): çerez imzasına girer. Node motoruyla ortak şema: settings.session_epoch, tam sayı metni.
+pub fn session_epoch(db: &Connection) -> Res<i64> {
+    Ok(read(db, "session_epoch")?.and_then(|v| v.trim().parse().ok()).unwrap_or(0))
+}
+pub fn bump_session_epoch(db: &Connection) -> Res<()> {
+    write(db, "session_epoch", &(session_epoch(db)? + 1).to_string())
+}

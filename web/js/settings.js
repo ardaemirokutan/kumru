@@ -5,6 +5,7 @@ import { get, post, patch, del } from './api.js';
 import { t, lang, errText } from './i18n.js';
 import { S, cmd, accStatus, fmtWhen } from './store.js';
 import { toast, toastErr, dialog, confirm, field, toggle } from './ui.js';
+import { oauthStatus, unavailable, runFlow } from './oauth.js';
 
 async function save(p) {
   try {
@@ -17,8 +18,16 @@ async function save(p) {
 const seg = (label, value, opts, on) => h('fieldset', { class: 'seg' }, h('legend', {}, label),
   opts.map(([v, l]) => h('label', {}, h('input', { type: 'radio', name: label, value: v, checked: v === value, onchange: () => on(v) }), h('span', {}, l))));
 
-const TABS = ['general', 'accounts', 'inbox', 'templates', 'ai', 'about'];
-const TAB_ICON = { general: 'settings', accounts: 'user', inbox: 'inbox', templates: 'draft', ai: 'summary', about: 'info' };
+const TABS = ['general', 'look', 'accounts', 'oauth', 'inbox', 'templates', 'ai', 'about'];
+const TAB_ICON = { look: 'sun', general: 'settings', accounts: 'user', oauth: 'shield', inbox: 'inbox', templates: 'draft', ai: 'summary', about: 'info' };
+// Süren giriş akışı varken pencere kapatılırsa akış tamamlanmaz: önce sorulur, sonra iptal ucu çağrılır.
+const flowGuard = (cur) => async () => { const f = cur(); if (!f?.active()) return true; if (!await confirm({ title: t('oauth.leave.t'), text: t('oauth.leave.q'), ok: t('oauth.leave.ok'), danger: true })) return false; await f.cancel(); return true; };
+// "Yeniden giriş yap": hesap silinmez; aynı başlatma ucu {account_id} ile çağrılır (API.md OAuth §4).
+function reauth(a, kind, refresh) {
+  const box = h('div', { class: 'oa' }); let fl = null;
+  const dd = dialog({ title: `${t('oauth.reauth')}: ${a.email}`, cls: 'rule', body: box, beforeClose: flowGuard(() => fl), onClose: () => fl?.cancel() });
+  fl = runFlow(box, kind, { account_id: a.id }, { onBack: () => dd.close(), onDone: async () => { dd.close(); await cmd.loadMeta(); toast({ text: t('oauth.reauth.done'), duration: 4000 }); refresh(); } });
+}
 let provHelp = null;   // sağlayıcı yardım adımları (kimlik hatasında hesap satırında gösterilir)
 // Bildirim: sunucu ayarı (notify) + bu tarayıcının izni ayrı ayrı gösterilir.
 function notifyBlock(refresh) {
@@ -75,7 +84,6 @@ const PANES = {
   general: (_, reopen) => {
     const s = S.settings;
     return h('div', { class: 'stack' },
-      seg(t('set.theme'), s.theme, [['auto', t('set.auto')], ['light', t('set.light')], ['dark', t('set.dark')]], (v) => save({ theme: v })),
       seg(t('set.language'), s.language, [['auto', t('set.auto')], ['tr', 'Türkçe'], ['en', 'English']], async (v) => { if (await save({ language: v })) reopen(); }),
       field(t('set.undo'), h('select', { class: 'inp narrow', onchange: (e) => save({ undo_send_seconds: Number(e.target.value) }) },
         [0, 5, 10, 20, 30, 60].map((n) => h('option', { value: n, selected: n === s.undo_send_seconds }, n ? t('set.seconds', { n }) : t('set.off')))), t('set.undo.h')),
@@ -84,8 +92,20 @@ const PANES = {
         [...new Set([0, 1048576, 5242880, 26214400, s.attachment_lazy_bytes])].sort((a, b) => a - b).map((n) => h('option', { value: n, selected: n === s.attachment_lazy_bytes }, n ? t('set.lazy.over', { n: Math.round(n / 104857.6) / 10 }) : t('set.lazy.all')))), t('set.lazy.h')),
       field(t('set.synclimit'), h('input', { type: 'number', class: 'inp narrow', min: 10, max: 5000, value: s.sync_limit, onchange: (e) => save({ sync_limit: Math.min(5000, Math.max(10, Number(e.target.value) || 500)) }) }), t('set.synclimit.h')));
   },
+  // Görünüm: tema (açık/koyu) ve ondan bağımsız stil. Stil yalnız tasarım değişkenlerini değiştirir; düzen aynıdır.
+  look: (refresh) => {
+    const cur = cmd.getStyle();
+    return h('div', { class: 'stack' },
+      seg(t('set.theme'), S.settings.theme, [['auto', t('set.auto')], ['light', t('set.light')], ['dark', t('set.dark')]], (v) => save({ theme: v })),
+      h('fieldset', { class: 'style-list' }, h('legend', {}, t('set.style')),
+        ['sade', 'canli', 'keskin'].map((k) => h('label', { class: `style-o s-${k}` },
+          h('input', { type: 'radio', name: 'style', value: k, checked: k === cur, onchange: () => { cmd.setStyle(k); refresh(); } }),
+          h('span', { class: 'style-p', 'aria-hidden': 'true' }, h('i', {}), h('i', {}), h('i', {})),
+          h('span', { class: 'style-t' }, h('b', {}, t(`style.${k}`)), h('span', { class: 'field-h' }, t(`style.${k}.h`)))))),
+      h('p', { class: 'field-h' }, t('set.style.h')));
+  },
   accounts: async (refresh) => {
-    if (!provHelp && S.accounts.some((a) => a.status?.state === 'auth_error')) { try { provHelp = (await get('/api/providers')).providers; } catch { /* adımlar olmadan da metin yeterli */ } }
+    if (!provHelp && S.accounts.some((a) => a.status?.state === 'auth_error' || a.auth === 'oauth')) { try { provHelp = (await get('/api/providers')).providers; } catch { /* adımlar olmadan da metin yeterli */ } }
     return h('div', { class: 'stack' },
     S.accounts.map((a) => {
       const name = h('input', { type: 'text', class: 'inp', value: a.name || '' });
@@ -98,7 +118,9 @@ const PANES = {
             st.last ? h('span', { class: 'field-h' }, t('acc.last', { when: fmtWhen(st.last) })) : null,
             steps.length ? h('ol', {}, steps.map((x) => h('li', {}, x))) : null,
             help?.help_url ? h('a', { href: help.help_url, target: '_blank', rel: 'noopener noreferrer' }, t('wiz.help.link')) : null)),
-        pwBox(a, st, refresh),
+        a.auth === 'oauth'
+          ? (st.state === 'auth_error' ? h('div', { class: 'inline' }, h('button', { type: 'button', class: 'btn primary', onclick: () => reauth(a, provHelp?.find((p) => p.id === a.provider)?.oauth || (a.provider === 'gmail' ? 'google' : 'microsoft'), refresh) }, icon('shield', 18), t('oauth.reauth'))) : h('p', { class: 'field-h' }, t('oauth.acc.note')))
+          : pwBox(a, st, refresh),
         field(t('acc.name'), name), field(t('acc.signature'), sig, t('acc.signature.h')),
         h('div', { class: 'inline' },
           h('button', { type: 'button', class: 'btn primary sm', onclick: async () => { try { await patch(`/api/accounts/${a.id}`, { name: name.value, signature: sig.value }); await cmd.loadMeta(); toast({ text: t('saved'), duration: 2500 }); } catch (e) { toastErr(errText(e)); } } }, t('save')),
@@ -110,6 +132,33 @@ const PANES = {
           } }, t('acc.remove'))));
     }),
     h('button', { type: 'button', class: 'btn', onclick: () => { dlg?.close(); cmd.openWizard({}); } }, icon('plus', 18), t('acc.add')));
+  },
+  // Kullanıcının kendi uygulama kimlikleri. Sır yalnız yazılır, geri gösterilmez (API.md §12).
+  oauth: async (refresh) => {
+    const s = S.settings, st = await oauthStatus(), L = lang();
+    const how = (kind) => { const x = st?.[kind]?.setup, steps = x?.[L] || x?.tr || []; return steps.length ? h('details', { class: 'fold' }, h('summary', {}, t('oauth.set.how')), h('ol', { class: 'oa-how' }, steps.map((v) => h('li', {}, v))),
+      /^https:\/\//.test(x.url || '') ? h('a', { href: x.url, target: '_blank', rel: 'noopener noreferrer' }, t('oauth.need.doc')) : null) : null; };
+    const put = async (p) => { if (await save(p)) { toast({ text: t('saved'), duration: 2500 }); refresh(); } };
+    const ms = h('input', { type: 'text', class: 'inp', id: 'oa-ms-id', value: s.oauth_microsoft_client_id || '', autocomplete: 'off', spellcheck: false, placeholder: '00000000-0000-0000-0000-000000000000' });
+    const gid = h('input', { type: 'text', class: 'inp', id: 'oa-g-id', value: s.oauth_google_client_id || '', autocomplete: 'off', spellcheck: false, placeholder: '....apps.googleusercontent.com' });
+    const gsec = h('input', { type: 'password', class: 'inp', id: 'oa-g-secret', autocomplete: 'off', placeholder: s.oauth_google_has_secret ? t('oauth.set.secret.saved') : '' });
+    return h('div', { class: 'stack' },
+      h('p', {}, t('oauth.set.intro')), h('p', { class: 'field-h' }, t('oauth.set.why')),
+      h('section', { class: 'acc', 'aria-label': 'Microsoft' }, h('header', {}, h('div', {}, h('b', {}, 'Microsoft'), h('span', { class: 'field-h' }, t('oauth.set.ms.h')))),
+        field(t('oauth.set.id'), ms), how('microsoft'),
+        h('div', { class: 'inline' }, h('button', { type: 'button', class: 'btn primary sm', onclick: () => put({ oauth_microsoft_client_id: ms.value.trim() }) }, t('save')),
+          s.oauth_microsoft_client_id ? h('button', { type: 'button', class: 'btn sm danger-o', onclick: () => put({ oauth_microsoft_client_id: '' }) }, t('delete')) : null)),
+      h('section', { class: 'acc', 'aria-label': 'Google' }, h('header', {}, h('div', {}, h('b', {}, 'Google'), h('span', { class: 'field-h' }, t('oauth.set.g.h')))),
+        field(t('oauth.set.id'), gid), field(t('oauth.set.secret'), gsec, t('oauth.set.secret.h')), how('google'),
+        st?.google?.reason === 'not_loopback' ? h('p', { class: 'note warn' }, icon('info', 16), h('span', { class: 'note-t' }, t('oauth.why.not_loopback'))) : null,
+        h('div', { class: 'inline' }, h('button', { type: 'button', class: 'btn primary sm', onclick: () => {
+          // Kimlik değişirken sır verilmezse sunucu kayıtlı sırrı siler: yeniden yazılması istenir.
+          const id = gid.value.trim(), p = { oauth_google_client_id: id };
+          if (gsec.value) p.oauth_google_client_secret = gsec.value;
+          else if (id !== (s.oauth_google_client_id || '') && s.oauth_google_has_secret) { toastErr(t('oauth.set.secret.again')); gsec.focus(); return; }
+          return put(p);
+        } }, t('save')),
+          s.oauth_google_client_id || s.oauth_google_has_secret ? h('button', { type: 'button', class: 'btn sm danger-o', onclick: () => put({ oauth_google_client_id: '', oauth_google_client_secret: null }) }, t('delete')) : null)));
   },
   templates: (refresh) => cmd.templatesPane(refresh),
   inbox: async (refresh) => {
@@ -169,27 +218,53 @@ const PANES = {
     h('p', {}, t('about.privacy')),
     h('div', { class: 'inline' },
       h('button', { type: 'button', class: 'btn', onclick: () => cmd.openHelp() }, icon('keyboard', 18), t('help.title')),
-      h('button', { type: 'button', class: 'btn', onclick: async () => { try { await post('/api/logout'); } catch { /* yine de çık */ } location.reload(); } }, icon('logout', 18), t('logout')))),
+      h('button', { type: 'button', class: 'btn', onclick: async () => { try { await post('/api/logout'); } catch { /* yine de çık */ } location.reload(); } }, icon('logout', 18), t('logout'))),
+    h('p', { class: 'note' }, icon('info', 16), t('logout.h'))),
 };
 
 // ---- sihirbaz ----
 const SEC = [['tls', 'TLS'], ['starttls', 'STARTTLS'], ['none', 'none']];
 cmd.openWizard = async ({ first } = {}) => {
-  let data;
-  try { data = await get('/api/providers'); } catch (e) { toastErr(errText(e)); return; }
+  let data, oa, flow = null;
+  // OAuth durumu isteğin geldiği adrese göre değişir: sihirbaz her açılışta yeniden sorar.
+  try { [data, oa] = await Promise.all([get('/api/providers'), oauthStatus()]); } catch (e) { toastErr(errText(e)); return; }
   const L = lang();
   const body = h('div', { class: 'wiz' });
-  const d = dialog({ title: t(first ? 'wiz.welcome' : 'acc.add'), cls: 'wizard', body, closable: !first });
+  const d = dialog({ title: t(first ? 'wiz.welcome' : 'acc.add'), cls: 'wizard', body, closable: !first, beforeClose: flowGuard(() => flow), onClose: () => flow?.cancel() });
+  const toSettings = () => { d.close(); cmd.openSettings('oauth'); };
   const steps = (n) => h('ol', { class: 'wiz-steps', 'aria-label': t('wiz.steps') }, ['wiz.s1', 'wiz.s2', 'wiz.s3'].map((k, i) => h('li', { class: i === n ? 'on' : i < n ? 'done' : '', 'aria-current': i === n ? 'step' : null }, h('i', {}, i + 1), t(k))));
 
   const pickProvider = () => clear(body, steps(0),
     first ? h('p', { class: 'lead' }, t('wiz.lead')) : null,
     h('div', { class: 'prov-list' }, data.providers.map((p) => h('button', { type: 'button', class: 'prov', onclick: () => creds(p) },
-      h('span', { class: 'av', style: `background:${{ gmail: '#8a4b32', icloud: '#5e6e7a', fastmail: '#4f6491', yahoo: '#7a5a7c' }[p.id] || '#74603f'}`, 'aria-hidden': 'true' }, p.id === 'other' ? icon('mail', 18) : p.name[0]),
-      h('span', { class: 'prov-t' }, h('b', {}, p.id === 'other' ? t('wiz.other') : p.name), h('span', {}, p.imap ? p.imap.host : t('wiz.other.h'))), icon('right', 18)))),
-    h('p', { class: 'note warn' }, icon('info', 16), h('span', {}, data.unsupported[L] || data.unsupported.tr)));
+      h('span', { class: 'av', style: `background-color:${{ gmail: '#c5221f', icloud: '#0064e6', fastmail: '#1e3a8a', yahoo: '#6d28d9', outlook: '#0f6cbd', microsoft365: '#c43e1c' }[p.id] || '#5b5b63'}`, 'aria-hidden': 'true' }, p.id === 'other' ? icon('mail', 18) : p.name[0]),
+      h('span', { class: 'prov-t' }, h('b', {}, p.id === 'other' ? t('wiz.other') : p.name), h('span', {}, p.imap ? p.imap.host : t('wiz.other.h'))), icon('right', 18)))));
+
+  // Akış ekranı: cihaz kodu ya da Google sekmesi; bitince sihirbazın olağan son adımları.
+  const flowScreen = (p, kind, payload) => {
+    const box = h('div', { class: 'oa' });
+    clear(body, steps(1), box);
+    flow = runFlow(box, kind, payload, { help: p.help?.[L] || p.help?.tr || [], helpUrl: p.help_url, onBack: () => { flow = null; creds(p); },
+      onDone: async () => { flow = null; await cmd.loadMeta(); if (!S.settings.screener_asked) askScreener(); else done(); } });
+  };
+  // Yalnız OAuth ile eklenen sağlayıcı (Outlook.com, Microsoft 365): şifre formu hiç gösterilmez.
+  const oauthOnly = (p) => {
+    const st = oa?.[p.oauth], kind = p.oauth, help = p.help?.[L] || p.help?.tr || [];
+    const email = h('input', { type: 'email', class: 'inp', required: true, autocomplete: 'email', placeholder: 'ad@outlook.com' }), name = h('input', { type: 'text', class: 'inp', autocomplete: 'name' });
+    const backB = h('button', { type: 'button', class: 'btn', onclick: pickProvider }, t('back'));
+    if (!st?.available) { clear(body, steps(1), h('h3', { class: 'oa-h' }, p.name), unavailable(kind, st, toSettings), h('div', { class: 'inline' }, backB)); return; }
+    clear(body, steps(1), h('div', { class: 'wiz-cols' },
+      h('form', { class: 'stack', onsubmit: (e) => { e.preventDefault(); flowScreen(p, kind, { provider: p.id, email: email.value.trim(), name: name.value.trim() || undefined }); } },
+        h('p', {}, t('oauth.ms.lead')), field(t('wiz.email'), email), field(t('wiz.name'), name, t('wiz.name.h')),
+        h('div', { class: 'inline' }, backB, h('button', { type: 'submit', class: 'btn primary' }, icon('shield', 18), t('oauth.ms.go')))),
+      h('aside', { class: 'wiz-help' }, h('h3', {}, t('oauth.ms.help')), h('ol', {}, help.map((s) => h('li', {}, s))),
+        p.help_url ? h('a', { href: p.help_url, target: '_blank', rel: 'noopener noreferrer' }, t('wiz.help.link')) : null,
+        h('p', { class: 'field-h' }, t('oauth.safe')))));
+    email.focus();
+  };
 
   const creds = (p) => {
+    if (p.oauth_only) return oauthOnly(p);
     const other = p.id === 'other';
     const f = { name: h('input', { type: 'text', class: 'inp', autocomplete: 'name' }), email: h('input', { type: 'email', class: 'inp', required: true, autocomplete: 'email', placeholder: 'ad@example.com' }),
       password: h('input', { type: 'password', class: 'inp', required: true, autocomplete: 'off' }) };
@@ -225,7 +300,12 @@ cmd.openWizard = async ({ first } = {}) => {
         other ? field(t('wiz.username'), user, t('wiz.username.h')) : null,
         S.session.demo ? h('p', { class: 'note' }, icon('info', 16), t('wiz.demo')) : null,
         err,
-        h('div', { class: 'inline' }, h('button', { type: 'button', class: 'btn', onclick: pickProvider }, t('back')), go)),
+        h('div', { class: 'inline' }, h('button', { type: 'button', class: 'btn', onclick: pickProvider }, t('back')), go),
+        // Google ile giriş ikincil seçenektir; yalnız kullanılabilirken görünür. Değilse nedeni kısaca yazılır, uygulama şifresi yolu durur.
+        p.oauth === 'google' && oa?.google && oa.google.reason !== 'demo' ? (oa.google.available
+          ? h('div', { class: 'oa-alt' }, h('span', { class: 'field-h' }, t('oauth.g.or')), h('button', { type: 'button', class: 'btn', id: 'oa-google', onclick: () => { if (f.email.reportValidity()) flowScreen(p, 'google', { email: f.email.value.trim(), name: f.name.value.trim() || undefined }); } }, icon('shield', 18), t('oauth.g.go')))
+          : h('p', { class: 'field-h oa-gnote' }, t('oauth.g.off'), ' ', t(`oauth.why.${['no_client_id', 'not_loopback'].includes(oa.google.reason) ? oa.google.reason : 'unknown'}`), ' ',
+            oa.google.reason === 'no_client_id' ? h('button', { type: 'button', class: 'linkb', onclick: toSettings }, t('oauth.need.go')) : null)) : null),
       h('aside', { class: 'wiz-help' }, h('h3', {}, t(other ? 'wiz.help.other' : 'wiz.help', { name: p.name })),
         gmail ? h('p', { class: 'note warn' }, icon('shield', 16), h('span', {}, t('wiz.gmail.2fa'))) : null,
         h('ol', {}, help.map((s) => h('li', {}, s))),

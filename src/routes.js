@@ -48,6 +48,13 @@ export const routes = [
     return { ok: true };
   }],
 
+  // OAuth ile giriş (v0.3). Akış bellekte tutulur; sonucu arayüz /api/oauth/flows/:id ile yoklar.
+  ['GET', '/api/oauth/status', ({ app, loopbackBase }) => app.oauth.status(loopbackBase)],
+  ['POST', '/api/oauth/microsoft/start', async ({ app, json }) => app.oauth.microsoftStart(await json())],
+  ['POST', '/api/oauth/google/start', async ({ app, json, loopbackBase }) => app.oauth.googleStart(await json(), loopbackBase)],
+  ['GET', '/api/oauth/flows/:id', ({ app, params }) => app.oauth.flowStatus(params.id)],
+  ['DELETE', '/api/oauth/flows/:id', ({ app, params }) => app.oauth.cancel(params.id)],
+
   ['GET', '/api/folders', ({ app }) => listFolders(app)],
   ['POST', '/api/folders/:id/older', async ({ app, params, json }) => {
     const f = app.db.prepare('SELECT * FROM folders WHERE id = ?').get(int(params.id, 'id'));
