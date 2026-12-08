@@ -130,7 +130,7 @@ async fn oturum_acilis_anahtari_cerez_ve_cikis() {
 async fn giris_deneme_siniri_eszamanli_isteklerde_asilmaz() {
     let dir = tmp("sinir");
     let (app, srv) = start(&dir).await;
-    kumru_core::settings::set_password_hash(&app.db(), &kumru_core::secret::hash_password("dogru-parola-123")).expect("parola");
+    kumru_core::settings::set_password_hash(&app.db(), &kumru_core::secret::hash_password("dogru-parola-123"), true).expect("parola");
     let srv = Arc::new(srv);
     let mut tasks = Vec::new();
     for _ in 0..20 {

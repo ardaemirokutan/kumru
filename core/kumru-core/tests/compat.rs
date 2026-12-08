@@ -68,7 +68,7 @@ fn rust_fixture_uretir() {
     let c = app.db();
     let body = serde_json::json!({ "ai_provider": "openai", "ai_base_url": "https://ai.example.com/v1", "ai_api_key": "rust-uydurma-anahtar-çğış", "undo_send_seconds": 33 });
     settings::patch(&app, &c, body.as_object().expect("nesne")).expect("ayar");
-    settings::set_password_hash(&c, &secret::hash_password("rust-parola-123")).expect("parola");
+    settings::set_password_hash(&c, &secret::hash_password("rust-parola-123"), true).expect("parola");
     drop(c);
     app.close();
     assert!(dir.join("kumru.db").is_file() && dir.join("key").is_file());

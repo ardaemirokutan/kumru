@@ -73,7 +73,7 @@ async fn main() {
         if pw.chars().count() < 10 {
             die("Parola en az 10 karakter olmalı.");
         }
-        if set_password_hash(&app.db(), &hash_password(pw)).is_err() {
+        if set_password_hash(&app.db(), &hash_password(pw), true).is_err() {
             die("Parola kaydedilemedi.");
         }
         eprintln!("Parola kaydedildi.");
@@ -83,7 +83,7 @@ async fn main() {
     // Demo bellekte çalıştığı için --set-password kalıcı olmaz; barındırılan demo parolasını ortamdan alır.
     if let (true, Ok(pw)) = (demo, std::env::var("KUMRU_DEMO_PASSWORD")) {
         if !pw.is_empty() {
-            let _ = set_password_hash(&app.db(), &hash_password(&pw));
+            let _ = set_password_hash(&app.db(), &hash_password(&pw), false);
         }
     }
     let local = is_loopback_host(&host);
