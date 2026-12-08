@@ -14,10 +14,13 @@ final class Shell: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
         super.init()
         webView.navigationDelegate = self
         webView.uiDelegate = self
+        // GEÇİCİ TANI (tur 2 deneme 9): "-kumruTaniSade" ile bu dört görünüm ayarı atlanır.
+        if !ProcessInfo.processInfo.arguments.contains("-kumruTaniSade") {
         webView.scrollView.contentInsetAdjustmentBehavior = .never // güvenli alan boşluklarını sayfanın CSS'i verir
         webView.scrollView.bounces = false                         // uygulama kabuğu lastik gibi esnemesin; listeler kendi içinde kayar
         webView.isOpaque = false
         webView.backgroundColor = .systemBackground                // sayfa gelene kadar beyaz parlama olmasın
+        }
 
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in

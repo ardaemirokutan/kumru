@@ -65,6 +65,7 @@ jobs:
           xcrun simctl bootstatus "$UDID" -b
 
       - name: Simülatör için derle
+        id: derle
         run: |
           xcodebuild build-for-testing -project ios/Kumru.xcodeproj -scheme Kumru -sdk iphonesimulator \
             -destination "id=$UDID" -derivedDataPath "$RUNNER_TEMP/dd" > "$CIKTI/derleme.log" 2>&1 \
@@ -92,6 +93,8 @@ jobs:
           test -s "$CIKTI/ekran/1-gelen-kutusu.png"
 
       - name: "Gerçek kip (Release, demo yok) simülatörde: ilk açılışta hesap sihirbazı"
+        # Demo sınamaları düşse de ölçülsün (iş yine kırmızı kalır): tek denemede daha çok bilgi.
+        if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
         env:
           TEST_RUNNER_EKRAN_KLASORU: ${{ runner.temp }}/cikti/ekran
         run: |
@@ -111,6 +114,7 @@ jobs:
           exit "$SONUC"
 
       - name: Gerçek cihaz hedefi için derleme denetimi (imzasız, Release)
+        if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
         run: |
           xcodebuild build -project ios/Kumru.xcodeproj -scheme Kumru -configuration Release -sdk iphoneos -destination "generic/platform=iOS" \
             -derivedDataPath "$RUNNER_TEMP/dd-cihaz" CODE_SIGNING_ALLOWED=NO > "$CIKTI/cihaz-derleme.log" 2>&1 \

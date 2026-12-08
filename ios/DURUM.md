@@ -4,7 +4,7 @@ Oturum kesilirse buradan devam edilir. Dal: `ios-kabuk` (yalnız bu dala itilir;
 
 ## Tur 2: gerçek motor (kumru-core, demo kipi)
 
-- **CI denemesi (bu tur):** 8 / 12 (itildi, sonuç bekleniyor; TANI denemesi, kırmızı beklenir)
+- **CI denemesi (bu tur):** 9 / 12 (itildi, sonuç bekleniyor; TANI denemesi, kırmızı beklenir)
 - **Deneme 1** (https://github.com/ardaemirokutan/kumru/actions/runs/48057647118, 84fbac2): KIRMIZI, 6/8 sınama geçti.
   Görülenler: kumru-core + gömülü SQLite iki iOS hedefine derlendi (`core/` değişmeden), bağlandı
   (`KUMRU_RUST_LIBS = -framework CoreFoundation -liconv -lSystem -lc -lm`), macOS'ta `cargo test` geçti; simülatörde
@@ -58,6 +58,18 @@ Oturum kesilirse buradan devam edilir. Dal: `ios-kabuk` (yalnız bu dala itilir;
 - **Deneme 8 (tanı):** `KumruKlavyeTaniUITests` iki kipi (küçült / küçültme + kaydırmayı sıfırda tut) üç dokunuş
   hedefiyle (başlık, Konu, gövde) dener; `KUMRU-TANI` satırları ve `tani-*.png` görüntüleri karar için. Geçici:
   karardan sonra sınıf ve `-kumruTestKlavyePin` anahtarı silinecek.
+- **Deneme 8 sonucu** (https://github.com/ardaemirokutan/kumru/actions/runs/48119055339, 091bff2; ilk koşuda koşucu
+  atanmadı, aynı çalışma yeniden başlatıldı): çökme İKİ KİPTE DE var (küçült ve sabitle), yani klavye düzeni
+  yaklaşımından bağımsız. Başlığa dokunuş çökertmiyor; Konu ve gövdeye dokunuş çökertiyor (4 rapor, aynı yığın).
+  Deneme 3'teki "çalıştı" yanıltıcıydı: sayfa kaymış olduğundan o dokunuş bir metin alanına denk gelmemişti.
+  Sonuç: tetikleyen, klavye açıkken (Kime odakta) BAŞKA bir metin alanına dokunmak. Sabitleme kipi atıldı.
+  `app.state` dokunuştan 2 sn sonra hâlâ "çalışıyor" diyor (bayat); ölüm `wait(for: .notRunning)` ile ölçülmeli.
+- **Deneme 9 (tanı + birleştirme):** `origin/main` birleştirildi (tam motor: kumru-mail, rustls + ring),
+  `kumru-ffi/Cargo.lock` yenilendi (yerelde Linux'ta `cargo test --locked` geçti). Tanı sınamaları tek değişken
+  değiştirir: A kabuğun görünüm ayarları olmadan, B İngilizce klavye, C öğe dokunuşu, D aynı alana dokunuş,
+  E klavye kapalıyken odak, F araç çubuğundaki "sonraki alan", G arama kutusu odaktayken liste satırına dokunuş.
+  Gerçek kip ve cihaz derleme adımları demo sınamaları düşse de koşar (iş kırmızı kalır). Bakılacaklar:
+  `KUMRU-TANI ... SONUÇ=`, ring'in iki iOS hedefinde derlenmesi, `13-gercek-kip-sihirbaz.png`.
 - **Bilinen not:** yerel `main`'de itilmemiş `kumru-mail` commit'leri vardı; bu dal onları yayımlamamak için
   `origin/main` ile birleştirildi. `kumru-core` ileride `kumru-mail`'e (TLS) bağlanınca `kumru-ffi/Cargo.lock`
   yenilenmeli ve TLS sandığının iOS derlemesi bu hatta görülmeli.

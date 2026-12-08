@@ -47,17 +47,7 @@ final class WebViewController: UIViewController {
             webView.topAnchor.constraint(equalTo: view.topAnchor),
             webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            // GEÇİCİ TANI (tur 2 deneme 8): "-kumruTestKlavyePin" ile görünüm küçülmez, kaydırma sıfırda tutulur.
-            webView.bottomAnchor.constraint(equalTo: pin ? view.bottomAnchor : view.keyboardLayoutGuide.topAnchor),
+            webView.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
         ])
-        if pin { webView.scrollView.delegate = self }
-    }
-
-    private let pin = ProcessInfo.processInfo.arguments.contains("-kumruTestKlavyePin")
-}
-
-extension WebViewController: UIScrollViewDelegate {
-    func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        if scrollView.contentOffset != .zero { scrollView.contentOffset = .zero }
     }
 }
