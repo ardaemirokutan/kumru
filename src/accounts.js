@@ -1,7 +1,7 @@
 // Hesap ekleme / sınama / silme.
 import { PROVIDERS, providerById } from './providers.js';
 import { HttpError } from './http-error.js';
-import { encrypt } from './secret.js';
+import { encrypt, decrypt } from './secret.js';
 import { tx } from './db.js';
 import { deleteMessages } from './store.js';
 import { testConnection, isLoopbackHost } from './imap.js';
@@ -46,16 +46,18 @@ const view = (a, app) => ({
 });
 export const listAccounts = (app) => app.db.prepare('SELECT * FROM accounts ORDER BY id').all().map((a) => view(a, app));
 
+const probe = (app, c) => (app.opts.testConnection || testConnection)(c); // testler sahte sınama verir
+
 export async function testAccount(app, body) {
   const c = resolveConfig(body);
   if (app.demo) return { ok: true, imap: { ok: true }, smtp: { ok: true }, is_gmail: false, demo: true };
-  return testConnection(c);
+  return probe(app, c);
 }
 
 export async function addAccount(app, body) {
   const c = resolveConfig(body);
   if (app.db.prepare('SELECT 1 FROM accounts WHERE lower(email) = lower(?)').get(c.email)) throw new HttpError(409, 'account_exists', 'Bu adres zaten ekli');
-  const t = app.demo ? { ok: true, is_gmail: false } : await testConnection(c);
+  const t = app.demo ? { ok: true, is_gmail: false } : await probe(app, c);
   if (!t.ok) throw new HttpError(422, 'connection_failed', (t.imap.ok ? t.smtp : t.imap).message, { imap: t.imap, smtp: t.smtp });
   const id = insertAccount(app, c, t.is_gmail);
   if (app.demo) for (const [path, role] of DEMO_FOLDERS) app.db.prepare('INSERT INTO folders (account_id, path, name, role) VALUES (?,?,?,?)').run(id, path, path, role);
@@ -70,14 +72,53 @@ export function insertAccount(app, c, isGmail = false) {
     c.username, encrypt(app.key, c.password), c.signature || '', isGmail ? 1 : 0, Date.now()).lastInsertRowid);
 }
 
-export function updateAccount(app, id, body) {
+/**
+ * name / signature doğrudan; password, username, imap, smtp (bağlantı bilgisi) önce sınanır, başarılıysa saklanır ve bağlantı
+ * yeniden kurulur; başarısızsa hiçbir şey değişmez. Yerel postalar, kurallar, ertelemeler yerinde kalır. Şifre hiçbir yanıtta dönmez.
+ */
+export async function updateAccount(app, id, body) {
   const a = app.db.prepare('SELECT * FROM accounts WHERE id = ?').get(Number(id));
   if (!a) throw new HttpError(404, 'not_found', 'hesap yok');
-  for (const k of Object.keys(body || {})) if (!['name', 'signature'].includes(k)) throw new HttpError(400, 'bad_request', `değiştirilemeyen alan: ${k}`);
+  const b = body || {};
+  for (const k of Object.keys(b)) if (!['name', 'signature', 'password', 'username', 'imap', 'smtp'].includes(k)) throw new HttpError(400, 'bad_request', `değiştirilemeyen alan: ${k}`);
   for (const k of ['name', 'signature']) {
-    if (body[k] == null) continue;
-    if (typeof body[k] !== 'string' || body[k].length > 5000 || (k === 'name' && /[\r\n]/.test(body[k]))) throw new HttpError(400, 'bad_request', `${k} geçersiz`);
-    app.db.prepare(`UPDATE accounts SET ${k} = ? WHERE id = ?`).run(body[k], a.id); // k sabit listeden
+    if (b[k] != null && (typeof b[k] !== 'string' || b[k].length > 5000 || (k === 'name' && /[\r\n]/.test(b[k])))) throw new HttpError(400, 'bad_request', `${k} geçersiz`);
+  }
+  const conn = {};
+  if (b.password !== undefined) {
+    if (typeof b.password !== 'string' || !b.password || b.password.length > 1000) throw new HttpError(400, 'bad_request', 'Şifre gerekli');
+    conn.password = a.provider === 'gmail' ? b.password.replace(/\s+/g, '') : b.password;
+  }
+  if (b.username !== undefined) {
+    if (typeof b.username !== 'string' || !b.username.trim() || b.username.length > 320 || /[\r\n]/.test(b.username)) throw new HttpError(400, 'bad_request', 'username geçersiz');
+    conn.username = b.username.trim();
+  }
+  for (const [k, label] of [['imap', 'IMAP'], ['smtp', 'SMTP']]) {
+    if (b[k] === undefined) continue;
+    if (a.provider !== 'other') throw new HttpError(400, 'bad_request', 'Sunucu ayarı yalnız "Diğer" sağlayıcılı hesapta değiştirilebilir');
+    const v = server(b[k], label);
+    Object.assign(conn, { [`${k}_host`]: v.host, [`${k}_port`]: v.port, [`${k}_security`]: v.security });
+  }
+  let isGmail = a.is_gmail;
+  if (Object.keys(conn).length) {
+    const next = { ...a, ...conn, password: conn.password ?? decrypt(app.key, a.secret_enc) };
+    if (!app.demo) {
+      const t = await probe(app, next);
+      if (!t.ok) throw new HttpError(422, 'connection_failed', (t.imap.ok ? t.smtp : t.imap).message, { imap: t.imap, smtp: t.smtp });
+      isGmail = t.is_gmail ? 1 : 0;
+    }
+  }
+  tx(app.db, () => {
+    const set = (col, v) => app.db.prepare(`UPDATE accounts SET ${col} = ? WHERE id = ?`).run(v, a.id); // sütun adı sabit listeden
+    for (const k of ['name', 'signature']) if (b[k] != null) set(k, b[k]);
+    for (const [k, v] of Object.entries(conn)) if (k === 'password') set('secret_enc', encrypt(app.key, v)); else set(k, v);
+    if (Object.keys(conn).length) set('is_gmail', isGmail);
+  });
+  // Yeni bilgilerle bağlantı baştan kurulur (kimlik hatasında bekleyen 15 dakikalık yeniden deneme beklenmez).
+  if (Object.keys(conn).length && !app.demo && !app.opts.backend) {
+    const old = app.backends.get(a.id);
+    if (old) { await old.stop(); app.backends.delete(a.id); }
+    app.backend(a.id).start();
   }
   app.emit('accounts', {});
   return view(app.db.prepare('SELECT * FROM accounts WHERE id = ?').get(a.id), app);

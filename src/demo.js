@@ -4,11 +4,25 @@ import MailComposer from 'nodemailer/lib/mail-composer';
 import { insertAccount } from './accounts.js';
 import { ingest } from './store.js';
 import { saveDraft, queueSend } from './outbox.js';
+import { onNewInboxMessage } from './mail.js';
+import { HttpError } from './http-error.js';
 
 export const demoBackend = {
   start() {}, async stop() {}, async syncAll() {}, async loadOlder() { return 0; },
   async setFlags() {}, async move() { return new Map(); }, async createFolder(name) { return name; },
-  async send() { return { rejected: [] }; }, async appendSent() { return null; }, // null: kopya yerelde "Gönderilenler"e yazılır
+  async send() { return { rejected: [] }; }, async appendSent() { return null; },
+  // Uzak ek taklidi: parça adı "demo:<bayt>"; içerik üretilir ve sahte gecikmeyle parça parça "indirilir".
+  delayMs: 250,
+  async fetchPart(folder, uid, part, onProgress) {
+    const size = Number(String(part).split(':')[1]) || 1024, chunks = [];
+    for (let i = 1; i <= 8; i++) {
+      await new Promise((r) => setTimeout(r, demoBackend.delayMs));
+      const n = i === 8 ? size - Math.floor(size / 8) * 7 : Math.floor(size / 8);
+      chunks.push(Buffer.alloc(n, 'kumru demo dosyasi '));
+      onProgress?.(Math.min(size, Math.floor(size / 8) * i));
+    }
+    return Buffer.concat(chunks);
+  }, // null: kopya yerelde "Gönderilenler"e yazılır
 };
 
 // 1x1 saydam PNG; demo modunda görsel vekili de ağa çıkmak yerine bunu döner.
@@ -163,6 +177,10 @@ export async function seedDemo(app, now = Date.now()) {
     { k: 'davet', a: 2, h: 20, seen: 1, from: selin, s: 'Davet: Ürün yol haritası toplantısı', t: 'Merhaba,\n\nYol haritasını birlikte gözden geçirelim. Takvim daveti ekte.\n\nSelin',
       att: [{ filename: 'davet.ics', content: ICS, contentType: 'text/calendar; method=REQUEST' }] },
   ];
+  // Uzak (henüz indirilmemiş) büyük ek örneği: indirme akışı demo'da da denenebilsin. Yeni posta eklenmez (ek sayısı değişmesin);
+  // var olan bir ek "uzak" yapılır.
+  db.prepare("UPDATE attachments SET content = NULL, part = 'demo:2400000', size = 2400000 WHERE filename = 'Q4-rapor-taslak.xlsx'").run();
+  demoBackend.delayMs = app.opts.demoDelayMs ?? 250;
   for (const m of EXTRA) {
     const accountId = ids[m.a - 1];
     db.prepare("INSERT INTO contacts (email, screen) VALUES (?, 'accepted') ON CONFLICT(email) DO NOTHING").run(m.from.address);
@@ -176,4 +194,29 @@ export async function seedDemo(app, now = Date.now()) {
   db.prepare('INSERT INTO saved_searches (name, query, created_at) VALUES (?,?,?)').run('Okunmamış önemliler', 'category:important is:unread', t0);
   saveDraft(app, null, { account_id: ids[0], to: [{ name: 'Elif Kaya', email: 'elif@example.net' }], subject: 'Hediye fikri', text: 'Elif için ortak hediye alalım mı? Aklımda bir kulaklık var' });
   queueSend(app, { account_id: ids[1], to: ['burak@sirket.example.com'], subject: 'Haftalık durum özeti', text: 'Burak selam,\n\nBu haftanın özeti ekteki gibi. Pazartesi konuşalım.\n\nDeniz', send_at: now + 18 * 3600e3 });
+}
+
+/** POST /api/demo/event (yalnız demo): arayüz testleri için olay üretir. type: 'new_mail' | 'reminder'. */
+let demoSeq = 0;
+export async function demoEvent(app, { type, thread_id } = {}) {
+  const db = app.db;
+  if (type === 'new_mail') {
+    const f = db.prepare("SELECT id, account_id FROM folders WHERE role = 'inbox' ORDER BY id LIMIT 1").get();
+    const raw = await new MailComposer({ from: elif, to: [ME], subject: `Yeni posta (demo ${++demoSeq})`, text: 'Bu posta demo tetiğiyle şimdi geldi. Akşam müsait misin?',
+      messageId: `<demo-olay-${Date.now()}-${demoSeq}@example.com>`, date: new Date(Date.now() - 1000) }).compile().build();
+    const id = await ingest(app, { accountId: f.account_id, folderId: f.id, raw });
+    await onNewInboxMessage(app, id, { live: true }); // gerçek yeni postayla aynı yol: new_mail olayı buradan çıkar
+    const t = db.prepare('SELECT thread_id FROM messages WHERE id = ?').get(id).thread_id;
+    app.emit('mail', { thread_ids: [t] });
+    return { ok: true, message_id: id, thread_id: t };
+  }
+  if (type === 'reminder') {
+    const t = thread_id != null ? db.prepare('SELECT id FROM threads WHERE id = ?').get(Number(thread_id))?.id
+      : db.prepare("SELECT m.thread_id AS id FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'sent' ORDER BY m.date DESC LIMIT 1").get()?.id;
+    if (!t) throw new HttpError(404, 'not_found', 'konuşma yok');
+    db.prepare('UPDATE threads SET reminded_at = ? WHERE id = ?').run(Date.now(), t);
+    app.emit('reminder', { thread_ids: [t] });
+    return { ok: true, thread_id: t };
+  }
+  throw new HttpError(400, 'bad_request', "type 'new_mail' ya da 'reminder' olmalı");
 }

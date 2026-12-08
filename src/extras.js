@@ -3,7 +3,8 @@
 import MailComposer from 'nodemailer/lib/mail-composer';
 import { HttpError } from './http-error.js';
 import { parseListUnsubscribe } from './unsubscribe.js';
-import { applyAction, muteThreads, screenerDecide, MAX_IDS } from './mail.js';
+import { applyAction, muteThreads, screenerDecide, unblockSender, MAX_IDS } from './mail.js';
+import { demoEvent } from './demo.js';
 import { download } from './routes.js';
 import { pageSize } from './search.js';
 
@@ -146,7 +147,7 @@ export const extraRoutes = [
   ['POST', '/api/senders/block', async ({ app, json }) => {
     const b = await json();
     if (typeof b.blocked !== 'boolean') throw new HttpError(400, 'bad_request', 'blocked true/false olmalı');
-    return screenerDecide(app, { email: email(b.email), decision: b.blocked ? 'block' : 'pending' });
+    return b.blocked ? screenerDecide(app, { email: email(b.email), decision: 'block' }) : unblockSender(app, email(b.email));
   }],
   ['GET', '/api/reminders', ({ app }) => ({ reminders: app.db.prepare('SELECT id, account_id, subject, due_at, created_at FROM reminders ORDER BY due_at').all().map((r) => ({ ...r })) })],
   ['DELETE', '/api/reminders/:id', ({ app, params }) => { app.db.prepare('DELETE FROM reminders WHERE id = ?').run(int(params.id, 'id')); return { ok: true }; }],
@@ -156,6 +157,11 @@ export const extraRoutes = [
     for (const t of ids) app.db.prepare('UPDATE threads SET reminded_at = NULL WHERE id = ?').run(int(t, 'thread_id'));
     app.emit('mail', { thread_ids: ids.map(Number) });
     return { ok: true };
+  }],
+  // Yalnız --demo kipinde: arayüz testleri ve tanıtım için olay tetiği. Demo dışında uç yokmuş gibi 404 döner.
+  ['POST', '/api/demo/event', async ({ app, json }) => {
+    if (!app.demo) throw new HttpError(404, 'not_found', 'Böyle bir uç nokta yok');
+    return demoEvent(app, await json());
   }],
   ...crud('/api/templates', 'templates', 'templates', [['name', 100, true], ['subject', 300, false], ['text', 20000, false]]),
   ...crud('/api/searches', 'saved_searches', 'searches', [['name', 100, true], ['query', 500, true]]),

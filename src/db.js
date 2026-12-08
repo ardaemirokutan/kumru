@@ -92,6 +92,8 @@ export const MIGRATIONS = [
     const set = db.prepare('UPDATE messages SET otp = ? WHERE id = ?');
     for (const m of db.prepare('SELECT id, subject, text FROM messages').all()) { const c = detectCode(m.subject, m.text); if (c) set.run(c, m.id); }
   },
+  // 2 (v0.2): engellenen göndericinin önceki screener durumu (engel kalkınca geri dönülür).
+  (db) => { db.exec('ALTER TABLE contacts ADD COLUMN screen_before TEXT'); },
 ];
 
 export function migrate(db) {

@@ -219,7 +219,7 @@ export async function loadAttachment(app, id) {
     loading.set(a.id, (async () => {
       const folder = app.db.prepare('SELECT * FROM folders WHERE id = ?').get(a.folder_id);
       const backend = app.backend(a.account_id);
-      if (a.uid == null || !backend.fetchPart) throw new HttpError(409, 'attachment_unavailable', 'Ek şu an indirilemiyor (posta taşınmış olabilir); eşitlemeden sonra yeniden deneyin');
+      if ((a.uid == null && !app.demo) || !backend.fetchPart) throw new HttpError(409, 'attachment_unavailable', 'Ek şu an indirilemiyor (posta taşınmış olabilir); eşitlemeden sonra yeniden deneyin');
       let last = 0;
       app.emit('attachment', { id: a.id, state: 'downloading', received: 0, size: a.size });
       try {
@@ -307,12 +307,22 @@ export function screenerDecide(app, { email, decision }) {
       return;
     }
     const screen = decision === 'accept' ? 'accepted' : 'blocked';
+    const cur = app.db.prepare('SELECT screen FROM contacts WHERE email = ?').get(e)?.screen ?? null;
     app.db.prepare('INSERT INTO contacts (email, screen) VALUES (?, ?) ON CONFLICT(email) DO UPDATE SET screen = excluded.screen').run(e, screen);
+    // Engellerken önceki durum saklanır (zaten engelliyse ezilmez): engel kalkınca gönderici oraya döner.
+    if (screen === 'blocked' && cur !== 'blocked') app.db.prepare('UPDATE contacts SET screen_before = ? WHERE email = ?').run(cur, e);
     // Karar göndericinin bütün postalarına uygulanır; böylece kabul de ret de sonradan değiştirilebilir.
     app.db.prepare('UPDATE messages SET screen = ? WHERE from_email = ?').run(decision === 'accept' ? null : 'blocked', e);
   });
   app.emit('mail', {});
   return { ok: true };
+}
+
+/** Engeli kaldır: gönderici engellenmeden önceki durumuna döner (kabul edilmişse kabul edilmiş; değilse yeniden değerlendirilir). */
+export function unblockSender(app, email) {
+  const c = app.db.prepare('SELECT screen, screen_before FROM contacts WHERE email = ?').get(String(email).toLowerCase());
+  if (c?.screen !== 'blocked') return { ok: true };
+  return screenerDecide(app, { email, decision: c.screen_before === 'accepted' ? 'accept' : 'pending' });
 }
 
 export function setSenderImages(app, { email, show_images }) {

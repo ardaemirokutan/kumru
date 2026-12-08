@@ -1,6 +1,6 @@
 {
   "name": "kumru",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Yapay zekâ destekli, kendi makinende çalışan e-posta istemcisi",
   "license": "MIT",
   "type": "module",

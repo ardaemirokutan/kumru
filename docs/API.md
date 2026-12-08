@@ -13,6 +13,8 @@ Yeni uçlar
 - `GET /api/reminders`, `DELETE /api/reminders/:id`, `POST /api/threads/remind/dismiss` - "yanıt gelmezse hatırlat" (§17.6)
 - `GET /api/messages/:id/eml` - postayı .eml olarak indir (§17.7)
 - `PATCH /api/rules/:id`, `PUT /api/rules/order` - kural düzenleme ve sıralama (§14)
+- `PATCH /api/accounts/:id` artık `password`, `username`, `imap`, `smtp` de kabul eder (sınayarak; §4)
+- `POST /api/demo/event` - yalnız demo kipinde olay tetiği (§17.8)
 - `POST /api/ai/today`, `POST /api/ai/rewrite`, `POST /api/ai/translate` (§13)
 
 Yeni SSE olayları (§3): `new_mail` (bildirim), `unread` (okunmamış sayacı), `reminder`, `attachment` (tembel ek indirme ilerlemesi). `sync` olayına `status` alanı eklendi.
@@ -82,7 +84,7 @@ Tarayıcı açılamayan ortamlar (`--no-open`, uzak sunucu): kullanıcı termina
 
 ### `GET /api/session` (çerez istemez)
 ```json
-{"authenticated": true, "password_login": false, "demo": true, "version": "0.1.0"}
+{"authenticated": true, "password_login": false, "demo": true, "version": "0.2.0"}
 ```
 
 ### `POST /api/login` (çerez istemez)
@@ -179,7 +181,10 @@ Her hesap nesnesi ayrıca `status` taşır; hesap satırında gösterin, `sync` 
 `error` yoksa `null`, hiç eşitlenmediyse `last_sync` `null`. Demo'da her zaman `connected`. Kumru hesap başına **tek** IMAP bağlantısı kullanır.
 
 ### `GET /api/accounts` → `{"accounts": [<hesap>, ...]}`
-### `PATCH /api/accounts/:id` - yalnız `name` ve `signature` → `{"account": <hesap>}`
+### `PATCH /api/accounts/:id` → `{"account": <hesap>}`
+- `name`, `signature`: doğrudan değişir.
+- **Bağlantı bilgisi (v0.2):** `password` (yeni uygulama şifresi), `username`, ve yalnız `provider: "other"` hesaplarda `imap` / `smtp` (`{"host", "port", "security"}`). Verilen alanlar var olan ayarlarla birleştirilip **önce sınanır**; başarılıysa saklanır (şifre diskte şifreli) ve bağlantı hemen yeniden kurulur (`status` → `syncing` → `connected`). Başarısızsa hiçbir şey değişmez ve `422 connection_failed` döner (gövdede `imap` ve `smtp`, `POST /api/accounts` ile aynı biçim). Şifre verilmeden yalnız sunucu ayarı değişirse kayıtlı şifreyle sınanır. Yerel postalar, kurallar, ertelemeler, taslaklar yerinde kalır: `status.state: "auth_error"` iken arayüz hesabı sildirmek yerine "Şifreyi güncelle" kutusuyla `{"password": "..."}` göndermelidir. Şifre hiçbir yanıtta dönmez. Diğer alanlar (`email`, `provider`) değiştirilemez (`400`).
+
 İmza düz metindir; yazma penceresi açılırken arayüz gövdeye ekler (bkz. §8 `prefill.signature`).
 ### `DELETE /api/accounts/:id` - hesabı ve yerel postalarını siler (sunucudaki postalara dokunmaz) → `{"ok": true}`
 ### `POST /api/accounts/:id/sync` - şimdi eşitle → `{"ok": true}` (sonuç `sync` olayıyla)
@@ -674,7 +679,7 @@ Hepsi oturum çerezi ister; değiştirici istekler `Origin` denetiminden geçer 
 
 ### 17.3 Sessize al, gönderen engelle
 - `POST /api/threads/mute` - İstek: `{"thread_ids": [20], "muted": true}` (`muted` varsayılan `true`) → `{"ok": true, "undo_token": "..." | null}`. Konuşmanın gelen kutusundaki postaları arşivlenir (`undo_token` bu arşivlemeyi geri alır) ve konuşmaya sonradan gelen postalar gelen kutusuna düşmeden arşivlenir, bildirim üretmez. Konuşma `box=archive` / `box=all` ve aramada görünür; `thread.muted: true`. Sesi açmak: `{"thread_ids": [20], "muted": false}` (arşivdeki postalar geri taşınmaz).
-- `POST /api/senders/block` - İstek: `{"email": "rahatsiz@example.org", "blocked": true}` → `{"ok": true}`. Screener'ın "reddet" kararıyla aynıdır (§11) ve screener kapalıyken de çalışır: göndericinin şimdiki ve gelecekteki postaları gelen kutusuna, `box=all` listesine ve aramaya girmez (silinmez). `blocked: false` engeli kaldırır (screener açıksa ve gönderici tanınmıyorsa "Onay bekleyenler"e düşer). Engellenenler: `GET /api/screener` → `blocked`. Postadaki `sender_status: "blocked"` ile düğme durumu belirlenir.
+- `POST /api/senders/block` - İstek: `{"email": "rahatsiz@example.org", "blocked": true}` → `{"ok": true}`. Screener'ın "reddet" kararıyla aynıdır (§11) ve screener kapalıyken de çalışır: göndericinin şimdiki ve gelecekteki postaları gelen kutusuna, `box=all` listesine ve aramaya girmez (silinmez). `blocked: false` engeli kaldırır ve göndericiyi **engellenmeden önceki durumuna** döndürür: önceden kabul edilmişse kabul edilmiş kalır (postaları gelen kutusuna döner); tanınmıyorsa yeniden değerlendirilir (screener açıksa "Onay bekleyenler"e düşer). "Geri al" için aynı adresle `blocked: false` göndermek yeterlidir; ayrıca `POST /api/screener` çağırmayın. Engellenenler: `GET /api/screener` → `blocked`. Postadaki `sender_status: "blocked"` ile düğme durumu belirlenir.
 
 ### 17.4 Hazır yanıtlar (şablonlar)
 - `GET /api/templates` → `{"templates": [{"id": 1, "name": "Teşekkür", "subject": "", "text": "Merhaba,\n\nBilgi için teşekkürler...", "created_at": 1796585290683}]}`
@@ -699,6 +704,13 @@ Süre dolunca: konuşmaya karşı taraftan posta geldiyse hatırlatma sessizce s
 
 ### 17.7 Postayı .eml olarak indir
 `GET /api/messages/:id/eml` (adres posta nesnesindeki `eml_url`). Her zaman `Content-Disposition: attachment; filename="<konu>.eml"`, `Content-Type: application/octet-stream`, `nosniff`; `<a href download>` yeterlidir. Kaynak posta sunucusundan o anda alınır (ham hali, tüm ekleriyle); alınamazsa `502 eml_unavailable`. Demo'da ve sunucuda karşılığı henüz olmayan postalarda saklanan alanlardan yeniden kurulmuş bir kopya döner (`X-Kumru-Reconstructed: yes` başlığıyla). **Yazdır** için sunucu ucu yoktur: arayüz postayı kendi yazdırma görünümünde (`text` ya da sandbox'lı `html_view`) `window.print()` ile basar.
+
+### 17.8 Demo tetikleri (yalnız `--demo`)
+`POST /api/demo/event` - arayüz testleri ve tanıtım için olay üretir. **Demo dışında uç yoktur: `404 not_found`.**
+- `{"type": "new_mail"}` → `{"ok": true, "message_id": 70, "thread_id": 58}`. Gelen kutusuna gerçek yolla yeni, okunmamış, Önemli bir posta ekler; `new_mail`, `mail` ve `unread` olayları yayılır.
+- `{"type": "reminder"}` ya da `{"type": "reminder", "thread_id": 20}` → `{"ok": true, "thread_id": 20}`. Konuşmayı (verilmezse en son gönderilen postanın konuşmasını) "yanıt gelmedi" durumuna getirir; `reminder` olayı yayılır, konuşma gelen kutusunun başına gelir.
+
+Demo'da ayrıca bir ek uzak gelir (`Q4-rapor-taslak.xlsx`, `state: "remote"`, 2,4 MB): `GET /api/attachments/:id` yaklaşık 2 saniyelik sahte gecikmeyle `attachment` ilerleme olayları yayıp içeriği döndürür.
 
 ## 16. Hızlı deneme (curl)
 
