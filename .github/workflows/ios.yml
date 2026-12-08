@@ -79,7 +79,7 @@ jobs:
             -destination "id=$UDID" -derivedDataPath "$RUNNER_TEMP/dd" -resultBundlePath "$CIKTI/sonuc.xcresult" \
             -skip-testing:KumruUITests/KumruGercekKipUITests > "$CIKTI/sinama.log" 2>&1 \
             && SONUC=0 || SONUC=$?
-          grep -E "KUMRU-SINAMA|Test Case .*(passed|failed)|error: |Executed [0-9]+ tests" "$CIKTI/sinama.log" | cut -c1-600 || true
+          grep -E "KUMRU-SINAMA|KUMRU-TANI|Test Case .*(passed|failed)|error: |Executed [0-9]+ tests" "$CIKTI/sinama.log" | cut -c1-600 || true
           ls -l "$CIKTI/ekran"
           exit "$SONUC"
 

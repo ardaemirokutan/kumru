@@ -4,7 +4,7 @@ Oturum kesilirse buradan devam edilir. Dal: `ios-kabuk` (yalnız bu dala itilir;
 
 ## Tur 2: gerçek motor (kumru-core, demo kipi)
 
-- **CI denemesi (bu tur):** 7 / 12 (itildi, sonuç bekleniyor)
+- **CI denemesi (bu tur):** 8 / 12 (itildi, sonuç bekleniyor; TANI denemesi, kırmızı beklenir)
 - **Deneme 1** (https://github.com/ardaemirokutan/kumru/actions/runs/48057647118, 84fbac2): KIRMIZI, 6/8 sınama geçti.
   Görülenler: kumru-core + gömülü SQLite iki iOS hedefine derlendi (`core/` değişmeden), bağlandı
   (`KUMRU_RUST_LIBS = -framework CoreFoundation -liconv -lSystem -lc -lm`), macOS'ta `cargo test` geçti; simülatörde
@@ -51,6 +51,13 @@ Oturum kesilirse buradan devam edilir. Dal: `ios-kabuk` (yalnız bu dala itilir;
   `keyboardLayoutGuide.topAnchor`'a bağlı; SwiftUI bütün güvenli alanları yok sayıyor). Dış bağlantı dönüşü:
   Safari sonlandırılır, sonra `app.activate()` (deneme 4'te bu biçimde geçmişti), katı doğrulama.
   Çökme sürerse sıradaki seçenek: görünümü hiç küçültmemek + WKWebView kaydırmasını sıfırda tutmak (deneme 3 kipi).
+- **Deneme 7** (https://github.com/ardaemirokutan/kumru/actions/runs/48113789051, f7554c5): KIRMIZI, demo 7/8.
+  Dış bağlantı sınaması katı hâliyle GEÇTİ (Safari sonlandır + öne al). Yazma: düzen doğru (görüntü), ama gövdeye
+  dokunuşta AYNI çökme (aynı yığın). Demek ki SwiftUI değil: küçültme UIKit'teyken de oluyor. ÇIKMAZ: "küçültmeyi
+  SwiftUI yerine UIKit yapsın" çözüm değil, tekrarlama.
+- **Deneme 8 (tanı):** `KumruKlavyeTaniUITests` iki kipi (küçült / küçültme + kaydırmayı sıfırda tut) üç dokunuş
+  hedefiyle (başlık, Konu, gövde) dener; `KUMRU-TANI` satırları ve `tani-*.png` görüntüleri karar için. Geçici:
+  karardan sonra sınıf ve `-kumruTestKlavyePin` anahtarı silinecek.
 - **Bilinen not:** yerel `main`'de itilmemiş `kumru-mail` commit'leri vardı; bu dal onları yayımlamamak için
   `origin/main` ile birleştirildi. `kumru-core` ileride `kumru-mail`'e (TLS) bağlanınca `kumru-ffi/Cargo.lock`
   yenilenmeli ve TLS sandığının iOS derlemesi bu hatta görülmeli.
