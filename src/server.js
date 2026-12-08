@@ -14,6 +14,7 @@ import { isLoopbackHost } from './imap.js';
 import { routes } from './routes.js';
 import { aiRoutes } from './ai/index.js';
 import { extraRoutes } from './extras.js';
+import { GOOGLE_CALLBACK } from './oauth.js';
 
 export const VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const COOKIE = 'kumru_session';
@@ -49,6 +50,24 @@ export function createServer(app, { host = '127.0.0.1', port = 7878, allowedHost
     if (allowedHosts.some((a) => a.toLowerCase() === name || a.toLowerCase() === String(h).toLowerCase())) return true;
     return !loopback && net.isIP(name.replace(/^\[|\]$/g, '')) !== 0; // ağa açık kipte IP ile erişim (rebinding alan adı ister)
   }
+
+  // Google OAuth yalnız bu makineden açılmış arayüzde sunulur: istek loopback soketinden, loopback Host adıyla ve vekilsiz gelmiş
+  // olmalı. Dönen değer yönlendirme adresinin köküdür ve İSTEKTEN DEĞİL sunucunun kendi dinlediği adresten kurulur.
+  function loopbackBase(req) {
+    const h = req.headers;
+    if (!isLoopbackHost(hostname(h.host)) || !isLoopbackHost(String(req.socket.remoteAddress || '').replace(/^::ffff:/i, ''))) return null;
+    if (h['x-forwarded-for'] || h['x-forwarded-host'] || h['x-forwarded-proto'] || h.forwarded || h['cf-connecting-ip']) return null;
+    const a = server.address();
+    if (!a) return null;
+    if (a.address === '::1') return `http://[::1]:${a.port}`;
+    if (net.isIPv4(a.address) && isLoopbackHost(a.address)) return `http://${a.address}:${a.port}`;
+    return a.address === '0.0.0.0' || a.address === '::' ? `http://127.0.0.1:${a.port}` : null;
+  }
+  // Google'dan dönüş sayfası: sabit metin (istekten hiçbir şey yansıtılmaz), betik yok.
+  const callbackPage = (ok) => `<!doctype html><html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Kumru</title>
+<body style="font: 16px system-ui, sans-serif; max-width: 32rem; margin: 15vh auto; padding: 0 1rem"><h1 style="font-size: 1.3rem">${ok ? 'Giriş tamamlandı' : 'Giriş tamamlanamadı'}</h1>
+<p>${ok ? 'Bu sekmeyi kapatıp Kumru\'ya dönebilirsiniz.' : 'Bağlantı geçersiz, süresi dolmuş ya da giriş reddedilmiş. Kumru\'ya dönün; ayrıntı orada yazar, gerekirse girişi yeniden başlatın.'}</p>
+<p lang="en" style="color: #666">${ok ? 'Sign-in complete. You can close this tab and return to Kumru.' : 'Sign-in could not be completed. Return to Kumru for details and start again if needed.'}</p></body></html>`;
 
   const sign = (exp) => crypto.createHmac('sha256', app.cookieKey).update(`session:${exp}`).digest('base64url');
   function authed(req) {
@@ -123,6 +142,13 @@ export function createServer(app, { host = '127.0.0.1', port = 7878, allowedHost
     const origin = `${proto}://${req.headers.host}`;
 
     if (p === '/img' && req.method === 'GET') return serveImage(res, url.searchParams);
+    // Google OAuth geri çağırması: tarayıcı Google'dan yönlendirilerek gelir (çerez SameSite=Strict olduğu için gelmez, Origin denetimi
+    // de uygulanamaz). Yetki: yalnız loopback + tek kullanımlık, kısa ömürlü state (oauth.js) + PKCE.
+    if (p === GOOGLE_CALLBACK && req.method === 'GET') {
+      if (!loopbackBase(req)) return fail(res, 403, 'loopback_only', 'Bu adres yalnız bu bilgisayardan açılabilir');
+      const ok = await app.oauth.googleCallback(url.searchParams);
+      return send(res, ok ? 200 : 400, callbackPage(ok), { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'", 'X-Frame-Options': 'DENY' });
+    }
     if (!p.startsWith('/api/')) {
       if (req.method !== 'GET' && req.method !== 'HEAD') return fail(res, 405, 'method_not_allowed', 'yalnız GET');
       return serveStatic(req, res, p);
@@ -177,7 +203,7 @@ export function createServer(app, { host = '127.0.0.1', port = 7878, allowedHost
       pathMatched = true;
       if (r.method !== req.method) continue;
       const params = Object.fromEntries(r.names.map((n, i) => [n, decodeURIComponent(m[i + 1])]));
-      const ctx = { app, req, params, query: url.searchParams, origin, json, raw: (limit) => readBody(req, limit) };
+      const ctx = { app, req, params, query: url.searchParams, origin, json, loopbackBase: loopbackBase(req), raw: (limit) => readBody(req, limit) };
       const out = await r.fn(ctx);
       if (out && out.__raw) return send(res, out.status || 200, out.body, out.headers);
       return send(res, 200, out ?? { ok: true });
