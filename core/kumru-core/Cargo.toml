@@ -21,7 +21,7 @@ fancy-regex = "0.21.0"
 getrandom = "0.4.4"
 hmac = "0.13.0"
 http-body-util = "0.1.5"
-hyper = { version = "1.13.1", default-features = false, features = ["server", "http1"] }
+hyper = { version = "1.13.1", default-features = false, features = ["server", "client", "http1"] }
 hyper-util = { version = "0.1.21", default-features = false, features = ["tokio"] }
 regex = "1.13.2"
 rusqlite = { version = "0.43.0", default-features = false }

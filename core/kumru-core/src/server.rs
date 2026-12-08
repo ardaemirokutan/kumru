@@ -22,7 +22,7 @@ const COOKIE: &str = "kumru_session";
 const SESSION_MS: i64 = 30 * 24 * 3600 * 1000;
 // Arayüz sayfasının CSP'si. E-posta iframe'i (srcdoc) bunu devralır; satır içi stil o yüzden açık.
 pub const APP_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
-const GOOGLE_CALLBACK: &str = "/oauth/google/callback";
+use crate::oauth::GOOGLE_CALLBACK;
 
 pub struct ServerOptions {
     pub host: String,
@@ -228,11 +228,18 @@ fn header<'a>(req: &'a Request<Incoming>, k: &str) -> &'a str {
     req.headers().get(k).and_then(|v| v.to_str().ok()).unwrap_or("")
 }
 
-// Google'dan dönüş sayfası: sabit metin (istekten hiçbir şey yansıtılmaz), betik yok. Aşama 1'de akış başlatılamadığı için hep başarısız.
-const CALLBACK_FAILED: &str = r#"<!doctype html><html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Kumru</title>
-<body style="font: 16px system-ui, sans-serif; max-width: 32rem; margin: 15vh auto; padding: 0 1rem"><h1 style="font-size: 1.3rem">Giriş tamamlanamadı</h1>
-<p>Bağlantı geçersiz, süresi dolmuş ya da giriş reddedilmiş. Kumru'ya dönün; ayrıntı orada yazar, gerekirse girişi yeniden başlatın.</p>
-<p lang="en" style="color: #666">Sign-in could not be completed. Return to Kumru for details and start again if needed.</p></body></html>"#;
+// Google'dan dönüş sayfası: sabit metin (istekten hiçbir şey yansıtılmaz), betik yok.
+fn callback_page(ok: bool) -> String {
+    let (h, p, en) = if ok {
+        ("Giriş tamamlandı", "Bu sekmeyi kapatıp Kumru'ya dönebilirsiniz.", "Sign-in complete. You can close this tab and return to Kumru.")
+    } else {
+        ("Giriş tamamlanamadı", "Bağlantı geçersiz, süresi dolmuş ya da giriş reddedilmiş. Kumru'ya dönün; ayrıntı orada yazar, gerekirse girişi yeniden başlatın.", "Sign-in could not be completed. Return to Kumru for details and start again if needed.")
+    };
+    format!(r#"<!doctype html><html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Kumru</title>
+<body style="font: 16px system-ui, sans-serif; max-width: 32rem; margin: 15vh auto; padding: 0 1rem"><h1 style="font-size: 1.3rem">{h}</h1>
+<p>{p}</p>
+<p lang="en" style="color: #666">{en}</p></body></html>"#)
+}
 
 async fn handle(st: Arc<State>, remote: SocketAddr, req: Request<Incoming>) -> Resp {
     let (method, path) = (req.method().as_str().to_string(), req.uri().path().to_string());
@@ -260,12 +267,15 @@ async fn handle_inner(st: &Arc<State>, remote: SocketAddr, req: Request<Incoming
     if p == "/img" && get {
         return Ok(st.serve_image(&query));
     }
-    // Google OAuth geri çağırması: yetki yalnız loopback + tek kullanımlık state (aşama 2) ile.
+    // Google OAuth geri çağırması: tarayıcı Google'dan yönlendirilerek gelir (çerez ve Origin denetimi uygulanamaz).
+    // Yetki: yalnız loopback + tek kullanımlık, kısa ömürlü state + PKCE (oauth.rs).
     if p == GOOGLE_CALLBACK && get {
         if st.loopback_base(&req, remote).is_none() {
             return Err(err(403, "loopback_only", "Bu adres yalnız bu bilgisayardan açılabilir"));
         }
-        return Ok(send(400, CALLBACK_FAILED.as_bytes().to_vec(), &[("content-type", "text/html; charset=utf-8"), ("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'"), ("x-frame-options", "DENY")]));
+        // Yanıt önbelleğe alınmaz (send: cache-control no-store): tek kullanımlık state'li adres geçmişten yeniden sunulmasın.
+        let ok = crate::oauth::google_callback(&st.app, &query).await;
+        return Ok(send(if ok { 200 } else { 400 }, callback_page(ok).into_bytes(), &[("content-type", "text/html; charset=utf-8"), ("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'"), ("x-frame-options", "DENY")]));
     }
     if !p.starts_with("/api/") {
         if !get && method != "HEAD" {

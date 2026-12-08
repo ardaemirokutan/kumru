@@ -106,28 +106,6 @@ fn download(filename: &str, body: Vec<u8>) -> Reply {
     ] }
 }
 
-// ---- OAuth (aşama 1: yalnız durum; akışlar ağ ister) ----
-fn oauth_availability(app: &App, st: &Obj, kind: &str, loopback: bool) -> J {
-    let has_client = !gs(st, if kind == "google" { "oauth_google_client_id" } else { "oauth_microsoft_client_id" }).is_empty();
-    let reason = if app.demo { Some("demo") } else if !has_client { Some("no_client_id") } else if kind == "google" && !loopback { Some("not_loopback") } else { None };
-    let message = reason.map(|r| match r {
-        "demo" => "Demo kipinde hesap eklenmez.",
-        "no_client_id" => "İstemci kimliği girilmemiş. Ayarlar > OAuth bölümüne kendi istemci kimliğinizi kaydedin.",
-        _ => "Google ile giriş yalnız Kumru bu bilgisayarda (127.0.0.1 / localhost) açıkken yapılabilir. Ağdan ya da alan adıyla açılmış Kumru'da uygulama şifresi kullanın.",
-    });
-    json!({ "available": reason.is_none(), "reason": reason, "message": message, "flow": if kind == "google" { "redirect" } else { "device_code" },
-        "providers": if kind == "google" { json!(["gmail"]) } else { json!(["outlook", "microsoft365"]) }, "setup": SEED["oauth_setup"][kind] })
-}
-fn oauth_start(app: &App, db: &Connection, kind: &str, loopback: bool) -> Res<Reply> {
-    let a = oauth_availability(app, &settings::get(app, db)?, kind, loopback);
-    if !truthy(&a["available"]) {
-        let mut e = err(409, "oauth_unavailable", a["message"].as_str().unwrap_or(""));
-        e.extra = json!({ "reason": a["reason"] }).as_object().cloned().map(Box::new);
-        return Err(e);
-    }
-    Err(not_implemented("OAuth ile giriş akışı"))
-}
-
 pub async fn handle(app: &Arc<App>, rq: &Req<'_>) -> Res<Reply> {
     let mut path_matched = false;
     let mut found = None;
@@ -194,6 +172,15 @@ pub async fn handle(app: &Arc<App>, rq: &Req<'_>) -> Res<Reply> {
                 None => json!({ "loaded": 0 }),
             }
         }
+        // OAuth uçları veritabanı kilidini kendileri alır: kilit tutan sync_route'a girmez.
+        ("GET", "/api/oauth/status") => {
+            let lb = rq.loopback_base.is_some();
+            json!({ "microsoft": crate::oauth::availability(app, "microsoft", lb), "google": crate::oauth::availability(app, "google", lb) })
+        }
+        ("POST", "/api/oauth/google/start") => crate::oauth::google_start(app, &json()?, rq.loopback_base.as_deref())?,
+        ("DELETE", "/api/oauth/flows/:id") => crate::oauth::cancel(app, p0)?,
+        ("POST", "/api/oauth/microsoft/start") => crate::oauth::microsoft_start(app, &json()?).await?,
+        ("GET", "/api/oauth/flows/:id") => crate::oauth::flow_status(app, p0).await?,
         ("POST", "/api/actions") => mail::apply_action(app, &json()?, &LOUD).await?,
         ("POST", "/api/undo") => mail::undo(app, &js_str(g(&json()?, "token"))).await?,
         ("POST", "/api/threads/mute") => mail::mute_threads(app, &json()?).await?,
@@ -230,26 +217,13 @@ pub async fn handle(app: &Arc<App>, rq: &Req<'_>) -> Res<Reply> {
         }
         _ => {
             let db = app.db();
-            return sync_route(app, &db, rq, pat, &p).map(|r| match r {
-                Out::J(v) => Reply::Json(v),
-                Out::R(r) => r,
-            });
+            return sync_route(app, &db, rq, pat, &p).map(Reply::Json);
         }
     };
     Ok(Reply::Json(v))
 }
 
-enum Out {
-    J(J),
-    R(Reply),
-}
-impl From<J> for Out {
-    fn from(v: J) -> Self {
-        Out::J(v)
-    }
-}
-
-fn sync_route(app: &Arc<App>, db: &Connection, rq: &Req, pat: &str, p: &[String]) -> Res<Out> {
+fn sync_route(app: &Arc<App>, db: &Connection, rq: &Req, pat: &str, p: &[String]) -> Res<J> {
     let json = || -> Res<Obj> {
         if rq.body.is_empty() {
             return Ok(Obj::new());
@@ -279,15 +253,6 @@ fn sync_route(app: &Arc<App>, db: &Connection, rq: &Req, pat: &str, p: &[String]
 
         ("GET", "/api/accounts") => json!({ "accounts": accounts::list_accounts(app, db)? }),
 
-
-        ("GET", "/api/oauth/status") => {
-            let (st, lb) = (settings::get(app, db)?, rq.loopback_base.is_some());
-            json!({ "microsoft": oauth_availability(app, &st, "microsoft", lb), "google": oauth_availability(app, &st, "google", lb) })
-        }
-        ("POST", "/api/oauth/microsoft/start") => return oauth_start(app, db, "microsoft", true).map(Out::R),
-        ("POST", "/api/oauth/google/start") => return oauth_start(app, db, "google", rq.loopback_base.is_some()).map(Out::R),
-        // Akış başlatılamadığı için (yukarıdaki 501) bellekte akış da olamaz.
-        (_, "/api/oauth/flows/:id") => return Err(err(404, "not_found", "Böyle bir giriş akışı yok ya da süresi çoktan doldu")),
 
         ("GET", "/api/folders") => store::list_folders(db)?,
 
@@ -416,5 +381,5 @@ fn sync_route(app: &Arc<App>, db: &Connection, rq: &Req, pat: &str, p: &[String]
         ("POST", "/api/ai/rule") => ai::rule_from_text(app, db, &json()?)?,
         _ => return Err(err(404, "not_found", "Böyle bir uç nokta yok")),
     };
-    Ok(Out::J(v))
+    Ok(v)
 }

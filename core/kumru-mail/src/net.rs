@@ -82,3 +82,14 @@ pub(crate) async fn tls<S: AsyncRead + AsyncWrite + Unpin + Send + Debug + 'stat
     })?;
     Ok(Box::new(stream))
 }
+
+/// Genel amaçlı TLS akışı (çekirdeğin HTTP istemcisi için): aynı kök sertifikalar ve aynı sağlayıcı. Sertifika her zaman doğrulanır.
+pub trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T {}
+
+/// Kurulmuş TCP bağlantısının üstünde TLS el sıkışması yapar; `host` sertifikada doğrulanan addır.
+pub async fn tls_connect(host: &str, s: TcpStream) -> Result<Box<dyn Stream>> {
+    let name = ServerName::try_from(host.to_string()).map_err(|e| MailError::new(ErrorKind::InvalidInput, e.to_string()))?;
+    let stream = TlsConnector::from(tls_config()).connect(name, s).await.map_err(|e| MailError::new(ErrorKind::Tls, e.to_string()))?;
+    Ok(Box::new(stream))
+}

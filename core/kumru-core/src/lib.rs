@@ -11,6 +11,7 @@ pub mod db;
 pub mod demo;
 pub mod extras;
 pub mod html;
+pub mod http;
 pub mod ics;
 pub mod mail;
 pub mod mask;

@@ -7,7 +7,11 @@
 - [x] 2. Hesaplar + eşitleme (`backend.rs`, `mail.rs`, `accounts.rs`, `extras.rs`): GreenMail'de uçtan uca yeşil.
 - [x] 3. Gönderim (`outbox.rs` + `mime.rs`): gerçek SMTP, kısmi ret, Gönderilenler (Gmail'de APPEND yok), kapanışta bekleme.
 - [x] 4. Kabul: `core/greenmail-test.sh` (HTTP API üzerinden 12 senaryo) ve `node core/tools/cross.mjs` (Node->Rust->Node, Rust->Node->Rust) yeşil.
-- [ ] 5. OAuth akışları + XOAUTH2 (şu an: OAuth hesabı `reauth_required` durumuna düşer; `start` uçları 501).
+- [x] 5. OAuth akışları + XOAUTH2 (`oauth.rs`, `http.rs`): Microsoft cihaz kodu, Google loopback + PKCE, tek uçuş yenileme,
+  bayat yenileme koruması, terk edilen akışlar, `no-store` geri çağırma. Testler `tests/oauth.rs` (9; Node `oauth.test.js` karşılığı,
+  ağ yok: `AppOptions.fetch` / `probe` / `no_backends`). Devralınan yarım işte bulunan hata: `/api/oauth/status`, Google `start` ve
+  akış iptali, veritabanı kilidini tutan `sync_route` içinde yeniden kilit alıyordu (kilitlenme); kilitsiz bölüme taşındı.
+  Sınanmayan: arka ucun XOAUTH2 ile gerçek IMAP'e bağlanması (taklit IMAP sunucusu yok; kumru-mail birim testi + kod incelemesi).
 - [ ] 6. Gerçek AI sağlayıcıları (501).
 - [ ] 7. Görsel vekili indirme, tek tık abonelikten çıkma (501).
 

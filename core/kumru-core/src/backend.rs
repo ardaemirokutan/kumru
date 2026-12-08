@@ -184,6 +184,9 @@ impl Backend {
     }
 
     pub fn start(self: &Arc<Self>, app: &Arc<App>) {
+        if app.opts.no_backends {
+            return;
+        }
         self.stopped.store(false, Ordering::SeqCst);
         let (me, app) = (self.clone(), app.clone());
         let old = self.task.lock().expect("kilit").replace(tokio::spawn(async move { me.run(app).await }));

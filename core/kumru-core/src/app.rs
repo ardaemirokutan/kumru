@@ -9,6 +9,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use tokio::sync::broadcast;
 
+pub type Probe = Arc<dyn Fn(&Obj, &kumru_mail::Auth) -> J + Send + Sync>;
+
 #[derive(Default, Clone)]
 pub struct AppOptions {
     /// None: her şey bellekte (demo/test).
@@ -23,6 +25,14 @@ pub struct AppOptions {
     pub retry_ms: Option<u64>,
     /// IDLE yenileme aralığı (varsayılan 9 dk). GreenMail bayrak değişikliğini yalnız IDLE yenilenirken bildirir: test kısaltır.
     pub idle_ms: Option<u64>,
+    /// Dışa giden HTTP'nin yerine geçen taklit (testler: ağa çıkmadan OAuth/AI/görsel yanıtı verir). Node'daki `opts.fetch`.
+    pub fetch: Option<crate::http::Fetch>,
+    /// Saat taklidi (OAuth süre sınamaları).
+    pub now: Option<Arc<dyn Fn() -> i64 + Send + Sync>>,
+    /// Bağlantı sınaması taklidi (testler): (ayarlar, kimlik) -> {ok, imap, smtp, is_gmail}. Node'daki `opts.testConnection`.
+    pub probe: Option<Probe>,
+    /// Arka uçlar başlatılmaz (testler: taklit sınamayla eklenen hesap gerçek posta sunucusuna bağlanmaya kalkmasın). Node'daki `opts.backend`.
+    pub no_backends: bool,
 }
 
 /// Geri alma kaydı: işlemden önceki posta durumu.
@@ -154,6 +164,9 @@ impl App {
             return None;
         }
         Some(self.backends.lock().expect("kilit").entry(account_id).or_insert_with(|| Backend::new(account_id)).clone())
+    }
+    pub fn now(&self) -> i64 {
+        self.opts.now.as_ref().map(|f| f()).unwrap_or_else(now_ms)
     }
     pub fn is_closed(&self) -> bool {
         self.closed.load(Ordering::SeqCst)

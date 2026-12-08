@@ -72,11 +72,21 @@ fn by_id(db: &Connection, id: i64) -> Res<Option<Obj>> {
     row(db, "SELECT * FROM accounts WHERE id = ?", [id])
 }
 
-/// Bağlantı sınaması (IMAP girişi + SMTP girişi). c: hesap satırı biçiminde ayarlar + "password". -> (yanıt, başarılı mı, gmail mi)
-async fn probe(c: &Obj) -> Res<(J, bool, bool)> {
-    let cfg = account_config(c, kumru_mail::Auth::Password(gs(c, "password").to_string())).map_err(|e| bad(e.message))?;
-    let t = kumru_mail::test_connection(&cfg).await;
-    Ok((json!({ "ok": t.ok(), "imap": result_json(&t.imap), "smtp": result_json(&t.smtp), "is_gmail": t.is_gmail }), t.ok(), t.is_gmail))
+/// Bağlantı sınaması (IMAP girişi + SMTP girişi). c: hesap satırı biçiminde ayarlar. -> (yanıt, başarılı mı, gmail mi)
+pub async fn probe(app: &App, c: &Obj, auth: kumru_mail::Auth) -> Res<(J, bool, bool)> {
+    let j = match &app.opts.probe {
+        Some(f) => f(c, &auth),
+        None => {
+            let cfg = account_config(c, auth).map_err(|e| bad(e.message))?;
+            let t = kumru_mail::test_connection(&cfg).await;
+            json!({ "ok": t.ok(), "imap": result_json(&t.imap), "smtp": result_json(&t.smtp), "is_gmail": t.is_gmail })
+        }
+    };
+    let (ok, gmail) = (truthy(&j["ok"]), truthy(&j["is_gmail"]));
+    Ok((j, ok, gmail))
+}
+fn password_of(c: &Obj) -> kumru_mail::Auth {
+    kumru_mail::Auth::Password(gs(c, "password").to_string())
 }
 fn connection_failed(t: &J) -> HttpError {
     let bad = if truthy(&t["imap"]["ok"]) { &t["smtp"] } else { &t["imap"] };
@@ -90,7 +100,7 @@ pub async fn test_account(app: &Arc<App>, body: &Obj) -> Res<J> {
     if app.demo {
         return Ok(json!({ "ok": true, "imap": { "ok": true }, "smtp": { "ok": true }, "is_gmail": false, "demo": true }));
     }
-    Ok(probe(&c).await?.0)
+    Ok(probe(app, &c, password_of(&c)).await?.0)
 }
 
 pub fn insert_account(app: &App, db: &Connection, c: &Obj, is_gmail: bool) -> Res<i64> {
@@ -108,7 +118,7 @@ pub async fn add_account(app: &Arc<App>, body: &Obj) -> Res<J> {
     dup(&app.db())?;
     let mut is_gmail = false;
     if !app.demo {
-        let (t, ok, gmail) = probe(&c).await?;
+        let (t, ok, gmail) = probe(app, &c, password_of(&c)).await?;
         if !ok {
             return Err(connection_failed(&t));
         }
@@ -187,7 +197,7 @@ pub async fn update_account(app: &Arc<App>, id: &str, b: &Obj) -> Res<J> {
         let mut next = a.clone();
         next.extend(conn.clone());
         next.insert("password".into(), json!(pw));
-        let (t, ok, gmail) = probe(&next).await?;
+        let (t, ok, gmail) = probe(app, &next, password_of(&next)).await?;
         if !ok {
             return Err(connection_failed(&t));
         }
