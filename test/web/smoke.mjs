@@ -1542,6 +1542,21 @@ try {
     await sw.waitFor({ state: 'detached' });
     await mp.locator('#toasts .toast-act').tap();
     await sw.waitFor();
+    // Aramada arşiv satırı listeden kaldırmaz: kaydırılan satır yerine döner, ekran dışında kalmaz.
+    await mp.evaluate(() => { location.hash = `#/inbox?q=${encodeURIComponent('askıya')}`; });
+    const sq = rowBySubject(mp, 'Hesabınız askıya');
+    await sq.waitFor();
+    await sq.evaluate((el) => {
+      const r = el.getBoundingClientRect(), y = r.top + r.height / 2;
+      const fire = (type, x) => { const t = new Touch({ identifier: 1, target: el, clientX: x, clientY: y }); el.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: type === 'touchend' ? [] : [t], changedTouches: [t] })); };
+      fire('touchstart', 320); fire('touchmove', 290); fire('touchmove', 180); fire('touchmove', 120); fire('touchend', 120);
+    });
+    await mp.locator('#toasts .toast-act').waitFor();
+    assert.equal(await sq.locator('.row-main').evaluate((el) => el.style.transform), '', 'aramada kaydırılan satır ekran dışında kaldı');
+    await mp.locator('#toasts .toast-act').tap();
+    await mp.locator('#toasts .toast-act').waitFor({ state: 'detached' });
+    await mp.evaluate(() => { location.hash = '#/inbox'; });
+    await sq.waitFor();
     await rowBySubject(mp, 'Q4 raporu').locator('.row-main').tap();
     await mp.locator('.t-dock').waitFor();
     await mp.locator('.t-bar .back').tap();

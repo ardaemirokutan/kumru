@@ -428,6 +428,8 @@ function swipe(li, main, th) {
     main.style.transform = go && left ? 'translateX(-105%)' : '';
     if (!(go && left)) { li.classList.remove('armed'); setTimeout(() => { if (!main.style.transform) delete li.dataset.sw; }, 320); }
     if (go) { if (left) cmd.act('archive', [th.id]); else cmd.snoozeMenu(li, [th.id]); }
+    // Arşiv satırı bu görünümden kaldırmadıysa (ör. aramada) satır ekran dışında kalmasın: renderRows aynı düğümü yeniden kullanır.
+    if (go && left && S.threads.some((x) => x.id === th.id)) { main.style.transform = ''; li.classList.remove('armed'); delete li.dataset.sw; }
   });
   li.addEventListener('touchcancel', () => { main.style.transition = ''; main.style.transform = ''; li.classList.remove('armed'); delete li.dataset.sw; on = null; });
 }

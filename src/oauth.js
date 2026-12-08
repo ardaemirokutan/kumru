@@ -88,6 +88,9 @@ export function createOAuth(app) {
     const kind = providerById(a.provider)?.oauth, c = kind && client(kind);
     if (!c) throw reauthError('Bu hesabın OAuth istemci kimliği ayarlardan silinmiş. Kimliği yeniden girin ya da hesaba yeniden giriş yapın.');
     const r = await post(ENDPOINTS[kind].token, { grant_type: 'refresh_token', refresh_token: decrypt(app.key, a.secret_enc), ...c });
+    // Bu sırada yeniden giriş yapıldıysa (secret_enc değişti) eski yanıt ne saklanır ne uygulanır: ret de başarı da yeni anahtarı ezmez.
+    // inflight'taki kendi sözümüzü beklemek döngü olurdu; önbellekte yoksa yeni anahtarla doğrudan yenilenir.
+    if (app.db.prepare('SELECT secret_enc FROM accounts WHERE id = ?').get(accountId)?.secret_enc !== a.secret_enc) return tokens.get(accountId)?.token ?? refresh(accountId);
     if (!r.ok || !r.data.access_token) {
       if (r.status >= 500 || r.status === 429 || r.data.error === 'temporarily_unavailable') throw netError(); // geçici: sonra yeniden denenir
       // invalid_grant vb.: anahtar iptal edilmiş, süresi dolmuş (Microsoft 90 gün, Google test kipinde 7 gün) ya da istemci değişmiş.
@@ -95,8 +98,6 @@ export function createOAuth(app) {
       app.log(`oauth yenileme reddedildi (hesap ${accountId}): ${errCode(r.data.error)}`);
       throw reauthError();
     }
-    // Bu sırada yeniden giriş yapıldıysa (secret_enc değişti) eski yanıt ne saklanır ne kullanılır.
-    if (app.db.prepare('SELECT secret_enc FROM accounts WHERE id = ?').get(accountId)?.secret_enc !== a.secret_enc) return accessToken(accountId);
     // Microsoft her yenilemede yeni bir yenileme anahtarı verir; eskisinin yerine o saklanır.
     if (typeof r.data.refresh_token === 'string' && r.data.refresh_token) app.db.prepare('UPDATE accounts SET secret_enc = ? WHERE id = ?').run(encrypt(app.key, r.data.refresh_token), accountId);
     return remember(accountId, r.data);
@@ -129,7 +130,10 @@ export function createOAuth(app) {
   }
 
   function newFlow(kind, fields) {
-    for (const [id, f] of flows) if (now() > f.exp + GOOGLE_FLOW_MS) { flows.delete(id); if (f.oauthState) byState.delete(f.oauthState); }
+    for (const [id, f] of flows) {
+      if (f.state === 'pending' && now() >= f.exp) end(f, 'expired'); // terk edilmiş (yoklanmamış) akış sınıra sayılmaz
+      if (now() > f.exp + GOOGLE_FLOW_MS) { flows.delete(id); if (f.oauthState) byState.delete(f.oauthState); }
+    }
     if ([...flows.values()].filter((f) => f.state === 'pending').length >= MAX_FLOWS) throw new HttpError(429, 'too_many_flows', 'Çok fazla bekleyen giriş var; birkaç dakika sonra yeniden deneyin');
     const flow = { id: rand(), kind, state: 'pending', error: null, account_id: null, busy: null, ...fields };
     flows.set(flow.id, flow);
@@ -235,7 +239,9 @@ export function createOAuth(app) {
     byState.set(oauthState, flow);
     const u = new URL(ENDPOINTS.google.auth);
     u.search = new URLSearchParams({ client_id: c.client_id, redirect_uri: flow.redirect_uri, response_type: 'code', scope: ENDPOINTS.google.scope, state: oauthState,
-      code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', login_hint: t.email }).toString();
+      code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', login_hint: t.email,
+      // Daha önce izin verilmiş hesapta Google yenileme anahtarını yalnız açık onayla yeniden verir (web-server belgesi: access_type, prompt).
+      access_type: 'offline', prompt: 'consent' }).toString();
     return { flow_id: flow.id, state: 'pending', auth_url: u.toString(), expires_in: GOOGLE_FLOW_MS / 1000, email: t.email };
   }
 

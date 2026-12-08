@@ -12,7 +12,7 @@ import { insertAccount, listAccounts } from '../../src/accounts.js';
 import { imapOptions, smtpOptions } from '../../src/imap.js';
 import { ENDPOINTS } from '../../src/oauth.js';
 import { openDb, MIGRATIONS, migrate } from '../../src/db.js';
-import { decrypt } from '../../src/secret.js';
+import { decrypt, encrypt } from '../../src/secret.js';
 import { FakeImapServer } from './fake-imap.js';
 import { makeApp, serve } from './helpers.js';
 
@@ -427,5 +427,57 @@ test('IMAP arka ucu: OAuth hesabı erişim anahtarıyla bağlanır, kopunca yeni
   assert.deepEqual(subjects(), ['Duran posta', 'Yeni posta']);
   assert.equal(auths.at(-1).accessToken, 'AT-yeniden');
   assert.equal(app.db.prepare('SELECT COUNT(*) n FROM accounts').get().n, 1);
+  await s.close();
+});
+
+test('Google: daha önce izin verilmiş hesap: istek çevrimdışı erişim + açık onay ister, yenileme anahtarı yine gelir; geri çağırma önbelleğe alınmaz', async () => {
+  // Google bu hesap için izni hatırlıyor: yenileme anahtarını yalnız açık onay (prompt=consent) istenirse yeniden verir.
+  const c = clock();
+  let auth = null;
+  const fetch = fakeFetch(() => [200, { access_token: 'GAT', expires_in: 3599,
+    ...(auth?.get('access_type') === 'offline' && auth?.get('prompt') === 'consent' ? { refresh_token: 'GRT-yeni' } : {}) }]);
+  const { app } = await makeApp({ fetch, now: c.now, testConnection: probeOk() });
+  const s = await serve(app);
+  await s.req('PATCH', '/api/settings', { oauth_google_client_id: 'g-istemci' });
+  const start = (await s.post('/api/oauth/google/start', { email: 'tekrar@example.com' })).json;
+  auth = new URL(start.auth_url).searchParams;
+  assert.deepEqual([auth.get('access_type'), auth.get('prompt')], ['offline', 'consent']);
+  const r = await fetch_(`${s.base}/oauth/google/callback?${new URLSearchParams({ state: auth.get('state'), code: 'K' })}`);
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get('cache-control'), 'no-store', 'kod ve state taşıyan yanıt önbelleğe alınmaz');
+  const done = (await s.get(`/api/oauth/flows/${start.flow_id}`)).json;
+  assert.deepEqual([done.state, done.error], ['done', null]);
+  await s.close();
+});
+
+test('anahtar yenileme yarışı: eski istek, yeniden girişten SONRA invalid_grant dönerse yeni anahtar silinmez, hesap ölü sayılmaz', async () => {
+  let release = null;
+  const fetch = fakeFetch(async (url, params) => {
+    if (params.refresh_token === 'RT-eski') { await new Promise((r) => { release = r; }); return [400, { error: 'invalid_grant' }]; }
+    return [200, { access_token: 'AT-yeni', expires_in: 3600 }];
+  });
+  const app = await createApp({ quiet: true, fetch, now: clock().now });
+  app.settings.patch({ oauth_microsoft_client_id: 'ms-istemci' });
+  const id = insertAccount(app, { ...OAUTH_ACC, password: 'RT-eski' });
+  const stale = app.oauth.accessToken(id);
+  await until(() => release);
+  // Bu sırada yeniden giriş tamamlandı (finish() gibi): yeni yenileme anahtarı yazıldı.
+  app.db.prepare('UPDATE accounts SET secret_enc = ? WHERE id = ?').run(encrypt(app.key, 'RT-yeni'), id);
+  release();
+  assert.equal(await stale, 'AT-yeni', 'eski isteğin reddi yeni kimlik bilgisine uygulanmaz');
+  assert.equal(await app.oauth.accessToken(id), 'AT-yeni');
+  assert.equal(decrypt(app.key, app.db.prepare('SELECT secret_enc FROM accounts WHERE id = ?').get(id).secret_enc), 'RT-yeni');
+  await app.close();
+});
+
+test('terk edilen akışlar: süresi geçen bekleyen akış sınıra sayılmaz, "expired" olur', async () => {
+  const { s, c } = await msApp(() => DEVICE);
+  const first = [];
+  for (let i = 0; i < 20; i++) first.push((await s.post('/api/oauth/microsoft/start', { email: `t${i}@example.com` })).json);
+  assert.equal((await s.post('/api/oauth/microsoft/start', { email: 'fazla@example.com' })).status, 429);
+  c.add(901); // hiçbiri yoklanmadan süresi doldu
+  const r = await s.post('/api/oauth/microsoft/start', { email: 'yeni@example.com' });
+  assert.equal(r.status, 200);
+  assert.equal((await s.get(`/api/oauth/flows/${first[0].flow_id}`)).json.state, 'expired');
   await s.close();
 });
