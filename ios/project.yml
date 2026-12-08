@@ -18,9 +18,17 @@ targets:
       - path: build/web
         type: folder
         buildPhase: resources
+    # hazirla.sh yazar: Rust kitaplığının istediği sistem kitaplıkları (KUMRU_RUST_LIBS).
+    configFiles:
+      Debug: build/Rust.xcconfig
+      Release: build/Rust.xcconfig
     settings:
+      configs:
+        # Demo kipi (uydurma posta kutusu) yalnız Debug derlemesinde açık; Release gerçek kutuyla açılır.
+        Debug:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) KUMRU_DEMO
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.kumru.app
+        PRODUCT_BUNDLE_IDENTIFIER: dev.ardaemiro.kumru
         INFOPLIST_FILE: Kumru/Info.plist
         GENERATE_INFOPLIST_FILE: NO
         TARGETED_DEVICE_FAMILY: "1"
@@ -28,7 +36,7 @@ targets:
         # Rust motoru: C başlığı köprü başlığıyla, statik kitaplık hedefe göre seçilen klasörden.
         SWIFT_OBJC_BRIDGING_HEADER: Kumru/Kumru-Bridging-Header.h
         HEADER_SEARCH_PATHS: $(SRCROOT)/kumru-ffi/include
-        OTHER_LDFLAGS: -lkumru_ffi
+        OTHER_LDFLAGS: -lkumru_ffi $(KUMRU_RUST_LIBS)
         "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": $(SRCROOT)/kumru-ffi/target/aarch64-apple-ios-sim/release
         "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": $(SRCROOT)/kumru-ffi/target/aarch64-apple-ios/release
         # Simülatör kitaplığı yalnız arm64 derlenir (Apple silikon Mac).
@@ -42,7 +50,7 @@ targets:
       - target: Kumru
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.kumru.app.uitests
+        PRODUCT_BUNDLE_IDENTIFIER: dev.ardaemiro.kumru.uitests
         GENERATE_INFOPLIST_FILE: YES
         "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
 schemes:

@@ -3,20 +3,17 @@ import WebKit
 
 /// Kabuk: motoru (kumru.h) 127.0.0.1'de başlatır, tam ekran WKWebView'u ona açar ve pencereyi kendi kökeninde tutar.
 /// Masaüstündeki desktop/main.js ile aynı desen.
-final class Shell: NSObject, WKNavigationDelegate {
+final class Shell: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     let webView = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
     private var port: Int32 = 0
     private var loads = 0
     private var observers: [NSObjectProtocol] = []
+    private var downloads: [ObjectIdentifier: URL] = [:] // süren indirme -> geçici dosya
 
     override init() {
         super.init()
         webView.navigationDelegate = self
-        // Yakınlaştırma kapalı: yoksa iOS, yazı boyutu 16 px'ten küçük bir alana odaklanınca sayfayı büyütüp yana kaydırır.
-        // shortcut: görme güçlüğü olanlar için iki parmakla büyütme de kapanır; web/ alanları 16 px olunca bu betik kaldırılabilir.
-        webView.configuration.userContentController.addUserScript(WKUserScript(
-            source: "document.querySelector('meta[name=viewport]').content += ', maximum-scale=1, user-scalable=no'",
-            injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        webView.uiDelegate = self
         webView.scrollView.contentInsetAdjustmentBehavior = .never // güvenli alan boşluklarını sayfanın CSS'i verir
         webView.scrollView.bounces = false                         // uygulama kabuğu lastik gibi esnemesin; listeler kendi içinde kayar
         webView.isOpaque = false
@@ -36,6 +33,10 @@ final class Shell: NSObject, WKNavigationDelegate {
     /// Motoru (gerekirse yeniden) başlatır ve arayüzü yükler.
     private func startEngine() {
         kumru_stop()
+        #if KUMRU_DEMO
+        // Demo kipi: uydurma posta kutusu, bellekte. Yalnız KUMRU_DEMO derleme koşuluyla (project.yml: Debug) açılır.
+        setenv("KUMRU_DEMO", "1", 1)
+        #endif
         let files = FileManager.default
         guard let support = try? files.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true),
               let web = Bundle.main.resourceURL?.appendingPathComponent("web") else { return showError("klasörler bulunamadı") }
@@ -73,19 +74,69 @@ final class Shell: NSObject, WKNavigationDelegate {
         url.scheme == "http" && url.host == "127.0.0.1" && url.port == Int(port)
     }
 
-    // Web görünümü kendi kökeni dışına gezinmez: dış bağlantılar Safari'de (mailto: Mail'de) açılır.
+    private func openExternally(_ url: URL) {
+        if ["http", "https", "mailto"].contains(url.scheme ?? "") { UIApplication.shared.open(url) }
+    }
+
+    // MARK: Gezinme: web görünümü kendi kökeni dışına gitmez; dış bağlantılar Safari'de (mailto: Mail'de) açılır.
+
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url else { return decisionHandler(.cancel) }
-        let mainFrame = action.targetFrame?.isMainFrame ?? true // hedef çerçeve yoksa yeni pencere isteğidir (target=_blank)
+        // `download` öznitelikli bağlantı: doğrudan ek (kendi kökenimiz) ya da arayüzün bellekte hazırladığı ek (blob:).
+        if action.shouldPerformDownload, isOwn(url) || url.scheme == "blob" { return decisionHandler(.download) }
         let blank = ["about:blank", "about:srcdoc"].contains(url.absoluteString) // hata sayfası ve e-posta iframe'i (srcdoc)
         if isOwn(url) || blank { return decisionHandler(.allow) }
         decisionHandler(.cancel)
-        // Alt çerçeve (e-posta içeriği) kendi kendine tarayıcı açamaz.
-        if mainFrame, ["http", "https", "mailto"].contains(url.scheme ?? "") { UIApplication.shared.open(url) }
+        // Hedef çerçeve yoksa yeni pencere isteğidir (target=_blank; e-posta içindeki bağlantılar da böyle gelir).
+        // E-posta iframe'inin kendi içinde başka yere gitmesi ise sessizce engellenir.
+        if action.targetFrame?.isMainFrame ?? true { openExternally(url) }
+    }
+
+    // window.open(): yeni pencere açılmaz; dış adres sistemde açılır.
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if let url = action.request.url, !isOwn(url) { openExternally(url) }
+        return nil
+    }
+
+    // `Content-Disposition: attachment` yanıtları (ek, .eml) ve gösterilemeyen türler indirilir.
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
+        decisionHandler(disposition.lowercased().hasPrefix("attachment") || !response.canShowMIMEType ? .download : .allow)
     }
 
     // iOS bellek baskısında web içerik sürecini öldürebilir: boş sayfa kalmasın.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         loadUI()
+    }
+
+    // MARK: İndirme: dosya geçici klasöre iner, sonra paylaşım sayfası açılır (Dosyalar'a kaydet, başka uygulamada aç).
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
+        // Her indirme kendi boş klasörüne: ad çakışmaz; önerilen adın yalnız son parçası kullanılır.
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        guard (try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)) != nil else { return completionHandler(nil) }
+        let file = dir.appendingPathComponent((suggestedFilename as NSString).lastPathComponent)
+        downloads[ObjectIdentifier(download)] = file
+        completionHandler(file)
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        guard let file = downloads.removeValue(forKey: ObjectIdentifier(download)) else { return }
+        let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+        sheet.popoverPresentationController?.sourceView = webView
+        sheet.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        webView.window?.rootViewController?.present(sheet, animated: true)
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        if let file = downloads.removeValue(forKey: ObjectIdentifier(download)) { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
     }
 }
