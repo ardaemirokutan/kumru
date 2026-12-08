@@ -101,19 +101,22 @@ export function sheetDrag(el, handle, close) {
 }
 
 // ---- iletişim kutusu ----
-export function dialog({ title, body, actions = [], cls = '', onClose, closable = true }) {
+// beforeClose: kullanıcı kapatmak isteyince sorulur; false dönerse pencere açık kalır (o.close() doğrudan kapatır).
+export function dialog({ title, body, actions = [], cls = '', onClose, closable = true, beforeClose }) {
   const prev = document.activeElement;
   const id = `dlg${Math.random().toString(36).slice(2, 8)}`;
   const foot = actions.length ? h('div', { class: 'dlg-foot' }) : null;
   const box = h('div', { class: `dlg ${cls}`, role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': id },
-    h('header', { class: 'dlg-head' }, h('h2', { id }, title), closable ? iconBtn('close', t('close'), () => o.close()) : null),
+    h('header', { class: 'dlg-head' }, h('h2', { id }, title), closable ? iconBtn('close', t('close'), () => ask()) : null),
     h('div', { class: 'dlg-body' }, body), foot);
   const back = h('div', { class: 'dlg-back' }, box);
   let pop;
   const o = { el: box, close: () => { pop(); back.remove(); onClose?.(); if (prev?.isConnected) prev.focus(); } };
+  let asking = false;
+  const ask = async () => { if (asking) return; asking = true; try { if (!beforeClose || await beforeClose() !== false) o.close(); } finally { asking = false; } };
   for (const a of actions) add(foot, h('button', { type: 'button', class: `btn ${a.kind || ''}`, onclick: () => a.fn(o) }, a.label));
-  pop = push({ close: () => { if (closable) o.close(); } });
-  back.addEventListener('mousedown', (e) => { if (e.target === back && closable) o.close(); });
+  pop = push({ close: () => { if (closable) ask(); } });
+  back.addEventListener('mousedown', (e) => { if (e.target === back && closable) ask(); });
   box.addEventListener('keydown', (e) => trap(box, e));
   layer().append(back);
   const f = $('[autofocus]', box) || $('[aria-selected="true"]', box) || $('input, textarea, select', box) || $('.dlg-foot .btn.primary', box) || $('button', box);

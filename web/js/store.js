@@ -19,6 +19,8 @@ const ST_LEVEL = { connecting: 'sync', syncing: 'sync', connected: 'ok', auth_er
 export function accStatus(a) {
   const st = a?.status || {}, state = st.state || 'connected', code = st.error?.code;
   const fixKey = state === 'auth_error' ? 'auth_error' : state === 'offline' ? 'offline' : code === 'over_quota' || code === 'too_many_connections' ? code : state === 'error' ? 'error' : null;
+  // OAuth hesabında sorun şifre değil, süresi dolmuş/geri alınmış izindir: çözüm "Yeniden giriş yap".
+  if (state === 'auth_error' && a?.auth === 'oauth') return { state, level: ST_LEVEL[state] || 'ok', text: t('acc.st.reauth'), fix: t('acc.fix.reauth'), short: t('acc.short.reauth'), detail: '', last: st.last_sync || null };
   return { state, level: ST_LEVEL[state] || 'ok', text: t(`acc.st.${state}`, null, state), fix: fixKey ? t(`acc.fix.${fixKey}`) : '', short: fixKey ? t(`acc.short.${fixKey}`) : '', detail: state === 'error' && !fixKey?.includes('_') ? st.error?.message || '' : '', last: st.last_sync || null };
 }
 // İlk eşitleme sürüyor mu (liste boşken "postalar getiriliyor" göstermek için)?

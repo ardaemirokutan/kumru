@@ -764,3 +764,22 @@ ul.plain li > span.nowrap { flex-direction: row; flex: none; flex-wrap: nowrap; 
   .composing #app { transform: none; border-radius: 0; }
   .has-thread .listcol { transform: none; }
 }
+
+/* ---- OAuth ile giriş: cihaz kodu ekranı, kimlik açıklaması ---- */
+.oa, .oa-setup { display: flex; flex-direction: column; gap: 14px; max-width: 580px; }
+.dlg .oa-h { font: 700 20px/1.25 var(--font-display); letter-spacing: -.02em; color: var(--text); margin: 0; }
+.oa-steps, .oa-setup ol, .oa-how { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 6px; color: var(--text-2); }
+.oa-codebox { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 16px 18px; border-radius: var(--r-l); background: var(--surface-2); }
+.oa-l { flex-basis: 100%; font-size: 13px; font-weight: 600; color: var(--text-3); }
+.oa-code { flex: 1; min-width: 0; font: 700 34px/1.15 var(--font-mono); letter-spacing: .12em; color: var(--text); user-select: all; -webkit-user-select: all; overflow-wrap: anywhere; }
+.oa-open { align-self: flex-start; min-height: max(44px, var(--hit)); padding: 0 20px; }
+.oa-uri { font-family: var(--font-mono); overflow-wrap: anywhere; margin-top: -8px; }
+.oa-wait { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: var(--r-m); background: var(--accent-soft); font-weight: 500; }
+.oa-left { color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.oa-alt { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding-top: 14px; border-top: var(--hair) solid var(--line); }
+.oa-gnote .linkb { font-size: inherit; min-height: 0; padding: 0; }
+@media (max-width: 820px) {
+  .oa-open { align-self: stretch; }
+  .oa-code { font-size: 32px; flex-basis: 100%; white-space: nowrap; overflow-wrap: normal; }
+  .oa-gnote .linkb { min-height: var(--hit-s); }
+}
