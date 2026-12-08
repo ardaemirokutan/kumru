@@ -19,13 +19,13 @@ pub struct Request {
     pub body: Vec<u8>,
     pub max_bytes: usize,
     pub timeout: Duration,
-    /// Yalnız genel (özel/yerel/bağlantı-yerel olmayan) adreslere bağlan: SSRF koruması. Çözülen HER adres denetlenir ve
-    /// bağlantı denetlenen adrese kurulur (DNS yeniden bağlama ile atlatılamaz).
-    pub public_only: bool,
+    /// Adres süzgeci (SSRF koruması; `safe_request` `is_public_address` koyar). Çözülen HER adres denetlenir ve bağlantı
+    /// denetlenen adrese kurulur (DNS yeniden bağlama ile atlatılamaz). None: süzgeç yok (kullanıcının seçtiği AI/OAuth sunucusu).
+    pub allow: Option<fn(&str) -> bool>,
 }
 impl Request {
     pub fn new(method: &'static str, url: impl Into<String>) -> Request {
-        Request { method, url: url.into(), headers: Vec::new(), body: Vec::new(), max_bytes: 5 * 1024 * 1024, timeout: Duration::from_secs(20), public_only: false }
+        Request { method, url: url.into(), headers: Vec::new(), body: Vec::new(), max_bytes: 5 * 1024 * 1024, timeout: Duration::from_secs(20), allow: None }
     }
 }
 #[derive(Clone, Debug, Default)]
@@ -98,7 +98,7 @@ async fn direct(r: Request) -> Result<Response, NetError> {
         Ok(ip) => vec![(ip, u.port).into()],
         Err(_) => tokio::net::lookup_host((bare.as_str(), u.port)).await.map_err(|_| net("connect_failed", "sunucu adı çözülemedi"))?.collect(),
     };
-    if addrs.is_empty() || (r.public_only && addrs.iter().any(|a| !is_public_address(&a.ip().to_string()))) {
+    if addrs.is_empty() || r.allow.is_some_and(|ok| addrs.iter().any(|a| !ok(&a.ip().to_string()))) {
         return Err(net("blocked_address", format!("{} özel/yerel bir adrese çıkıyor", u.host)));
     }
     let tcp = tokio::net::TcpStream::connect(addrs[0]).await.map_err(|_| net("connect_failed", "sunucuya bağlanılamadı"))?;
@@ -108,7 +108,12 @@ async fn direct(r: Request) -> Result<Response, NetError> {
     let task = tokio::spawn(conn);
     let default_port = if u.https { 443 } else { 80 };
     let host = if u.port == default_port { u.host.clone() } else { format!("{}:{}", u.host, u.port) };
-    let mut req = hyper::Request::builder().method(r.method).uri(&u.path).header("host", host).header("user-agent", "Mozilla/5.0").header("accept", "*/*").header("connection", "close");
+    let mut req = hyper::Request::builder().method(r.method).uri(&u.path).header("host", host).header("connection", "close");
+    for (k, v) in [("user-agent", "Mozilla/5.0"), ("accept", "*/*")] {
+        if !r.headers.iter().any(|(n, _)| *n == k) {
+            req = req.header(k, v);
+        }
+    }
     for (k, v) in &r.headers {
         req = req.header(*k, v);
     }
@@ -133,6 +138,24 @@ pub async fn request(app: &App, r: Request) -> Result<Response, NetError> {
         None => Box::pin(direct(r)),
     };
     tokio::time::timeout(timeout, fut).await.unwrap_or_else(|_| Err(net("timeout", "zaman aşımı")))
+}
+
+/// Görsel vekili ve tek tık abonelik çıkışı (Node `safeRequest`): yalnız genel adresler. max_redirects None: yönlendirme izlenmez
+/// (3xx olduğu gibi döner); Some(n): en çok n adım izlenir ve HER adımın adresi baştan denetlenir.
+pub async fn safe_request(app: &App, mut r: Request, max_redirects: Option<usize>) -> Result<Response, NetError> {
+    if r.allow.is_none() {
+        r.allow = Some(is_public_address);
+    }
+    let mut hop = 0;
+    loop {
+        let res = request(app, r.clone()).await?;
+        let Some(loc) = res.header("location").filter(|_| (300..400).contains(&res.status) && max_redirects.is_some()) else { return Ok(res) };
+        if Some(hop) >= max_redirects {
+            return Err(net("blocked_address", "çok fazla yönlendirme"));
+        }
+        r.url = resolve_location(&r.url, loc).ok_or_else(|| net("blocked_address", "geçersiz yönlendirme"))?;
+        hop += 1;
+    }
 }
 
 /// application/x-www-form-urlencoded gövde.

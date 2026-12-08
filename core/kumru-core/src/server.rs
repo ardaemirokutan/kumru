@@ -211,16 +211,35 @@ impl State {
     }
 
     // Görsel vekili: çerez yerine imzalı URL ile yetkilenir (sandbox'lı iframe çerez gönderemez).
-    fn serve_image(&self, query: &[(String, String)]) -> Resp {
+    async fn serve_image(&self, query: &[(String, String)]) -> Resp {
         let q = |k: &str| query.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str()).unwrap_or("");
-        if !crate::store::check_proxy_sig(&self.app, q("u"), q("s")) {
+        let url = q("u");
+        if !crate::store::check_proxy_sig(&self.app, url, q("s")) {
             return fail(&err(403, "bad_signature", "Görsel bağlantısı geçersiz"));
         }
+        let ok = |t: &str, body: Vec<u8>| send(200, body, &[("content-type", t), ("cache-control", "private, max-age=86400"), ("content-security-policy", "default-src 'none'; sandbox")]);
         if self.app.demo {
-            return send(200, crate::demo::demo_png(), &[("content-type", "image/png"), ("cache-control", "private, max-age=86400"), ("content-security-policy", "default-src 'none'; sandbox")]);
+            return ok("image/png", crate::demo::demo_png());
         }
-        // Aşama 2: SSRF korumalı indirme (netguard::is_public_address her bağlantı adresinde sınanır) + görsel türü denetimi.
-        fail(&not_implemented("Uzak görseli vekil üzerinden indirme"))
+        let mut r = crate::http::Request::new("GET", url);
+        r.headers = vec![("accept", "image/*".into())];
+        r.max_bytes = 10 * 1024 * 1024;
+        r.timeout = std::time::Duration::from_secs(10);
+        match crate::http::safe_request(&self.app, r, Some(3)).await {
+            Ok(res) => {
+                let t = res.header("content-type").unwrap_or("").split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+                if res.status != 200 {
+                    return fail(&err(502, "upstream_error", format!("Görsel sunucusu {} döndü", res.status)));
+                }
+                // SVG (betik taşıyabilir) ve görsel olmayan her şey reddedilir.
+                if !crate::re!(r"^image/(png|jpe?g|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon)$").is_match(&t) {
+                    return fail(&err(415, "not_an_image", "Yanıt izin verilen bir görsel türü değil"));
+                }
+                ok(&t, res.body)
+            }
+            Err(e) if e.code == "blocked_address" => fail(&err(403, "blocked_address", "Özel ya da yerel ağ adresine istek atılmaz")),
+            Err(_) => fail(&err(502, "upstream_error", "Görsel alınamadı")),
+        }
     }
 }
 
@@ -265,7 +284,7 @@ async fn handle_inner(st: &Arc<State>, remote: SocketAddr, req: Request<Incoming
     let get = method == "GET";
 
     if p == "/img" && get {
-        return Ok(st.serve_image(&query));
+        return Ok(st.serve_image(&query).await);
     }
     // Google OAuth geri çağırması: tarayıcı Google'dan yönlendirilerek gelir (çerez ve Origin denetimi uygulanamaz).
     // Yetki: yalnız loopback + tek kullanımlık, kısa ömürlü state + PKCE (oauth.rs).

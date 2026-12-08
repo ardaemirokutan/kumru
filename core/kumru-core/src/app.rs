@@ -229,9 +229,4 @@ impl App {
         }
         self.close();
     }
-
-    /// Henüz taşınmamış, ağ isteyen iş: demo'da yereldir; demo dışında 501.
-    pub fn remote(&self, what: &str) -> Res<()> {
-        if self.demo { Ok(()) } else { Err(not_implemented(what)) }
-    }
 }

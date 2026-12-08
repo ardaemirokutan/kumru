@@ -539,8 +539,9 @@ pub fn set_sender_images(db: &Connection, body: &Obj) -> Res<J> {
     Ok(json!({ "ok": true }))
 }
 
-pub fn unsubscribe(app: &App, db: &Connection, body: &Obj) -> Res<J> {
-    let m = row(db, "SELECT * FROM messages WHERE id = ?", [Sql::from(safe_int(g(body, "message_id")))])?.ok_or_else(|| err(404, "not_found", "posta yok"))?;
+/// Yalnız kullanıcı eylemiyle (POST /api/unsubscribe) çağrılır; kendiliğinden hiçbir yere istek atılmaz.
+pub async fn unsubscribe(app: &App, body: &Obj) -> Res<J> {
+    let m = row(&app.db(), "SELECT * FROM messages WHERE id = ?", [Sql::from(safe_int(g(body, "message_id")))])?.ok_or_else(|| err(404, "not_found", "posta yok"))?;
     let lu = parse_list_unsubscribe(m["list_unsubscribe"].as_str(), if gb(&m, "list_unsubscribe_post") { "List-Unsubscribe=One-Click" } else { "" })
         .ok_or_else(|| err(400, "no_unsubscribe", "Bu postada abonelikten çıkma bilgisi yok"))?;
     match gs(body, "method") {
@@ -548,8 +549,17 @@ pub fn unsubscribe(app: &App, db: &Connection, body: &Obj) -> Res<J> {
             if !gb(lu.as_object().unwrap_or(&Obj::new()), "one_click") {
                 return Err(err(400, "no_one_click", "Tek tık desteklenmiyor"));
             }
-            app.remote("Tek tıkla abonelikten çıkma isteği")?;
-            Ok(json!({ "ok": true, "method": "one_click", "status": 200, "demo": true }))
+            if app.demo {
+                return Ok(json!({ "ok": true, "method": "one_click", "status": 200, "demo": true }));
+            }
+            // RFC 8058: sabit gövdeli POST, yönlendirme izlenmez, yalnız genel adres.
+            let mut r = crate::http::Request::new("POST", lu["url"].as_str().unwrap_or(""));
+            r.headers = vec![("content-type", "application/x-www-form-urlencoded".into())];
+            r.body = b"List-Unsubscribe=One-Click".to_vec();
+            r.max_bytes = 64 * 1024;
+            r.timeout = std::time::Duration::from_secs(10);
+            let res = crate::http::safe_request(app, r, None).await.map_err(|e| err(502, e.code, e.message))?;
+            Ok(json!({ "ok": res.status < 400, "method": "one_click", "status": res.status }))
         }
         "mailto" => {
             let mt = lu["mailto"].as_object().ok_or_else(|| err(400, "no_mailto", "mailto adresi yok"))?;
@@ -558,7 +568,7 @@ pub fn unsubscribe(app: &App, db: &Connection, body: &Obj) -> Res<J> {
             let subject = re!(r"[\x00-\x1f\x7f]+").replace_all(gs(mt, "subject"), " ");
             let subject = Some(cut(subject.trim(), 100)).filter(|s| !s.is_empty()).unwrap_or("unsubscribe").to_string();
             let p = json!({ "account_id": m["account_id"], "to": [mt["to"]], "subject": subject, "text": "unsubscribe" });
-            let r = crate::outbox::queue_send(app, db, p.as_object().unwrap_or(&Obj::new()))?;
+            let r = crate::outbox::queue_send(app, &app.db(), p.as_object().unwrap_or(&Obj::new()))?;
             Ok(json!({ "ok": true, "method": "mailto", "outbox_id": r["id"], "to": mt["to"], "subject": subject, "send_at": r["send_at"] }))
         }
         _ => Err(bad("method 'one_click' ya da 'mailto' olmalı (bağlantı için arayüz url'i açar)")),

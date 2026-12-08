@@ -172,6 +172,7 @@ pub async fn handle(app: &Arc<App>, rq: &Req<'_>) -> Res<Reply> {
                 None => json!({ "loaded": 0 }),
             }
         }
+        ("POST", "/api/unsubscribe") => mail::unsubscribe(app, &json()?).await?,
         // AI uçları ağa çıkar: veritabanı kilidi istek boyunca tutulmaz.
         ("POST", "/api/ai/test") => ai::test(app, &json()?).await?,
         ("POST", "/api/ai/summary") => ai::summarize(app, &json()?).await?,
@@ -302,7 +303,6 @@ fn sync_route(app: &Arc<App>, db: &Connection, rq: &Req, pat: &str, p: &[String]
             mail::screener_decide(app, db, &js_str(g(&b, "email")), gs(&b, "decision"))?
         }
         ("POST", "/api/senders/images") => mail::set_sender_images(db, &json()?)?,
-        ("POST", "/api/unsubscribe") => mail::unsubscribe(app, db, &json()?)?,
 
         ("GET", "/api/rules") => json!({ "rules": rows(db, "SELECT * FROM rules ORDER BY position, id", [])?.iter().map(rule_view).collect::<Vec<_>>() }),
         ("POST", "/api/rules/preview") => {

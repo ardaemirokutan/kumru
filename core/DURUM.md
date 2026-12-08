@@ -16,7 +16,10 @@
   maskeleme (bulutta açık, Ollama'da yok, dönüştür/çeviride geri açılabilir), şema doğrulayıcı + çit içinden JSON çıkarma, kayıtlı
   anahtar yalnız kayıtlı sağlayıcı + adresle. AI işlevleri eşzamansız: veritabanı kilidi ağ çağrısı boyunca tutulmaz. Testler
   `tests/ai.rs` (8; yalnız taklit HTTP ile, gerçek API'ye istek yok). Fark: 3xx yanıt izlenmez (Node fetch izler) -> ai_provider_error.
-- [ ] 7. Görsel vekili indirme, tek tık abonelikten çıkma (501).
+- [x] 7. Görsel vekili (`server.rs` + `http::safe_request`): her bağlantı adresinde özel/loopback/link-local reddi, yönlendirmenin
+  her adımı yeniden denetlenir (en çok 3), yalnız izinli image/* (SVG yok), 10 MB sınır. Tek tık çıkış (`mail::unsubscribe`):
+  RFC 8058 sabit gövdeli POST, yönlendirme izlenmez, yalnız genel adres, yalnız kullanıcı isteğiyle. Testler `tests/net.rs` (3;
+  127.0.0.1 test sunucusu + taklit). Artık hiçbir uç 501 dönmüyor (`App::remote` ve `not_implemented` kaldırıldı).
 
 ### Aşama 2 kararları
 - Kilit kuralı: veritabanı kilidi (std Mutex) hiçbir `await` boyunca tutulmaz (derleyici zorlar: koruyucu `Send` değil). Hesap başına

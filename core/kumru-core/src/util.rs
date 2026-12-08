@@ -28,10 +28,6 @@ pub fn bad(message: impl Into<String>) -> HttpError {
 pub fn internal(detail: impl Into<String>) -> HttpError {
     HttpError { status: 500, code: "internal".into(), message: "Beklenmeyen sunucu hatası".into(), extra: None, detail: Some(detail.into()) }
 }
-/// Aşama 2'ye bırakılan işler: uydurma başarı yerine sözleşmedeki hata biçimiyle 501.
-pub fn not_implemented(what: &str) -> HttpError {
-    err(501, "not_implemented", format!("{what}: Rust motorunda henüz yok (aşama 2)"))
-}
 impl From<rusqlite::Error> for HttpError {
     fn from(e: rusqlite::Error) -> Self {
         internal(format!("sqlite: {e}"))
