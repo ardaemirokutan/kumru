@@ -32,11 +32,13 @@ try {
 
   // PWA simgeleri
   const svg = fs.readFileSync(path.join(ROOT, 'web/icons/kumru.svg'), 'utf8');
-  for (const [name, size, pad] of [['kumru-180', 180, 0], ['kumru-192', 192, 0], ['kumru-512', 512, 0], ['kumru-maskable-512', 512, 0.1]]) {
+  // Zemin rengi SVG'den okunur (tek kaynak). full: köşesiz tam kare; iOS ana ekran simgesi (180) saydam köşeyi siyaha boyar, köşeyi kendisi yuvarlar.
+  const bg = svg.match(/<rect[^>]*fill="(#[0-9a-f]{6})"/i)[1];
+  for (const [name, size, pad, full] of [['kumru-180', 180, 0, true], ['kumru-192', 192, 0, false], ['kumru-512', 512, 0, false], ['kumru-maskable-512', 512, 0.1, true]]) {
     const inner = Math.round(size * (1 - pad * 2));
     await fp.setViewportSize({ width: size, height: size });
-    await fp.setContent(`<body style="margin:0;background:#0064e6;display:grid;place-items:center;height:100vh"><div style="width:${inner}px;height:${inner}px">${svg.replace('rx="14"', pad ? 'rx="0"' : 'rx="14"')}</div></body>`);
-    await fp.screenshot({ path: path.join(ROOT, 'web/icons', `${name}.png`), omitBackground: !pad, clip: { x: 0, y: 0, width: size, height: size } });
+    await fp.setContent(`<body style="margin:0;background:${full ? bg : 'transparent'};display:grid;place-items:center;height:100vh"><div style="width:${inner}px;height:${inner}px">${full ? svg.replace('rx="14"', 'rx="0"') : svg}</div></body>`);
+    await fp.screenshot({ path: path.join(ROOT, 'web/icons', `${name}.png`), omitBackground: !full, clip: { x: 0, y: 0, width: size, height: size } });
   }
   await first.close();
 
