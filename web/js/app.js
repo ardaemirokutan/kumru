@@ -68,7 +68,7 @@ function onRoute() {
   if (!r.t) S.fromList = false; else if (!prev.t && S.listLoaded && listKey(prev) === listKey(r)) S.fromList = true;
   document.body.classList.toggle('has-thread', !!r.t);
   document.body.classList.remove('nav-open');
-  if (listKey(prev) !== listKey(r) || !S.listLoaded) { cmd.clearSel(true); renderSidebar(); renderListHead(); loadList(); }
+  if (listKey(prev) !== listKey(r) || !S.listLoaded) { cmd.clearSel(true); renderSidebar(); renderListHead(); renderNotice(); loadList(); }
   else markSelected();
   if (r.t) cmd.openThread(r.t); else cmd.closeThread();
 }
@@ -141,7 +141,9 @@ function connectEvents() {
   on('outbox', (d) => { cmd.outboxEvent(d); refreshCounts(); if (S.route.box === 'outbox' || S.route.box === 'sent') softReload(); });
   on('sync', (d) => {
     S.sync[d.account_id] = d;
-    const a = account(d.account_id); if (a && d.status) a.status = d.status;
+    const a = account(d.account_id), was = a?.status?.state;
+    if (a && d.status) a.status = d.status;
+    if (was === a?.status?.state) return;   // durum değişmediyse (olağan eşitleme turu) hiçbir şeyi yeniden çizme: odak kaybolmasın
     renderSidebar(); renderNotice();
     if (S.listLoaded && !S.threads.length && !cmd.tools[S.route.box]) renderRows();   // ilk eşitleme bittiyse/başladıysa boş durum değişir
   });
@@ -225,7 +227,7 @@ function renderSidebar() {
       aiOn('ask') ? h('button', { type: 'button', class: 'nav-i', onclick: () => cmd.openAsk() }, icon('ask', 18), h('span', { class: 'nav-l' }, t('ask.title'))) : null,
       h('button', { type: 'button', class: 'nav-i', onclick: () => cmd.openPalette() }, icon('keyboard', 18), h('span', { class: 'nav-l' }, t('palette.title')), h('kbd', {}, /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K')),
       h('button', { type: 'button', class: 'nav-i', onclick: () => cmd.openSettings() }, icon('settings', 18), h('span', { class: 'nav-l' }, t('settings'))),
-      h('button', { type: 'button', class: 'status', id: 'status', onclick: () => cmd.openSettings('accounts') })));
+      h('button', { type: 'button', class: 'status', id: 'status', 'aria-live': 'polite', onclick: () => cmd.openSettings('accounts') })));
   renderStatus();
   el.scrollTop = keep;
 }
@@ -239,7 +241,7 @@ function renderStatus() {
   const el = $('#status'); if (!el) return;
   const sts = S.accounts.map((a) => ({ a, st: accStatus(a) }));
   const bad = sts.find((x) => x.st.level === 'err') || sts.find((x) => x.st.level === 'warn');
-  el.setAttribute('aria-label', t('status.open'));
+  el.title = t('status.open');
   if (S.sse === 'lost') clear(el, h('i', { class: 'dot warn' }), h('span', {}, t('status.lost')));
   else if (bad) clear(el, h('i', { class: `dot ${bad.st.level}` }), h('span', {}, S.accounts.length > 1 ? `${bad.a.email}: ${bad.st.text}` : bad.st.text));
   else if (sts.some((x) => x.st.level === 'sync')) clear(el, h('i', { class: 'dot sync' }), h('span', {}, t('status.syncing')));
@@ -250,7 +252,7 @@ function renderNotice() {
   const el = $('#notice'); if (!el) return;
   const bad = S.accounts.map((a) => ({ a, st: accStatus(a) })).filter((x) => x.st.level === 'err' || x.st.level === 'warn');
   clear(el, bad.map(({ a, st }) => h('div', { class: `notice ${st.level}`, role: 'alert' }, icon('alert', 18),
-    h('div', { class: 'notice-t' }, h('b', {}, `${a.email}: ${st.text}`), h('span', {}, st.fix || st.detail)),
+    h('div', { class: 'notice-t' }, h('b', {}, `${a.email}: ${st.text}`), h('span', {}, st.short || st.detail)),
     h('button', { type: 'button', class: 'btn sm', onclick: () => cmd.openSettings('accounts') }, t('notice.what')))),
     cmd.notifyAsk?.());
 }

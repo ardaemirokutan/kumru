@@ -53,7 +53,7 @@ function subRow(s) {
       else { const r = await post('/api/rules', { description: `${who} → ${t('cat.newsletter')}`, rule: { match: { from: s.email }, category: 'newsletter' } }); undoable(t('subs.news.on', { who }), r.undo_token); }
       await reload(); cmd.refreshCounts();
     } catch (e) { toastErr(errText(e)); }
-  } }, s.newsletter_rule_id ? icon('check', 16) : null, t('subs.news'));
+  }, title: t('subs.news.h'), 'aria-label': t('subs.news.h') }, s.newsletter_rule_id ? icon('check', 16) : null, t('subs.news'));
   return h('div', { class: 'row static', role: 'listitem' }, h('div', { class: 'row-main' },
     h('i', { class: 'unread-dot' }), cmd.avatar(s),
     h('div', { class: 'row-body' },
@@ -64,10 +64,10 @@ function subRow(s) {
         s.in_inbox ? h('span', { class: 'chip' }, t('subs.in_inbox', { n: s.in_inbox })) : null, s.unread ? h('span', { class: 'chip reply' }, t('n.unread', { n: s.unread })) : null),
       h('div', { class: 'row-acts' },
         // Çıkış her zaman onay ister (cmd.unsubscribe onay kutusu açar).
-        h('button', { type: 'button', class: 'btn sm', onclick: () => cmd.unsubscribe({ id: s.unsubscribe.message_id, list_unsubscribe: s.unsubscribe, from: { name: s.name, email: s.email }, account_id: null }) }, icon('eyeOff', 16), t('subs.leave')),
+        h('button', { type: 'button', class: 'btn sm', onclick: () => cmd.unsubscribe({ id: s.unsubscribe.message_id, list_unsubscribe: s.unsubscribe, from: { name: s.name, email: s.email }, account_id: null }), title: t('subs.leave.h', { who }), 'aria-label': t('subs.leave.h', { who }) }, t('subs.leave')),
         h('button', { type: 'button', class: 'btn sm', disabled: !s.in_inbox, onclick: async () => {
           try { const r = await post('/api/subscriptions/archive', { email: s.email }); undoable(t('subs.archived', { n: r.affected }), r.undo_token); await reload(); cmd.refreshCounts(); } catch (e) { toastErr(errText(e)); }
-        } }, icon('archive', 16), t('subs.archive')),
+        }, title: t('subs.archive.h', { n: s.in_inbox }), 'aria-label': t('subs.archive.h', { n: s.in_inbox }) }, t('subs.archive')),
         news,
         h('a', { class: 'ib', href: cmd.href({ box: 'all', q: `from:${s.email}` }), 'aria-label': t('subs.show'), title: t('subs.show') }, icon('search'))))));
 }

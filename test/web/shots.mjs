@@ -11,7 +11,7 @@ const demo = await startDemo();
 const browser = await chromium.launch();
 const written = [];
 // Telefon boyutunda yalnız telefona özgü değeri olan ek ekranlar tutulur (depo şişmesin).
-const MOBILE_EXTRA = new Set(['html-posta', 'kurulum-giris', 'erteleme']);
+const MOBILE_EXTRA = new Set(['html-posta', 'kurulum-giris', 'erteleme', 'coklu-secim', 'dogrulama-kodu', 'guvenlik-uyarisi', 'abonelikler', 'ekler', 'bugun', 'davet', 'kurallar', 'hesap-durumu']);
 const MAIN = new Set(['gelen-kutusu', 'konusma', 'yazma', 'komut-paleti']);
 for (const f of fs.readdirSync(OUT)) if (f.endsWith('.png')) fs.rmSync(path.join(OUT, f));
 
@@ -22,6 +22,12 @@ try {
   await fp.goto(demo.url);
   await fp.waitForSelector('#list .row');
   const state = await first.storageState();
+  // Kurallar ekranı boş görünmesin: var olan postalara dokunmayan iki örnek kural.
+  await fp.evaluate(async () => {
+    const mk = (b) => fetch('/api/rules', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...b, apply_existing: false }) }).then((r) => r.text());
+    await mk({ description: 'Sepetim faturaları', rule: { match: { from_domain: 'sepetim.example.com' }, category: 'invoice', actions: { star: true } } });
+    await mk({ description: 'İş takip bildirimleri', rule: { match: { subject_contains: 'PRJ-' }, actions: { mark_read: true } } });
+  });
 
   // PWA simgeleri
   const svg = fs.readFileSync(path.join(ROOT, 'web/icons/kumru.svg'), 'utf8');
@@ -38,6 +44,10 @@ try {
       const ctx = await browser.newContext({ viewport: { width: w, height: hgt }, locale: 'tr-TR', storageState: state, colorScheme: theme, isMobile: mobile, hasTouch: mobile });
       ctx.setDefaultTimeout(10000);
       const p = await ctx.newPage();
+      // Sunucu olayını taklit edebilmek için (hesap durumu görüntüsü) EventSource yakalanır.
+      await p.addInitScript(() => { const ES = window.EventSource; window.EventSource = class extends ES { constructor(...a) { super(...a); window.__es = this; } }; });
+      const emit = (name, data) => p.evaluate(([n, d]) => window.__es.dispatchEvent(new MessageEvent(n, { data: JSON.stringify(d) })), [name, data]);
+      const tool = async (name) => { if (mobile) await p.locator('.list-bar [aria-label="Klasörler"]').tap(); await p.locator('#side .nav-i', { hasText: name }).click(); };
       const shot = async (name) => { if (mobile && !MAIN.has(name) && !MOBILE_EXTRA.has(name)) return; await p.waitForTimeout(250); const f = `${name}-${w}-${theme}.png`; await p.screenshot({ path: path.join(OUT, f) }); written.push(f); };
       const nav = async (hash) => { await p.evaluate((x) => { location.hash = x; }, hash); await p.waitForTimeout(350); };
       const palette = async (text) => { await p.keyboard.press('Control+k'); await p.locator('.pal-i').fill(text); await p.keyboard.press('Enter'); };
@@ -74,6 +84,68 @@ try {
       await p.locator('.pal-i').fill('ars');
       await shot('komut-paleti');
       await p.keyboard.press('Escape');
+
+      // ---- v0.2 ekranları ----
+      await nav('#/inbox?tab=important');
+      await row('olağan dışı işlem').click();
+      await p.locator('.warn-strip').waitFor();
+      await shot('guvenlik-uyarisi');
+      await nav('#/inbox?tab=important');
+      await row('Bayram planı').waitFor();
+      if (mobile) {
+        const hold = (text, type) => p.locator('#list .row', { has: p.locator('.row-sub', { hasText: text }) }).evaluate((el, ty) => { const r = el.getBoundingClientRect(), t = new Touch({ identifier: 1, target: el, clientX: r.left + 200, clientY: r.top + 30 }); el.dispatchEvent(new TouchEvent(ty, { bubbles: true, cancelable: true, touches: ty === 'touchend' ? [] : [t], changedTouches: [t] })); }, type);
+        await hold('Bayram planı', 'touchstart'); await p.locator('#bulk .bulk-n').waitFor(); await hold('Bayram planı', 'touchend'); await p.waitForTimeout(950);
+        await row('Intro call').tap(); await row('Q4 raporu').tap();
+      } else for (const x of ['Bayram planı', 'Intro call', 'Q4 raporu']) { const r = p.locator('#list .row', { has: p.locator('.row-sub', { hasText: x }) }); await r.hover(); await r.locator('.row-check').click(); }
+      await p.locator('#bulk .bulk-n', { hasText: '3' }).waitFor();
+      await p.mouse.move(700, 500);
+      await shot('coklu-secim');
+      await p.locator('#bulk [aria-label="Seçimi bırak"]').click();
+      await tool('Abonelikler');
+      await p.locator('#list .row').first().waitFor();
+      await shot('abonelikler');
+
+      if (all) {
+        await nav('#/inbox?tab=notification');
+        await row('Doğrulama kodunuz').click();
+        await p.locator('.otp-card').waitFor();
+        if (mobile) await p.locator('.t-bar .back').tap();
+        await shot('dogrulama-kodu');
+        await tool('Ekler');
+        await p.locator('#list .file-row').first().waitFor();
+        await p.locator('#list .file-row', { hasText: 'davet.ics' }).locator('.row-main').click();
+        await p.locator('.cal-card').waitFor();
+        if (mobile) { await shot('davet'); await p.locator('.t-bar .back').tap(); }
+        await shot('ekler');
+        await tool('Kurallar');
+        await p.locator('#list .rule-row').first().waitFor();
+        await shot('kurallar');
+        await tool('Bugün');
+        await p.locator('#list .today-i').first().waitFor();
+        if (!mobile) { await p.locator('#list .today-i').first().click(); await p.locator('.t-subject').waitFor(); }
+        await shot('bugun');
+        await nav('#/inbox?tab=important');
+        await emit('sync', { account_id: 1, state: 'error', status: { state: 'auth_error', error: { code: 'auth_failed', message: '' }, last_sync: Date.now() - 2 * 3600e3 } });
+        await p.locator('#notice .notice.err').waitFor();
+        await shot('hesap-durumu');
+        await emit('sync', { account_id: 1, state: 'idle', status: { state: 'connected', error: null, last_sync: Date.now() } });
+        if (!mobile) {
+          await palette('Hazır yanıtları yönet');
+          await p.locator('.set-pane .tpl-list li').first().waitFor();
+          await shot('hazir-yanitlar');
+          await p.keyboard.press('Escape');
+          await p.keyboard.press('c');
+          await p.locator('.compose .c-text').fill('selam elif cumartesi 10 bana uyar kordonda buluşuruz görüşürüz\n\nDeniz');
+          await p.locator('.compose .c-tool-wand').click();
+          await p.locator('.menu .mi', { hasText: 'Resmileştir' }).click();
+          await p.locator('.dlg.rw .rw-out .rw-text').waitFor();
+          await shot('metin-donustur');
+          await p.keyboard.press('Escape');
+          await p.locator('.compose .c-foot [aria-label="Taslağı sil"]').click();
+          await p.locator('.dlg.small .btn.danger').click();
+          await p.locator('.compose').waitFor({ state: 'detached' });
+        }
+      }
 
       if (all) {
         await palette('Ayarlar: Yapay zekâ');

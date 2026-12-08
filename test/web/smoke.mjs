@@ -499,6 +499,11 @@ try {
     await page.route(/\/api\/threads\?/, (r) => r.continue({ url: r.request().url().replace(/limit=\d+/, 'limit=8') }));
     await side('Tüm postalar').click();
     await page.waitForFunction(() => document.querySelectorAll('#list .row').length >= 16);   // ekran dolana kadar kendiliğinden
+    // Önceki adımın SSE olayı sessiz yenilemeyi tam bu anda başlatabilir; sayfa boyu 8'e indirildiği için liste kısalır ve
+    // kaydırma boşa gider (yalnız bu sınamaya özgü yarış). Liste durulana kadar beklenir.
+    await page.waitForTimeout(500);
+    await page.locator('#list[aria-busy="false"]').waitFor();
+    await page.waitForFunction(() => document.querySelectorAll('#list .row').length >= 16);
     const before = await page.locator('#list .row').count();
     await page.locator('#list').evaluate((el) => { el.scrollTop = el.scrollHeight; });
     await page.waitForFunction((n) => document.querySelectorAll('#list .row').length > n, before);
@@ -544,13 +549,14 @@ try {
     const notice = p.locator('#notice .notice.err');
     await notice.waitFor();
     assert.match(await notice.innerText(), /deniz@example\.com: Şifre kabul edilmedi/);
-    assert.match(await notice.innerText(), /yeni bir uygulama şifresi/);
+    assert.match(await notice.innerText(), /uygulama şifresi gerekiyor/);
     assert.match(await p.locator('#status').innerText(), /Şifre kabul edilmedi/);
     await p.locator('#side .acc-mark.err').waitFor();
     await notice.locator('.btn', { hasText: 'Ne yapmalıyım?' }).click();
     const st = p.locator('.set-pane .acc', { hasText: 'deniz@example.com' }).first().locator('.acc-st.err');
     await st.waitFor();
     assert.ok(await st.locator('ol li').count() >= 1, 'sağlayıcı adımları');
+    assert.match(await st.innerText(), /kaldırıp yeni şifreyle yeniden ekleyin/);
     assert.match(await st.innerText(), /Son eşitleme/);
     await p.keyboard.press('Escape');
     await emit('sync', { account_id: 1, state: 'error', status: { state: 'offline', error: { code: 'timeout', message: 'x' }, last_sync: null } });
@@ -712,18 +718,19 @@ try {
     await page.locator('#q').fill('');
     await page.waitForFunction(() => document.querySelectorAll('#list .row').length === 5);
     const pw = page.locator('#list .row', { hasText: 'Product Weekly' });
-    await pw.locator('.btn', { hasText: 'Çık' }).click();
+    await pw.locator('.btn', { hasText: 'Çık' }).click();   // düğme adı kısa; tam açıklama aria-label'da
+    assert.match(await pw.locator('.btn', { hasText: 'Çık' }).getAttribute('aria-label'), /Product Weekly aboneliğinden çık/);
     await page.locator('.dlg.small', { hasText: 'Product Weekly' }).waitFor();   // çıkış her zaman onay ister
     await page.locator('.dlg.small .btn', { hasText: 'Vazgeç' }).click();
-    await pw.locator('.btn', { hasText: 'Hepsini arşivle' }).click();
+    await pw.locator('.btn[aria-label*="hepsini arşivle"]').click();
     await toastText('1 posta arşivlendi').waitFor();
-    await pw.locator('.btn[disabled]', { hasText: 'Hepsini arşivle' }).waitFor();
+    await pw.locator('.btn[disabled][aria-label*="hepsini arşivle"]').waitFor();
     await toastAction(page).click();
-    await pw.locator('.btn:not([disabled])', { hasText: 'Hepsini arşivle' }).waitFor();
-    await pw.locator('.btn', { hasText: "Hep Bülten'e koy" }).click();
+    await pw.locator('.btn:not([disabled])[aria-label*="hepsini arşivle"]').waitFor();
+    await pw.locator('.btn', { hasText: "Bülten'e koy" }).click();
     await pw.locator('.btn.on[aria-pressed="true"]').waitFor();
     await pw.locator('.btn.on').click();
-    await pw.locator('.btn[aria-pressed="false"]', { hasText: "Hep Bülten'e koy" }).waitFor();
+    await pw.locator('.btn[aria-pressed="false"]', { hasText: "Bülten'e koy" }).waitFor();
   });
 
   await step('ekler: türe göre süz, ara, indir, konuşmaya git; .ics davet kartı', async () => {
@@ -1016,6 +1023,42 @@ try {
     await page.keyboard.press('?');
     const help = await page.locator('.dlg.help').innerText();
     for (const w of ['Konuşmayı seç / bırak', 'Sessize al', 'Bugün']) assert.ok(help.includes(w), `kısayol listesinde yok: ${w}`);
+    await page.keyboard.press('Escape');
+  });
+
+  await step('sessize al + geri al; toplu taşıma: tek hesap taşınır, karışık hesap uyarı verir', async () => {
+    await nav('#/inbox?tab=important');
+    const a = rowBySubject(page, 'Bayram planı'), b = rowBySubject(page, 'Intro call');
+    await a.locator('.row-main').click();
+    await page.locator('.t-subject', { hasText: 'Bayram planı' }).waitFor();
+    await page.keyboard.press('m');
+    await toastText('Sessize alındı').waitFor();
+    await a.waitFor({ state: 'detached' });
+    await toastAction(page).click();
+    await a.waitFor();
+    await page.keyboard.press('Escape');
+    await a.hover(); await a.locator('.row-check').click();
+    await b.hover(); await b.locator('.row-check').click();
+    await page.locator('#bulk [aria-label="Klasöre taşı"]').click();
+    await toastText('farklı hesaplardan').waitFor();
+    assert.equal(await page.locator('.menu').count(), 0);
+    await b.hover(); await b.locator('.row-check').click();
+    await page.locator('#bulk .bulk-n', { hasText: '1 seçildi' }).waitFor();
+    await page.locator('#bulk [aria-label="Klasöre taşı"]').click();
+    await page.locator('.menu .mi', { hasText: 'Arşiv' }).click();
+    await a.waitFor({ state: 'detached' });
+    await toastAction(page).click();
+    await a.waitFor();
+  });
+
+  await step('sihirbaz: Gmail için 2 adımlı doğrulama şartı ve uygulama şifresi sayfası bağlantısı', async () => {
+    await palette('Hesap ekle');
+    await page.locator('.prov', { hasText: 'Gmail' }).click();
+    assert.match(await page.locator('.wiz-help .note.warn').innerText(), /2 adımlı doğrulama açık olmalı/);
+    const link = page.locator('.wiz-help a.btn');
+    assert.equal(await link.getAttribute('href'), 'https://myaccount.google.com/apppasswords');
+    assert.equal(await link.getAttribute('rel'), 'noopener noreferrer');
+    assert.equal(await link.getAttribute('target'), '_blank');
     await page.keyboard.press('Escape');
   });
 
