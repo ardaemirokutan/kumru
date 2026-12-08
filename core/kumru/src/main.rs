@@ -127,5 +127,5 @@ async fn main() {
     #[cfg(not(unix))]
     let _ = tokio::signal::ctrl_c().await;
     srv.close();
-    app.close();
+    app.shutdown().await;
 }

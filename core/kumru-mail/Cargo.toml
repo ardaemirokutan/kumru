@@ -1,0 +1,25 @@
+[package]
+name = "kumru-mail"
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+description = "Kumru posta katmanı: IMAP istemcisi, SMTP gönderimi, MIME ayrıştırma"
+publish = false
+
+[features]
+# GreenMail bütünleşme testi (Docker'da GreenMail ister): cargo test --features greenmail --test greenmail
+greenmail = []
+
+[dependencies]
+async-imap = { version = "0.12.0", default-features = false, features = ["runtime-tokio"] }
+tokio = { version = "1.54.1", default-features = false, features = ["rt", "net", "time", "sync", "io-util", "macros"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12", "logging"] }
+webpki-roots = "1.0.12"
+lettre = { version = "0.11.25", default-features = false, features = ["smtp-transport", "tokio1", "tokio1-rustls", "ring", "webpki-roots"] }
+mail-parser = { version = "1.0.4", features = ["full_encoding"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time", "net", "io-util"] }
+# Zaten ağaçta (async-imap/lettre): taklit sunucularda SASL dizgesini çözmek için.
+base64 = "0.23.1"

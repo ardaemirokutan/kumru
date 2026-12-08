@@ -1,5 +1,6 @@
 // Uygulama bağlamı: veritabanı, anahtarlar, olay yayını, zamanlayıcı. Node karşılığı: src/app.js.
-// Posta sunucusuyla konuşan arka uç (IMAP/SMTP) aşama 2'de eklenir; demo kipinde arka uç yoktur (her şey yerel).
+// Demo kipinde arka uç yoktur (her şey yerel); demo dışında hesap başına bir `Backend` (IMAP/SMTP) vardır.
+use crate::backend::Backend;
 use crate::util::*;
 use rusqlite::Connection;
 use std::collections::HashMap;
@@ -7,6 +8,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use tokio::sync::broadcast;
+
+pub type Probe = Arc<dyn Fn(&Obj, &kumru_mail::Auth) -> J + Send + Sync>;
 
 #[derive(Default, Clone)]
 pub struct AppOptions {
@@ -16,6 +19,21 @@ pub struct AppOptions {
     pub quiet: bool,
     /// Demo'da uzak ek indirme taklidinin adım gecikmesi (varsayılan 250 ms).
     pub demo_delay_ms: Option<u64>,
+    /// Periyodik tam eşitleme aralığı (varsayılan 5 dk); testler büyütür ki yeni postayı IDLE getirsin.
+    pub poll_ms: Option<u64>,
+    /// Başarısız eşitlemeden sonra bekleme (varsayılan: 5 sn'den 5 dk'ya katlanarak; kimlik hatasında 15 dk). Testler için.
+    pub retry_ms: Option<u64>,
+    /// IDLE yenileme aralığı (varsayılan 9 dk). GreenMail bayrak değişikliğini yalnız IDLE yenilenirken bildirir: test kısaltır.
+    pub idle_ms: Option<u64>,
+    /// Dışa giden HTTP'nin yerine geçen taklit (testler: ağa çıkmadan OAuth/AI/görsel yanıtı verir). Node'daki `opts.fetch`.
+    pub fetch: Option<crate::http::Fetch>,
+    /// Saat taklidi (OAuth süre sınamaları).
+    pub now: Option<Arc<dyn Fn() -> i64 + Send + Sync>>,
+    /// Bağlantı sınaması taklidi (testler): (ayarlar, kimlik) -> {ok, imap, smtp, is_gmail}. Node'daki `opts.testConnection`.
+    pub probe: Option<Probe>,
+    /// Arka uç döngüsü (IDLE, yoklama) kurulmaz; eşitleme yalnız elle çağrılır (testler: taklit sınamayla eklenen hesap gerçek posta
+    /// sunucusuna kendiliğinden bağlanmaya kalkmasın). Node'daki `opts.backend`.
+    pub no_backends: bool,
 }
 
 /// Geri alma kaydı: işlemden önceki posta durumu.
@@ -49,6 +67,11 @@ pub struct App {
     pub demo_seq: AtomicU64,
     closed: AtomicBool,
     me: Weak<App>,
+    /// Hesap arka uçları (demo'da boş kalır).
+    pub backends: Mutex<HashMap<i64, Arc<Backend>>>,
+    /// Gönderim kuyruğu tek seferde bir kez işlenir; kapanış süren gönderimi bu kilitle bekler.
+    pub sending: tokio::sync::Mutex<()>,
+    pub oauth: crate::oauth::OAuth,
 }
 
 impl App {
@@ -69,6 +92,7 @@ impl App {
             demo: opts.demo, key, proxy_key: sub("img-proxy"), cookie_key: sub("cookie"), db: Mutex::new(db), settings_cache: Mutex::new(None),
             undo: Mutex::new(Vec::new()), loading: Mutex::new(HashMap::new()), bus: broadcast::channel(256).0, last_unread: Mutex::new(None),
             classify_gen: AtomicU64::new(0), classify_running: AtomicBool::new(false), demo_seq: AtomicU64::new(0), closed: AtomicBool::new(false), opts, me: me.clone(),
+            backends: Mutex::new(HashMap::new()), sending: tokio::sync::Mutex::new(()), oauth: Default::default(),
         });
         if app.demo {
             let db = app.db();
@@ -78,8 +102,17 @@ impl App {
     }
 
     /// Veritabanı kilidi. Tek kullanıcılı yerel uygulama: istekler sırayla işlenir; kilit await boyunca TUTULMAZ.
+    /// Panikte zehirlenirse toparlanır; panik bir işlemin ortasında olduysa o işlem geri alınır (yoksa sonraki `tx` çağrıları
+    /// açık kalan işleme katılır ve hiç işlenmez: veri kaybı).
     pub fn db(&self) -> MutexGuard<'_, Connection> {
-        self.db.lock().unwrap_or_else(|e| e.into_inner())
+        self.db.lock().unwrap_or_else(|e| {
+            let g = e.into_inner();
+            if !g.is_autocommit() {
+                let _ = g.execute_batch("ROLLBACK");
+            }
+            self.db.clear_poison();
+            g
+        })
     }
 
     /// Günlük: yalnız kısa durum satırı; şifre, anahtar, posta gövdesi yazılmaz.
@@ -98,7 +131,7 @@ impl App {
         let _ = self.bus.send(Arc::new((kind.to_string(), data.to_string())));
         if ["mail", "snooze", "reminder", "accounts"].contains(&kind) {
             if let Ok(n) = crate::store::unread_count(db) {
-                let mut last = self.last_unread.lock().expect("kilit");
+                let mut last = self.last_unread.guard();
                 if *last != Some(n) {
                     *last = Some(n);
                     let _ = self.bus.send(Arc::new(("unread".into(), serde_json::json!({ "count": n }).to_string())));
@@ -124,10 +157,7 @@ impl App {
                 return;
             }
             app.classify_running.store(true, Ordering::SeqCst);
-            let r = {
-                let db = app.db();
-                crate::ai::classify_messages(&app, &db, &serde_json::json!({ "since": now_ms() - 3 * 24 * 3600 * 1000 }))
-            };
+            let r = crate::ai::classify_messages(&app, &serde_json::json!({ "since": now_ms() - 3 * 24 * 3600 * 1000 })).await;
             app.classify_running.store(false, Ordering::SeqCst);
             if let Err(e) = r {
                 app.log(&format!("otomatik sınıflandırma başarısız: {}", e.code));
@@ -135,24 +165,50 @@ impl App {
         });
     }
 
+    /// Hesabın arka ucu; demo'da None (her şey yerel). İlk istekte kurulur (başlatılmaz).
+    pub fn backend(&self, account_id: i64) -> Option<Arc<Backend>> {
+        if self.demo {
+            return None;
+        }
+        Some(self.backends.guard().entry(account_id).or_insert_with(|| Backend::new(account_id)).clone())
+    }
+    pub fn now(&self) -> i64 {
+        self.opts.now.as_ref().map(|f| f()).unwrap_or_else(now_ms)
+    }
+    pub fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
+    }
+
     /// Zamanlayıcı adımı: ertelenenleri uyandır, hatırlatmaları ateşle, gönderim kuyruğunu işle.
-    pub fn tick(&self, now: i64) {
+    pub async fn tick(self: &Arc<Self>, now: i64) {
         if self.closed.load(Ordering::SeqCst) {
             return;
         }
-        let db = self.db();
-        let r = crate::mail::wake_snoozed(self, &db, now).and_then(|_| crate::mail::fire_reminders(self, &db, now)).and_then(|_| crate::outbox::process_outbox(self, &db, now));
+        let r = {
+            let db = self.db();
+            crate::mail::wake_snoozed(self, &db, now).and_then(|_| crate::mail::fire_reminders(self, &db, now))
+        };
+        let r = match r {
+            Ok(_) => crate::outbox::process_outbox(self, now).await,
+            Err(e) => Err(e),
+        };
         if let Err(e) = r {
             self.log(&format!("zamanlayıcı hatası: {}", e.detail.unwrap_or(e.code)));
         }
     }
 
-    /// Saniyelik zamanlayıcıyı başlatır (tokio çalışma zamanı içinde çağrılır).
+    /// Saniyelik zamanlayıcıyı ve hesap arka uçlarını başlatır (tokio çalışma zamanı içinde çağrılır).
     pub fn start(self: &Arc<Self>) {
-        {
+        let ids: Vec<i64> = {
             // Süreç gönderim sırasında kapandıysa posta gitmiş olabilir: çift gönderim yerine kullanıcıya bırak.
             let db = self.db();
             let _ = crate::db::exec(&db, "UPDATE outbox SET status = 'failed', error = 'interrupted' WHERE status = 'sending'", []);
+            crate::db::rows(&db, "SELECT id FROM accounts", []).unwrap_or_default().iter().map(|a| gi(a, "id")).collect()
+        };
+        for id in ids {
+            if let Some(b) = self.backend(id) {
+                b.start(self);
+            }
         }
         let app = self.clone();
         tokio::spawn(async move {
@@ -160,20 +216,27 @@ impl App {
             t.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             while !app.closed.load(Ordering::SeqCst) {
                 t.tick().await;
-                app.tick(now_ms());
+                app.tick(now_ms()).await;
             }
         });
     }
 
-    /// Kapanış: zamanlayıcı durur; süren adım veritabanı kilidini bırakınca döner.
+    /// Kapanış: zamanlayıcı durur; süren adım veritabanı kilidini bırakınca döner. (Eşzamansız işleri beklemez: `shutdown`.)
     pub fn close(&self) {
         self.closed.store(true, Ordering::SeqCst);
         let db = self.db();
         let _ = db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)");
     }
 
-    /// Posta sunucusu gerektiren iş: demo'da yereldir; demo dışında arka uç aşama 2'de gelir.
-    pub fn remote(&self, what: &str) -> Res<()> {
-        if self.demo { Ok(()) } else { Err(not_implemented(what)) }
+    /// Düzgün kapanış: süren SMTP gönderimi bitmeden dönmez (yoksa posta yeniden başlatmada ikinci kez gider),
+    /// hesap bağlantıları kapatılır.
+    pub async fn shutdown(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+        drop(self.sending.lock().await);
+        let all: Vec<Arc<Backend>> = self.backends.guard().drain().map(|(_, b)| b).collect();
+        for b in all {
+            b.stop().await;
+        }
+        self.close();
     }
 }

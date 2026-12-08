@@ -1,0 +1,24 @@
+From: =?UTF-8?Q?=C3=87a=C4=9Flar_Y=C4=B1lmaz?= <Caglar@Example.com>
+To: Ekip: ali@example.net, "Veli K." <veli@example.net>;, ben@example.com
+Cc: =?UTF-8?Q?=C3=96zge?= <ozge@example.org>
+Reply-To: liste@example.org
+Subject: =?UTF-8?B?VG9wbGFudMSxIMO2emV0aTogw4dhcsWfYW1iYSDEn8O8xZ/EscO2w6c=?=
+Date: Mon, 07 Dec 2026 10:15:00 +0300
+Message-ID: <kok-2@example.com>
+In-Reply-To: <kok-1@example.com>
+References: <kok-0@example.com>
+ <kok-1@example.com>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="ALT"
+
+--ALT
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+Merhaba, yar=C4=B1n saat 10'da g=C3=B6r=C3=BC=C5=9Felim m=C3=BC?
+--ALT
+Content-Type: text/html; charset=utf-8
+Content-Transfer-Encoding: base64
+
+PHA+TWVyaGFiYSwgeWFyxLFuIHNhYXQgMTAnZGEgPGI+Z8O2csO8xZ9lbGltPC9iPiBtw7w/PC9wPg==
+--ALT--

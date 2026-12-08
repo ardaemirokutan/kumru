@@ -1,5 +1,5 @@
 [workspace]
-members = ["kumru-core", "kumru"]
+members = ["kumru-core", "kumru-mail", "kumru"]
 resolver = "2"
 
 [workspace.package]

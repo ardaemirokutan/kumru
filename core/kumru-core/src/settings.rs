@@ -20,7 +20,7 @@ fn del(db: &Connection, k: &str) -> Res<()> {
 }
 
 pub fn get(app: &App, db: &Connection) -> Res<Obj> {
-    if let Some(c) = app.settings_cache.lock().expect("kilit").clone() {
+    if let Some(c) = app.settings_cache.guard().clone() {
         return Ok(c);
     }
     let mut s = defaults();
@@ -35,7 +35,7 @@ pub fn get(app: &App, db: &Connection) -> Res<Obj> {
             s.insert(k.clone(), v);
         }
     }
-    *app.settings_cache.lock().expect("kilit") = Some(s.clone());
+    *app.settings_cache.guard() = Some(s.clone());
     Ok(s)
 }
 
@@ -115,7 +115,7 @@ pub fn patch(app: &App, db: &Connection, body: &Obj) -> Res<J> {
             Some(_) => return Err(bad(format!("{field} metin olmalı"))),
         }
     }
-    *app.settings_cache.lock().expect("kilit") = None;
+    *app.settings_cache.guard() = None;
     public(app, db)
 }
 

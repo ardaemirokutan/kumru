@@ -22,7 +22,7 @@ const COOKIE: &str = "kumru_session";
 const SESSION_MS: i64 = 30 * 24 * 3600 * 1000;
 // Arayüz sayfasının CSP'si. E-posta iframe'i (srcdoc) bunu devralır; satır içi stil o yüzden açık.
 pub const APP_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
-const GOOGLE_CALLBACK: &str = "/oauth/google/callback";
+use crate::oauth::GOOGLE_CALLBACK;
 
 pub struct ServerOptions {
     pub host: String,
@@ -157,7 +157,7 @@ impl State {
         format!("{COOKIE}={exp}.{}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}{secure}", self.sign(&exp), SESSION_MS / 1000)
     }
     fn use_key(&self, k: &J) -> bool {
-        let mut l = self.launch.lock().expect("kilit");
+        let mut l = self.launch.guard();
         let Some(k) = k.as_str() else { return false };
         if !self.loopback || l.0 || now_ms() > l.1 || !ct_eq(k.as_bytes(), self.launch_key.as_bytes()) {
             return false;
@@ -211,16 +211,35 @@ impl State {
     }
 
     // Görsel vekili: çerez yerine imzalı URL ile yetkilenir (sandbox'lı iframe çerez gönderemez).
-    fn serve_image(&self, query: &[(String, String)]) -> Resp {
+    async fn serve_image(&self, query: &[(String, String)]) -> Resp {
         let q = |k: &str| query.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str()).unwrap_or("");
-        if !crate::store::check_proxy_sig(&self.app, q("u"), q("s")) {
+        let url = q("u");
+        if !crate::store::check_proxy_sig(&self.app, url, q("s")) {
             return fail(&err(403, "bad_signature", "Görsel bağlantısı geçersiz"));
         }
+        let ok = |t: &str, body: Vec<u8>| send(200, body, &[("content-type", t), ("cache-control", "private, max-age=86400"), ("content-security-policy", "default-src 'none'; sandbox")]);
         if self.app.demo {
-            return send(200, crate::demo::demo_png(), &[("content-type", "image/png"), ("cache-control", "private, max-age=86400"), ("content-security-policy", "default-src 'none'; sandbox")]);
+            return ok("image/png", crate::demo::demo_png());
         }
-        // Aşama 2: SSRF korumalı indirme (netguard::is_public_address her bağlantı adresinde sınanır) + görsel türü denetimi.
-        fail(&not_implemented("Uzak görseli vekil üzerinden indirme"))
+        let mut r = crate::http::Request::new("GET", url);
+        r.headers = vec![("accept", "image/*".into())];
+        r.max_bytes = 10 * 1024 * 1024;
+        r.timeout = std::time::Duration::from_secs(10);
+        match crate::http::safe_request(&self.app, r, Some(3)).await {
+            Ok(res) => {
+                let t = res.header("content-type").unwrap_or("").split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+                if res.status != 200 {
+                    return fail(&err(502, "upstream_error", format!("Görsel sunucusu {} döndü", res.status)));
+                }
+                // SVG (betik taşıyabilir) ve görsel olmayan her şey reddedilir.
+                if !crate::re!(r"^image/(png|jpe?g|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon)$").is_match(&t) {
+                    return fail(&err(415, "not_an_image", "Yanıt izin verilen bir görsel türü değil"));
+                }
+                ok(&t, res.body)
+            }
+            Err(e) if e.code == "blocked_address" => fail(&err(403, "blocked_address", "Özel ya da yerel ağ adresine istek atılmaz")),
+            Err(_) => fail(&err(502, "upstream_error", "Görsel alınamadı")),
+        }
     }
 }
 
@@ -228,15 +247,29 @@ fn header<'a>(req: &'a Request<Incoming>, k: &str) -> &'a str {
     req.headers().get(k).and_then(|v| v.to_str().ok()).unwrap_or("")
 }
 
-// Google'dan dönüş sayfası: sabit metin (istekten hiçbir şey yansıtılmaz), betik yok. Aşama 1'de akış başlatılamadığı için hep başarısız.
-const CALLBACK_FAILED: &str = r#"<!doctype html><html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Kumru</title>
-<body style="font: 16px system-ui, sans-serif; max-width: 32rem; margin: 15vh auto; padding: 0 1rem"><h1 style="font-size: 1.3rem">Giriş tamamlanamadı</h1>
-<p>Bağlantı geçersiz, süresi dolmuş ya da giriş reddedilmiş. Kumru'ya dönün; ayrıntı orada yazar, gerekirse girişi yeniden başlatın.</p>
-<p lang="en" style="color: #666">Sign-in could not be completed. Return to Kumru for details and start again if needed.</p></body></html>"#;
+// Google'dan dönüş sayfası: sabit metin (istekten hiçbir şey yansıtılmaz), betik yok.
+fn callback_page(ok: bool) -> String {
+    let (h, p, en) = if ok {
+        ("Giriş tamamlandı", "Bu sekmeyi kapatıp Kumru'ya dönebilirsiniz.", "Sign-in complete. You can close this tab and return to Kumru.")
+    } else {
+        ("Giriş tamamlanamadı", "Bağlantı geçersiz, süresi dolmuş ya da giriş reddedilmiş. Kumru'ya dönün; ayrıntı orada yazar, gerekirse girişi yeniden başlatın.", "Sign-in could not be completed. Return to Kumru for details and start again if needed.")
+    };
+    format!(r#"<!doctype html><html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Kumru</title>
+<body style="font: 16px system-ui, sans-serif; max-width: 32rem; margin: 15vh auto; padding: 0 1rem"><h1 style="font-size: 1.3rem">{h}</h1>
+<p>{p}</p>
+<p lang="en" style="color: #666">{en}</p></body></html>"#)
+}
 
 async fn handle(st: Arc<State>, remote: SocketAddr, req: Request<Incoming>) -> Resp {
     let (method, path) = (req.method().as_str().to_string(), req.uri().path().to_string());
-    match handle_inner(&st, remote, req).await {
+    // Panik yakalama katmanı: işleyici ayrı görevde koşar; panik bağlantıyı düşürmez, 500 döner ve süreç ayakta kalır.
+    // (Veritabanı kilidi zehirlenmeye karşı App::db içinde geri alınır.) Bedeli: istemci koparsa işleyici yine sonuna dek koşar.
+    let st2 = st.clone();
+    let out = match tokio::spawn(async move { handle_inner(&st2, remote, req).await }).await {
+        Ok(r) => r,
+        Err(e) => Err(internal(if e.is_panic() { "işleyici panikledi" } else { "işleyici iptal edildi" })),
+    };
+    match out {
         Ok(r) => r,
         Err(e) => {
             if let Some(d) = &e.detail {
@@ -258,14 +291,17 @@ async fn handle_inner(st: &Arc<State>, remote: SocketAddr, req: Request<Incoming
     let get = method == "GET";
 
     if p == "/img" && get {
-        return Ok(st.serve_image(&query));
+        return Ok(st.serve_image(&query).await);
     }
-    // Google OAuth geri çağırması: yetki yalnız loopback + tek kullanımlık state (aşama 2) ile.
+    // Google OAuth geri çağırması: tarayıcı Google'dan yönlendirilerek gelir (çerez ve Origin denetimi uygulanamaz).
+    // Yetki: yalnız loopback + tek kullanımlık, kısa ömürlü state + PKCE (oauth.rs).
     if p == GOOGLE_CALLBACK && get {
         if st.loopback_base(&req, remote).is_none() {
             return Err(err(403, "loopback_only", "Bu adres yalnız bu bilgisayardan açılabilir"));
         }
-        return Ok(send(400, CALLBACK_FAILED.as_bytes().to_vec(), &[("content-type", "text/html; charset=utf-8"), ("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'"), ("x-frame-options", "DENY")]));
+        // Yanıt önbelleğe alınmaz (send: cache-control no-store): tek kullanımlık state'li adres geçmişten yeniden sunulmasın.
+        let ok = crate::oauth::google_callback(&st.app, &query).await;
+        return Ok(send(if ok { 200 } else { 400 }, callback_page(ok).into_bytes(), &[("content-type", "text/html; charset=utf-8"), ("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'"), ("x-frame-options", "DENY")]));
     }
     if !p.starts_with("/api/") {
         if !get && method != "HEAD" {
@@ -306,13 +342,13 @@ async fn handle_inner(st: &Arc<State>, remote: SocketAddr, req: Request<Incoming
     }
     if p == "/api/login" && method == "POST" {
         let too_many = || err(429, "too_many_attempts", "Çok fazla hatalı deneme. Bir dakika sonra yeniden deneyin.");
-        if now_ms() < st.fails.lock().expect("kilit").1 {
+        if now_ms() < st.fails.guard().1 {
             return Err(too_many());
         }
         let b = json_of(&read(req).await?)?;
         // Deneme, (yavaş) parola doğrulamasından ÖNCE kilit altında sayılır: eşzamanlı istekler sınırı aşamaz.
         {
-            let mut f = st.fails.lock().expect("kilit");
+            let mut f = st.fails.guard();
             if now_ms() < f.1 {
                 return Err(too_many());
             }
@@ -326,7 +362,7 @@ async fn handle_inner(st: &Arc<State>, remote: SocketAddr, req: Request<Incoming
         if !good {
             return Err(err(401, "bad_credentials", "Parola ya da anahtar hatalı"));
         }
-        *st.fails.lock().expect("kilit") = (0, 0);
+        *st.fails.guard() = (0, 0);
         return Ok(send_json(&json!({ "ok": true }), &[("set-cookie", &st.session_cookie(https, false))]));
     }
     if p == "/api/logout" && method == "POST" {
@@ -390,6 +426,7 @@ pub async fn serve(app: Arc<App>, o: ServerOptions) -> std::io::Result<Server> {
     let task = tokio::spawn(async move {
         loop {
             let Ok((stream, remote)) = listener.accept().await else { continue };
+            let _ = stream.set_nodelay(true); // SSE olayları küçük yazımlardır; bekletilmeden gitsin
             let st = st.clone();
             tokio::spawn(async move {
                 let svc = hyper::service::service_fn(move |req| { let st = st.clone(); async move { Ok::<_, Infallible>(handle(st, remote, req).await) } });
