@@ -24,6 +24,14 @@
 - [x] 8. Geçiş HAZIRLIĞI: `README.md` "Node ile kalan davranış farkları" ve "geçiş: kalan adımlar"; panik yakalama katmanı.
   Geçişin kendisi yapılmadı.
 
+### Aşama 2 doğrulama (görev `kumru-rust-2b`, 2026-12-08, son commit sonrası)
+- `cargo build --release` temiz (ikili 12,5 MB, glibc), `cargo test` 79/79, `cargo clippy --all-targets -D warnings` temiz.
+- `greenmail-test.sh` yeşil; `node tools/cross.mjs` 6/6; `npm test` 134/134.
+- Duman testi Rust'a karşı 4 koşu: 75, 77, 76, 77 / 77. İlk koşunun 2 hatası kaydedilmedi; üçüncüdeki tek hata yeni bir titrek
+  adım ("yükleme sürerken kapatınca": aynı ek arayüzde iki kez, strict mode). Not: o sırada `web/js/tools.js` ve
+  `test/web/smoke.mjs` başka bir ajanın commit edilmemiş değişikliğini taşıyordu; motora bağlanamadı.
+- C derleyen bağımlılıklar (Cargo.lock'ta `cc` kullananlar): `ring`, `libsqlite3-sys` (bundled), `iana-time-zone-haiku` (yalnız Haiku).
+
 ### Aşama 2 kararları
 - Kilit kuralı: veritabanı kilidi (std Mutex) hiçbir `await` boyunca tutulmaz (derleyici zorlar: koruyucu `Send` değil). Hesap başına
   eylem/eşitleme bağlantısı tokio kilidi arkasında; eylem, sunucu komutu + yerel yazım bitene dek bu kilidi tutar. Kural eylemleri
