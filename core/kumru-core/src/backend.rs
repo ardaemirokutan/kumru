@@ -489,6 +489,9 @@ impl Backend {
     async fn fetch_into(&self, app: &Arc<App>, c: &mut Client<'_>, folder: &Obj, uids: &[u32], gmail: bool, arrived: &mut Vec<i64>, added: &mut usize) -> Result<(), Fail> {
         let threshold = gi(&crate::settings::get(app, &app.db())?, "attachment_lazy_bytes").max(0) as u64;
         let (folder_id, path) = (gi(folder, "id"), gs(folder, "path"));
+        // Gmail "Tüm Postalar": başka klasörde (aynı Gmail kimliğiyle) yerel kopyası olan posta burada tutulmaz (sync_folder ile aynı kural;
+        // "daha eskileri getir" de buradan geçer).
+        let all_mail = gmail && gs(folder, "role") == "archive";
         for chunk in uids.chunks(20) {
             let fetched = c.fetch_messages(path, chunk, threshold).await?;
             let db = app.db();
@@ -497,6 +500,11 @@ impl Backend {
                 let mut msg = new_message(m.parsed, self.account_id, folder_id, Some(m.uid as i64), m.flags);
                 msg.gm_thrid = m.gm_thrid.map(|g| g.to_string());
                 msg.gm_msgid = m.gm_msgid.filter(|_| gmail).map(|g| g.to_string());
+                if let (true, Some(g)) = (all_mail, &msg.gm_msgid) {
+                    if exists(&db, "SELECT 1 FROM messages WHERE account_id = ? AND gm_msgid = ? AND folder_id <> ?", params![self.account_id, g, folder_id])? {
+                        continue;
+                    }
+                }
                 let id = ingest(app, &db, &msg)?;
                 if id > before {
                     *added += 1;
@@ -519,8 +527,18 @@ impl Backend {
         let (mut arrived, mut added) = (Vec::new(), 0);
         let r = async {
             let mut c = self.client(app).await?;
-            let take = c.uids_below(gs(folder, "path"), min as u32, count).await?;
-            self.fetch_into(app, &mut c, folder, &take, gmail, &mut arrived, &mut added).await
+            // Atlanan (kopya) postalar sayılmaz: istenen sayıya ulaşana ya da sunucuda daha eski posta kalmayana dek bir alt sayfaya inilir.
+            let mut below = min as u32;
+            for _ in 0..10 {
+                let take = c.uids_below(gs(folder, "path"), below, count - added).await?;
+                let Some(&lowest) = take.first() else { break };
+                self.fetch_into(app, &mut c, folder, &take, gmail, &mut arrived, &mut added).await?;
+                if added >= count {
+                    break;
+                }
+                below = lowest;
+            }
+            Ok::<_, Fail>(())
         }
         .await;
         self.after_arrival(app, &arrived, false).await;

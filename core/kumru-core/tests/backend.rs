@@ -247,3 +247,30 @@ async fn idle_kimlik_reddinde_gozcu_anahtari_yeniler() {
     assert!(a.iter().any(|t| t != "AT-1"), "gözcü taze anahtarla bağlanmalı; denenenler: {a:?}");
     assert!(a.iter().filter(|t| *t == "AT-1").count() <= 2, "reddedilen anahtar tekrar tekrar denenmemeli: {a:?}");
 }
+
+// P2: Gmail "Tüm Postalar"da "daha eskileri getir", başka klasörde (Gmail kimliğiyle) zaten olan postayı ikinci kez eklememeli.
+#[tokio::test]
+async fn gmail_tum_postalar_eski_sayfa_kopya_eklemez() {
+    let m = Arc::new(Mutex::new(Mbox {
+        boxes: vec![
+            ("INBOX".into(), "\\HasNoChildren", vec![Msg { uid: 10, gm: Some(5003), seen: false }]),
+            ("[Gmail]/All Mail".into(), "\\All \\HasNoChildren", (1..=15).map(|uid| Msg { uid, gm: Some(5000 + uid as u64), seen: false }).collect()),
+        ],
+        gmail: true,
+        login_ok: true,
+        ..Default::default()
+    }));
+    let srv = server(m.clone()).await;
+    let app = plain_app();
+    kumru_core::settings::patch(&app, &app.db(), json!({ "sync_limit": 10 }).as_object().unwrap()).unwrap();
+    let id = add_account(&app, srv.port, "password", "gmail");
+    let b = backend(&app, id);
+    b.sync_all(&app).await.unwrap();
+    let all = kumru_core::db::row(&app.db(), "SELECT * FROM folders WHERE role = 'archive'", []).unwrap().unwrap();
+    let count = |gm: &str| kumru_core::db::int(&app.db(), "SELECT COUNT(*) FROM messages WHERE gm_msgid = ?", [gm]).unwrap();
+    assert_eq!(kumru_core::db::int(&app.db(), "SELECT COUNT(*) FROM messages WHERE folder_id = ?", [gi(&all, "id")]).unwrap(), 10, "ilk eşitleme: son 10 (6..15)");
+    // Eski sayfa uid 1..5; uid 3 (5003) gelen kutusunda zaten var.
+    let n = b.load_older(&app, &all, 5).await.unwrap();
+    assert_eq!(count("5003"), 1, "kopya eklenmemeli");
+    assert_eq!(n, 4, "yalnız gerçekten eklenenler sayılır");
+}
