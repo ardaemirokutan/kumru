@@ -184,10 +184,10 @@ impl Backend {
     }
 
     pub fn start(self: &Arc<Self>, app: &Arc<App>) {
-        if app.opts.no_backends {
-            return;
-        }
         self.stopped.store(false, Ordering::SeqCst);
+        if app.opts.no_backends {
+            return; // testler: döngü (IDLE, yoklama) kurulmaz; eşitleme elle çağrılır
+        }
         let (me, app) = (self.clone(), app.clone());
         let old = self.task.lock().expect("kilit").replace(tokio::spawn(async move { me.run(app).await }));
         if let Some(t) = old {
@@ -382,8 +382,9 @@ impl Backend {
     /// Bir klasörü sunucuyla eşitler (Node `syncFolder`).
     pub async fn sync_folder(&self, app: &Arc<App>, folder_id: i64) -> Result<(), Fail> {
         let gmail = self.is_gmail(app);
-        let (mut changed, mut arrived) = (false, Vec::new());
+        let (mut changed, mut arrived, mut added) = (false, Vec::new(), 0);
         let live;
+        let fetched;
         {
             let mut c = self.client(app).await?;
             let (folder, local_rows, limit) = {
@@ -455,15 +456,15 @@ impl Backend {
                 fresh
             };
             live = !first_sync;
-            if self.fetch_into(app, &mut c, &folder, &fresh, gmail, &mut arrived).await? {
-                changed = true;
-            }
+            fetched = self.fetch_into(app, &mut c, &folder, &fresh, gmail, &mut arrived, &mut added).await;
         }
+        // Sonraki parti hata verse de yerele yazılmış postaların varış işleri (kurallar, sessize alma, bildirim) çalışır:
+        // yeniden denemede o uid'ler artık yerelde olduğu için bir daha "yeni" sayılmaz.
         self.after_arrival(app, &arrived, live).await;
-        if changed {
+        if changed || added > 0 {
             app.emit(&app.db(), "mail", json!({}));
         }
-        Ok(())
+        fetched
     }
 
     // Yeni gelen kutusu postalarına kural eylemleri / sessize alma / bildirim. Bağlantı kilidi TUTULURKEN çağrılmaz:
@@ -477,7 +478,8 @@ impl Backend {
     }
 
     /// Postaları indirip depoya yazar; yeni inen gelen kutusu postalarının kimliklerini `arrived`'a ekler.
-    async fn fetch_into(&self, app: &Arc<App>, c: &mut Client<'_>, folder: &Obj, uids: &[u32], gmail: bool, arrived: &mut Vec<i64>) -> Result<bool, Fail> {
+    /// `added`: gerçekten eklenen posta sayısı. Hata dönse bile o ana dek yazılanlar `arrived`/`added`'da kalır.
+    async fn fetch_into(&self, app: &Arc<App>, c: &mut Client<'_>, folder: &Obj, uids: &[u32], gmail: bool, arrived: &mut Vec<i64>, added: &mut usize) -> Result<(), Fail> {
         let threshold = gi(&crate::settings::get(app, &app.db())?, "attachment_lazy_bytes").max(0) as u64;
         let (folder_id, path) = (gi(folder, "id"), gs(folder, "path"));
         for chunk in uids.chunks(20) {
@@ -489,12 +491,15 @@ impl Backend {
                 msg.gm_thrid = m.gm_thrid.map(|g| g.to_string());
                 msg.gm_msgid = m.gm_msgid.filter(|_| gmail).map(|g| g.to_string());
                 let id = ingest(app, &db, &msg)?;
-                if id > before && gs(folder, "role") == "inbox" {
-                    arrived.push(id);
+                if id > before {
+                    *added += 1;
+                    if gs(folder, "role") == "inbox" {
+                        arrived.push(id);
+                    }
                 }
             }
         }
-        Ok(!uids.is_empty())
+        Ok(())
     }
 
     /// Yerelde en eski postadan daha eski `count` postayı indirir; indirilen sayıyı döner.
@@ -504,18 +509,18 @@ impl Backend {
             return Ok(0);
         }
         let gmail = self.is_gmail(app);
-        let mut arrived = Vec::new();
-        let n = {
+        let (mut arrived, mut added) = (Vec::new(), 0);
+        let r = async {
             let mut c = self.client(app).await?;
             let take = c.uids_below(gs(folder, "path"), min as u32, count).await?;
-            self.fetch_into(app, &mut c, folder, &take, gmail, &mut arrived).await?;
-            take.len()
-        };
+            self.fetch_into(app, &mut c, folder, &take, gmail, &mut arrived, &mut added).await
+        }
+        .await;
         self.after_arrival(app, &arrived, false).await;
-        if n > 0 {
+        if added > 0 {
             app.emit(&app.db(), "mail", json!({}));
         }
-        Ok(n)
+        r.map(|_| added)
     }
 
     /// SMTP ile gönderir. -> reddedilen alıcılar (kısmi teslim).

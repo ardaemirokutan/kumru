@@ -31,7 +31,8 @@ pub struct AppOptions {
     pub now: Option<Arc<dyn Fn() -> i64 + Send + Sync>>,
     /// Bağlantı sınaması taklidi (testler): (ayarlar, kimlik) -> {ok, imap, smtp, is_gmail}. Node'daki `opts.testConnection`.
     pub probe: Option<Probe>,
-    /// Arka uçlar başlatılmaz (testler: taklit sınamayla eklenen hesap gerçek posta sunucusuna bağlanmaya kalkmasın). Node'daki `opts.backend`.
+    /// Arka uç döngüsü (IDLE, yoklama) kurulmaz; eşitleme yalnız elle çağrılır (testler: taklit sınamayla eklenen hesap gerçek posta
+    /// sunucusuna kendiliğinden bağlanmaya kalkmasın). Node'daki `opts.backend`.
     pub no_backends: bool,
 }
 

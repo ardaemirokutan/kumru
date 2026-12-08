@@ -1,0 +1,184 @@
+//! Arka uç (backend.rs) inceleme bulguları: taklit IMAP sunucusuyla (yalnız 127.0.0.1, şifrelemesiz; kumru-mail'in test sunucusu).
+//! Gmail davranışları burada YALNIZ TAKLİTLE sınanır.
+#[path = "../../kumru-mail/tests/common/mod.rs"]
+mod common;
+
+use common::{imap, lit, Fake};
+use kumru_core::app::{App, AppOptions};
+use kumru_core::backend::Backend;
+use kumru_core::db::{exec, rows};
+use kumru_core::util::*;
+use serde_json::json;
+use std::sync::{Arc, Mutex};
+
+struct Msg {
+    uid: u32,
+    gm: Option<u64>,
+    seen: bool,
+}
+/// Taklit posta kutusu. Bağlantı durumu tutulmaz: seçili klasör tektir (testler tek bağlantıyla ya da tek klasörle çalışır).
+#[derive(Default)]
+struct Mbox {
+    /// (yol, LIST öznitelikleri, postalar)
+    boxes: Vec<(String, &'static str, Vec<Msg>)>,
+    selected: String,
+    /// Bu uid'i içeren üst veri isteği NO ile reddedilir.
+    fail_uid: Option<u32>,
+    gmail: bool,
+    login_ok: bool,
+    /// Kabul edilen XOAUTH2 erişim anahtarları; `once` içindekiler yalnız bir kez kabul edilir.
+    tokens: Vec<String>,
+    once: Vec<String>,
+}
+type Shared = Arc<Mutex<Mbox>>;
+
+fn ok(tag: &str, rest: &str) -> String {
+    format!("{tag} OK {rest}")
+}
+fn uid_set(s: &str, max: u32) -> Vec<u32> {
+    s.split(',').flat_map(|p| {
+        let (a, b) = p.split_once(':').unwrap_or((p, p));
+        let n = |x: &str| if x == "*" { max } else { x.parse().unwrap_or(0) };
+        let (a, b) = (n(a), n(b));
+        a.min(b)..=a.max(b)
+    }).collect()
+}
+fn raw(uid: u32) -> String {
+    format!("From: Ali <ali@example.net>\r\nTo: ben@example.com\r\nSubject: Posta {uid}\r\nMessage-ID: <p{uid}@example.net>\r\nDate: Tue, 1 Dec 2026 10:00:{:02} +0000\r\n\r\nmetin {uid}\r\n", uid % 60)
+}
+const BS: &str = r#"("text" "plain" ("charset" "utf-8") NIL NIL "7bit" 6 1)"#;
+
+async fn server(m: Shared) -> Fake {
+    imap("IDLE UIDPLUS MOVE", move |tag, cmd| {
+        let mut st = m.lock().unwrap();
+        let c = cmd.to_ascii_uppercase();
+        let gm_caps = if st.gmail { " X-GM-EXT-1" } else { "" };
+        if c == "CAPABILITY" {
+            return vec![format!("* CAPABILITY IMAP4rev1 IDLE UIDPLUS MOVE AUTH=XOAUTH2{gm_caps}"), ok(tag, "tamam")];
+        }
+        if c.starts_with("LOGIN") {
+            return vec![if st.login_ok { ok(tag, "giris") } else { format!("{tag} NO [AUTHENTICATIONFAILED] gecersiz kimlik") }];
+        }
+        if let Some(rest) = cmd.strip_prefix("AUTHENTICATE XOAUTH2 ") {
+            let tok = rest.split("auth=Bearer ").nth(1).unwrap_or("").trim_end_matches('\u{1}').to_string();
+            if let Some(i) = st.once.iter().position(|t| *t == tok) {
+                st.once.remove(i);
+                return vec![ok(tag, "giris")];
+            }
+            return vec![if st.tokens.contains(&tok) { ok(tag, "giris") } else { format!("{tag} NO [AUTHENTICATIONFAILED] gecersiz anahtar") }];
+        }
+        if c.starts_with("LIST") {
+            let mut out: Vec<String> = st.boxes.iter().map(|(p, a, _)| format!("* LIST ({a}) \"/\" \"{p}\"")).collect();
+            out.push(ok(tag, "LIST tamam"));
+            return out;
+        }
+        if c.starts_with("SELECT") || c.starts_with("EXAMINE") {
+            let path = cmd.split('"').nth(1).unwrap_or("").to_string();
+            let n = st.boxes.iter().find(|b| b.0 == path).map(|b| b.2.len()).unwrap_or(0);
+            st.selected = path;
+            return vec![format!("* {n} EXISTS"), "* OK [UIDVALIDITY 7] v".into(), ok(tag, "[READ-WRITE] secildi")];
+        }
+        if let Some(rest) = c.strip_prefix("UID STORE ") {
+            let (set, op) = rest.split_once(' ').unwrap_or((rest, ""));
+            let sel = st.selected.clone();
+            if let Some(b) = st.boxes.iter_mut().find(|b| b.0 == sel) {
+                let max = b.2.iter().map(|m| m.uid).max().unwrap_or(0);
+                let want = uid_set(set, max);
+                for m in b.2.iter_mut().filter(|m| want.contains(&m.uid)) {
+                    if op.contains("\\SEEN") {
+                        m.seen = op.starts_with('+');
+                    }
+                }
+            }
+            return vec![ok(tag, "STORE tamam")];
+        }
+        let gmail = st.gmail;
+        let msgs: Vec<(usize, u32, Option<u64>, bool)> = st.boxes.iter().find(|b| b.0 == st.selected).map(|b| b.2.iter().enumerate().map(|(i, m)| (i + 1, m.uid, m.gm, m.seen)).collect()).unwrap_or_default();
+        let max = msgs.iter().map(|m| m.1).max().unwrap_or(0);
+        let gmx = |g: Option<u64>| g.filter(|_| gmail).map(|g| format!(" X-GM-MSGID {g} X-GM-THRID {g}")).unwrap_or_default();
+        if let Some(rest) = c.strip_prefix("UID SEARCH UID ") {
+            let want = uid_set(rest, max);
+            let found: Vec<String> = msgs.iter().filter(|m| want.contains(&m.1)).map(|m| m.1.to_string()).collect();
+            return vec![format!("* SEARCH {}", found.join(" ")), ok(tag, "SEARCH tamam")];
+        }
+        let (by_uid, rest) = match c.strip_prefix("UID FETCH ") {
+            Some(r) => (true, r),
+            None => match c.strip_prefix("FETCH ") {
+                Some(r) => (false, r),
+                None => return vec![ok(tag, "tamam")],
+            },
+        };
+        let (set, items) = rest.split_once(' ').unwrap_or((rest, ""));
+        let want = uid_set(set, if by_uid { max } else { msgs.len() as u32 });
+        let sel: Vec<&(usize, u32, Option<u64>, bool)> = msgs.iter().filter(|m| want.contains(&if by_uid { m.1 } else { m.0 as u32 })).collect();
+        if items.contains("BODYSTRUCTURE") && st.fail_uid.is_some_and(|f| sel.iter().any(|m| m.1 == f)) {
+            return vec![format!("{tag} NO sunucu hatasi")];
+        }
+        let mut out: Vec<String> = sel.iter().map(|(seq, uid, g, seen)| {
+            let fl = if *seen { "\\Seen" } else { "" };
+            if items.contains("BODY.PEEK[]") {
+                format!("* {seq} FETCH (UID {uid} BODY[] {})", lit(&raw(*uid)))
+            } else if items.contains("BODYSTRUCTURE") {
+                format!("* {seq} FETCH (UID {uid} FLAGS ({fl}) RFC822.SIZE 200{} BODYSTRUCTURE {BS})", gmx(*g))
+            } else {
+                format!("* {seq} FETCH (UID {uid} FLAGS ({fl}){})", gmx(*g))
+            }
+        }).collect();
+        out.push(ok(tag, "FETCH tamam"));
+        out
+    })
+    .await
+}
+
+fn mbox(boxes: Vec<(&str, &'static str, Vec<u32>)>) -> Shared {
+    Arc::new(Mutex::new(Mbox {
+        boxes: boxes.into_iter().map(|(p, a, u)| (p.to_string(), a, u.into_iter().map(|uid| Msg { uid, gm: None, seen: false }).collect())).collect(),
+        login_ok: true,
+        ..Default::default()
+    }))
+}
+fn add_account(app: &App, port: u16, auth: &str, provider: &str) -> i64 {
+    let c = json!({ "name": "Ben", "email": "ben@example.com", "provider": provider, "imap_host": "127.0.0.1", "imap_port": port, "imap_security": "none",
+        "smtp_host": "127.0.0.1", "smtp_port": 9, "smtp_security": "none", "username": "ben@example.com", "password": "sifre", "auth": auth });
+    kumru_core::accounts::insert_account(app, &app.db(), c.as_object().unwrap(), false).unwrap()
+}
+fn plain_app() -> Arc<App> {
+    App::create(AppOptions { quiet: true, no_backends: true, ..Default::default() }).unwrap()
+}
+fn backend(app: &Arc<App>, id: i64) -> Arc<Backend> {
+    let b = app.backend(id).unwrap();
+    b.start(app); // no_backends: döngü kurulmaz, yalnız durdurulmuş işareti kalkar
+    b
+}
+fn seen_of(app: &App) -> Vec<(String, i64)> {
+    rows(&app.db(), "SELECT subject, seen FROM messages ORDER BY uid", []).unwrap().iter().map(|r| (gs(r, "subject").to_string(), gi(r, "seen"))).collect()
+}
+
+// P1: sonraki parti hata verince önceki partilerin varış işlemleri (kurallar, sessize alma, bildirim) atlanmamalı.
+#[tokio::test]
+async fn parti_hatasinda_onceki_partilerin_varis_islemleri_calisir() {
+    let m = mbox(vec![("INBOX", "\\HasNoChildren", vec![1])]);
+    let srv = server(m.clone()).await;
+    let app = plain_app();
+    let id = add_account(&app, srv.port, "password", "custom");
+    let b = backend(&app, id);
+    b.sync_all(&app).await.unwrap(); // ilk eşitleme: kurallar çalışmaz (canlı değil)
+    exec(&app.db(), "INSERT INTO rules (description, rule, created_at, position) VALUES ('oku', ?, 0, 1)", [json!({ "match": { "from_domain": "example.net" }, "actions": { "mark_read": true } }).to_string()]).unwrap();
+    {
+        let mut st = m.lock().unwrap();
+        st.boxes[0].2.extend((2..=26).map(|uid| Msg { uid, gm: None, seen: false }));
+        st.fail_uid = Some(22); // ikinci parti (22..26) başarısız
+    }
+    let r = b.sync_all(&app).await;
+    assert!(r.is_err(), "{:?} {:#?} {:?}", r.map(|_| ()).err().map(|e| e.code), srv.commands(), seen_of(&app));
+    let s = seen_of(&app);
+    assert_eq!(s.len(), 21, "ilk parti (2..21) yerelde");
+    assert!(s[1..].iter().all(|(_, seen)| *seen == 1), "kural ilk partiye uygulanmalı: {s:?}");
+    assert!(srv.commands().iter().any(|c| c.starts_with("UID STORE") && c.contains("\\Seen")), "okundu sunucuya da yazılır");
+    // Yeniden deneme: kalanlar gelir, kural onlara da uygulanır.
+    m.lock().unwrap().fail_uid = None;
+    b.sync_all(&app).await.unwrap();
+    let s = seen_of(&app);
+    assert_eq!(s.len(), 26);
+    assert!(s[1..].iter().all(|(_, seen)| *seen == 1), "{s:?}");
+}
