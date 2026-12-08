@@ -143,7 +143,7 @@ Tarayıcı açılamayan ortamlar (`--no-open`, uzak sunucu): kullanıcı termina
 
 ### `GET /api/session` (çerez istemez)
 ```json
-{"authenticated": true, "password_login": false, "demo": true, "version": "0.2.0"}
+{"authenticated": true, "password_login": false, "demo": true, "version": "0.3.0"}
 ```
 
 ### `POST /api/login` (çerez istemez)

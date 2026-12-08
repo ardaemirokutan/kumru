@@ -4,12 +4,12 @@ Kumru, kendi bilgisayarınızda çalışan bir e-posta istemcisidir: tek bir Nod
 
 [English](README.md)
 
-Durum: v0.2, erken sürüm. Önem verdiğiniz bir hesabı bağlamadan önce [Bilinen sınırlar](#bilinen-sınırlar) bölümünü okuyun.
+Durum: v0.3, erken sürüm. Önem verdiğiniz bir hesabı bağlamadan önce [Bilinen sınırlar](#bilinen-sınırlar) bölümünü okuyun.
 
 <p>
   <img src="docs/assets/konusma-1440-light.png" alt="Masaüstünde Kumru: klasörler, araçlar, bölünmüş gelen kutusu ve özetiyle açık bir konuşma" width="62%">
   <img src="docs/assets/gelen-kutusu-390-light.png" alt="Telefonda Kumru: tek sütunda gelen kutusu" width="17%">
-  <img src="docs/assets/coklu-secim-390-light.png" alt="Telefonda çoklu seçim: üç konuşma seçili, üstte toplu işlem çubuğu" width="17%">
+  <img src="docs/assets/konusma-390-light.png" alt="Telefonda bir konuşma: üstte özet kartı, altında iletiler, en altta eylem çubuğu" width="17%">
 </p>
 
 ## Neler yapar
@@ -35,6 +35,7 @@ Durum: v0.2, erken sürüm. Önem verdiğiniz bir hesabı bağlamadan önce [Bil
 - Hesap durumu (bağlı, eşitleniyor, şifre kabul edilmedi, bağlantı yok) ve ne yapılacağı arayüzde yazar; şifre hesabı silmeden güncellenir.
 - Komut paleti (Ctrl/Cmd+K) ve Gmail benzeri kısayollar; her şey fareyle ve dokunarak da yapılır.
 - Masaüstünde üç bölme, telefonda tek sütun, açık ve koyu tema, PWA olarak kurulabilir.
+- Ayarlar > Görünüm altında üç stil: Sade (varsayılan: beyaz zemin, tek mavi vurgu, yuvarlak hatlar), Canlı (fuşya ve nane, kalın başlıklar) ve Keskin (soğuk gri ve kobalt, küçük köşeler, sıkı satırlar). Seçim sunucuda değil tarayıcıda saklanır.
 - Arayüz Türkçe ve İngilizce.
 
 ## Hızlı başlangıç
@@ -68,7 +69,11 @@ Demo, uydurma yaklaşık 60 postalık bir kutu ve sahte bir yapay zekâ kullanı
 
 ## Hesap ekleme
 
-Kumru, IMAP ve SMTP'ye normal şifrenizle değil **uygulama şifresiyle** bağlanır. Kurulum ekranı seçtiğiniz sağlayıcı için bu adımları gösterir ve sunucu ayarlarını kendisi doldurur.
+Kumru IMAP ve SMTP ile bağlanır. İki giriş yöntemi vardır.
+
+### Giriş yöntemleri
+
+**Uygulama şifresi (varsayılan).** Aşağıdaki tablodaki her sağlayıcıyla çalışır. Sağlayıcınızda Kumru için ayrı bir şifre oluşturursunuz; normal şifreniz hiç girilmez. Kurulum ekranı seçtiğiniz sağlayıcı için adımları gösterir ve sunucu ayarlarını kendisi doldurur.
 
 | Sağlayıcı | Uygulama şifresi nereden alınır |
 |---|---|
@@ -78,7 +83,12 @@ Kumru, IMAP ve SMTP'ye normal şifrenizle değil **uygulama şifresiyle** bağla
 | Yahoo | Ön ayarı vardır; adımlar kurulum ekranında yazar. |
 | Diğer | IMAP ve SMTP sunucusunu, portu ve güvenlik türünü kendiniz yazarsınız. |
 
-**Outlook.com ve Microsoft 365 henüz desteklenmiyor.** Bu hizmetler yalnız OAuth ile giriş kabul ediyor; Kumru'da OAuth yok.
+**OAuth (Microsoft ve Google).** Outlook.com, Hotmail ve Microsoft 365 yalnız OAuth kabul eder; bunlar için tek yol budur. Gmail iki yöntemle de bağlanabilir. Kumru kendi istemci kimliğiyle gelmez: Microsoft'ta ya da Google'da kendi uygulamanızı kaydedip kimliğini Ayarlar > Giriş kimlikleri bölümüne yapıştırırsınız. Nedeni: ortak bir Gmail istemcisi, kısıtlı `https://mail.google.com/` kapsamı için Google doğrulamasından geçmek zorunda; bu doğrulama ücretli bir dış güvenlik denetimi içerir. Bu yüzden ortak bir kimlik gömülmedi.
+
+- Microsoft (cihaz koduyla giriş): Microsoft Entra'da yeni bir uygulama kaydı açın, hesap türü "Herhangi bir kuruluş dizinindeki hesaplar ve kişisel Microsoft hesapları" olsun. Yönlendirme adresi gerekmez. Kimlik doğrulama bölümünde "Genel istemci akışlarına izin ver" seçeneğini Evet yapın. Kumru kısa bir kod gösterir; bu kodu herhangi bir tarayıcıda Microsoft'un sayfasına girersiniz.
+- Google (PKCE ile tarayıcıdan giriş): Google Cloud'da Gmail API'yi etkinleştirin, izin ekranına `https://mail.google.com/` kapsamını ekleyin, uygulamayı yayınlayın (Test durumunda kalırsa giriş 7 günde bir düşer) ve uygulama türü "Masaüstü uygulaması" olan bir OAuth istemcisi oluşturun. İstemci kimliğini ve istemci sırrını Kumru'ya yapıştırın. Google girişi yalnız Kumru aynı bilgisayarda (`127.0.0.1`) açıkken çalışır.
+- Anahtarlar şifreler gibi şifreli saklanır ve kendiliğinden yenilenir. Yenileme reddedilirse (izni geri aldınız ya da süresi doldu) hesapta "yeniden giriş yapın" yazar; yerel postalarınız yerinde kalır.
+- **Gerçek bir Google ya da Microsoft hesabıyla henüz sınanmadı.** Akışlar yalnız taklit yanıtlarla sınandı.
 
 Bağlantı kurulamazsa Kumru hangi tarafın (gelen ya da giden) neden başarısız olduğunu ve ne deneyebileceğinizi söyler. Uygulama şifresi sonradan değişirse Ayarlar > Hesaplar > "Şifreyi güncelle" ile yenisini yazarsınız; yeni şifre kaydedilmeden önce sunucuda sınanır, postalarınız ve ayarlarınız yerinde kalır.
 
@@ -109,7 +119,7 @@ Posta bulut modele gitmeden önce doğrulama kodları ile kart, IBAN, telefon ve
 
 - Postalar bilgisayarınızdaki bir SQLite veritabanında durur. Hesap şifreleri diskte şifrelidir (AES-256-GCM), anahtar ayrı bir dosyadadır.
 - Telemetri yoktur. Kumru yalnız sizin ayarladığınız posta sunucularına ve yapay zekâ sunucusuna bağlanır.
-- Sunucu `127.0.0.1` adresini dinler. Giriş, beş dakika geçerli tek kullanımlık bir anahtarla (URL parçasında taşınır), sonrasında HttpOnly ve SameSite=Strict bir çerezle yapılır. İsteklerde Origin ve Host denetlenir. Başka bir adresi dinlemek için önce parola belirlemek gerekir (`npm start -- --set-password`).
+- Sunucu `127.0.0.1` adresini dinler. Giriş, beş dakika geçerli tek kullanımlık bir anahtarla (URL parçasında taşınır), sonrasında HttpOnly ve SameSite=Strict bir çerezle yapılır. Oturumu kapatmak ya da yeni parola belirlemek, tüm cihazlardaki oturumları sonlandırır. İsteklerde Origin ve Host denetlenir. Başka bir adresi dinlemek için önce parola belirlemek gerekir (`npm start -- --set-password`).
 - E-posta HTML'i sunucuda yeniden yazılır ve yalnız betik çalıştıramayan, aynı kökene erişemeyen sandbox'lı bir iframe içinde, kendi Content-Security-Policy'siyle gösterilir.
 - Uzak görseller siz isteyene kadar engellidir. İstediğinizde, özel ağ adreslerine gitmeyi reddeden yerel bir vekil tarafından çekilir; gönderen tarayıcınızı görmez. Okundu bilgisi gönderilmez.
 - Ekler her zaman indirilir, tarayıcıda açılmaz.
@@ -147,7 +157,8 @@ Posta bulut modele gitmeden önce doğrulama kodları ile kart, IBAN, telefon ve
 - Yazdırma postanın düz metnini basar; HTML görünümü basılmaz.
 - Takvim davetinin yalnız özeti gösterilir; davete yanıt gönderilmez.
 - Arayüz kendiliğinden yalnız Chromium'da sınanıyor; Safari, Firefox ve gerçek telefonlar denetlenmedi.
-- OAuth yok; bu yüzden Outlook.com ve Microsoft 365 yok.
+- OAuth girişi (Microsoft ve Google) gerçek hesapla denenmedi ve kendi uygulama kaydınızı ister (bkz. [Giriş yöntemleri](#giriş-yöntemleri)).
+- Google girişi yalnız Kumru aynı bilgisayarda açıkken çalışır; ağdan ya da alan adıyla açılan Kumru'da Gmail için uygulama şifresi kullanılır.
 - HTML temizleyici regex tabanlıdır. Asıl güvence sandbox'lı iframe ile Content-Security-Policy'dir; temizleyici ek katmandır.
 - HTML postanın yüksekliği kestirilir, çünkü sandbox'lı çerçeve ölçülemez. Her postanın yanında "büyüt" denetimi vardır.
 - Tek kullanıcılıdır; ayrı kullanıcı hesapları yoktur.
@@ -155,7 +166,7 @@ Posta bulut modele gitmeden önce doğrulama kodları ile kart, IBAN, telefon ve
 
 ## Yol haritası
 
-v0.2 kapsamı dışında, sonrası için düşünülenler: OAuth (Gmail ve Microsoft), JMAP, PGP ve S/MIME, takvim ve kişi eşitleme, çok kullanıcılı sunucu, App Store / Play Store mobil uygulaması, eklenti sistemi.
+v0.3 kapsamı dışında, sonrası için düşünülenler: JMAP, PGP ve S/MIME, takvim ve kişi eşitleme, çok kullanıcılı sunucu, App Store / Play Store mobil uygulaması, eklenti sistemi.
 
 ## Geliştirme
 
