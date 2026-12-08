@@ -92,7 +92,7 @@ fn send_json(v: &J, headers: &[(&str, &str)]) -> Resp {
 }
 fn fail(e: &HttpError) -> Resp {
     let mut o = json!({ "code": e.code, "message": e.message }).as_object().cloned().unwrap_or_default();
-    o.extend(e.extra.clone().unwrap_or_default());
+    o.extend(e.extra.as_deref().cloned().unwrap_or_default());
     send(e.status, json!({ "error": o }).to_string().into_bytes(), &[])
 }
 

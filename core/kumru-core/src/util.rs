@@ -12,7 +12,8 @@ pub struct HttpError {
     pub status: u16,
     pub code: String,
     pub message: String,
-    pub extra: Option<Obj>,
+    /// Kutulu: hata türü küçük kalsın (her Result bunu taşır).
+    pub extra: Option<Box<Obj>>,
     /// Yalnız günlüğe giden kısa ayrıntı (500'lerde); yanıta yazılmaz.
     pub detail: Option<String>,
 }

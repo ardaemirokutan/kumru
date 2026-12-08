@@ -122,7 +122,7 @@ fn oauth_start(app: &App, db: &Connection, kind: &str, loopback: bool) -> Res<Re
     let a = oauth_availability(app, &settings::get(app, db)?, kind, loopback);
     if !truthy(&a["available"]) {
         let mut e = err(409, "oauth_unavailable", a["message"].as_str().unwrap_or(""));
-        e.extra = json!({ "reason": a["reason"] }).as_object().cloned();
+        e.extra = json!({ "reason": a["reason"] }).as_object().cloned().map(Box::new);
         return Err(e);
     }
     Err(not_implemented("OAuth ile giriş akışı"))

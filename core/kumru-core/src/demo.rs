@@ -24,6 +24,7 @@ fn ident(s: &str) -> Res<&str> {
 }
 
 pub fn seed(app: &App, db: &Connection, now: i64) -> Res<()> {
+    let now = now / 1000 * 1000; // posta tarihleri saniye duyarlıklıdır (Node'da Date başlığından gelir)
     let day3 = iso(now + 3 * 86_400_000)[..10].replace('-', "");
     let tables = SEED["tables"].as_object().ok_or_else(|| internal("tohum: tables yok"))?;
     tx(db, || {

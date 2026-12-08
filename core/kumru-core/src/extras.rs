@@ -216,7 +216,7 @@ pub fn eml_of(app: &App, db: &Connection, id: i64) -> Res<(String, Vec<u8>)> {
     }
     let date = chrono::DateTime::from_timestamp_millis(gi(&m, "date")).map(|d| d.format("%a, %d %b %Y %H:%M:%S +0000").to_string()).unwrap_or_default();
     let mut head = format!("From: {}\r\nTo: {}\r\n", addr_line(&json!([{ "name": m["from_name"], "email": m["from_email"] }]).to_string()), addr_line(gs(&m, "to_json")));
-    if parse_arr(gs(&m, "cc_json")).first().is_some() {
+    if !parse_arr(gs(&m, "cc_json")).is_empty() {
         head.push_str(&format!("Cc: {}\r\n", addr_line(gs(&m, "cc_json"))));
     }
     head.push_str(&format!("Subject: {}\r\nDate: {date}\r\n", hdr(gs(&m, "subject"))));

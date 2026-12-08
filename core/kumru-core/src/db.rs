@@ -170,7 +170,7 @@ fn to_obj(r: &rusqlite::Row, names: &[String]) -> rusqlite::Result<Obj> {
 /// Satırları JSON nesnesi olarak döner (sütun adı -> değer). Tüm sorgular parametrelidir.
 pub fn rows<P: Params>(db: &Connection, sql: &str, p: P) -> Res<Vec<Obj>> {
     let mut st = db.prepare(sql)?;
-    let names: Vec<String> = st.column_names().into_iter().map(|s| s.to_string()).collect();
+    let names: Vec<String> = st.column_names().map(|s| s.to_string()).collect();
     let out = st.query_map(p, |r| to_obj(r, &names))?.collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(out)
 }
