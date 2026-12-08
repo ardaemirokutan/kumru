@@ -172,6 +172,16 @@ pub async fn handle(app: &Arc<App>, rq: &Req<'_>) -> Res<Reply> {
                 None => json!({ "loaded": 0 }),
             }
         }
+        // AI uçları ağa çıkar: veritabanı kilidi istek boyunca tutulmaz.
+        ("POST", "/api/ai/test") => ai::test(app, &json()?).await?,
+        ("POST", "/api/ai/summary") => ai::summarize(app, &json()?).await?,
+        ("POST", "/api/ai/draft") => ai::draft_reply(app, &json()?).await?,
+        ("POST", "/api/ai/classify") => ai::classify_messages(app, &J::Object(json()?)).await?,
+        ("POST", "/api/ai/ask") => ai::ask(app, &json()?).await?,
+        ("POST", "/api/ai/today") => ai::today(app, &json()?).await?,
+        ("POST", "/api/ai/rewrite") => ai::rewrite(app, &json()?).await?,
+        ("POST", "/api/ai/translate") => ai::translate(app, &json()?).await?,
+        ("POST", "/api/ai/rule") => ai::rule_from_text(app, &json()?).await?,
         // OAuth uçları veritabanı kilidini kendileri alır: kilit tutan sync_route'a girmez.
         ("GET", "/api/oauth/status") => {
             let lb = rq.loopback_base.is_some();
@@ -367,18 +377,6 @@ fn sync_route(app: &Arc<App>, db: &Connection, rq: &Req, pat: &str, p: &[String]
         ("DELETE", "/api/searches/:id") => SEARCHES.delete(app, db, p0)?,
 
         ("GET", "/api/ai/status") => ai::status(app, db)?,
-        ("POST", "/api/ai/test") => {
-            json()?;
-            ai::test(app, db)?
-        }
-        ("POST", "/api/ai/summary") => ai::summarize(app, db, &json()?)?,
-        ("POST", "/api/ai/draft") => ai::draft_reply(app, db, &json()?)?,
-        ("POST", "/api/ai/classify") => ai::classify_messages(app, db, &J::Object(json()?))?,
-        ("POST", "/api/ai/ask") => ai::ask(app, db, &json()?)?,
-        ("POST", "/api/ai/today") => ai::today(app, db, &json()?)?,
-        ("POST", "/api/ai/rewrite") => ai::rewrite(app, db, &json()?)?,
-        ("POST", "/api/ai/translate") => ai::translate(app, db, &json()?)?,
-        ("POST", "/api/ai/rule") => ai::rule_from_text(app, db, &json()?)?,
         _ => return Err(err(404, "not_found", "Böyle bir uç nokta yok")),
     };
     Ok(v)

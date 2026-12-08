@@ -12,7 +12,10 @@
   ağ yok: `AppOptions.fetch` / `probe` / `no_backends`). Devralınan yarım işte bulunan hata: `/api/oauth/status`, Google `start` ve
   akış iptali, veritabanı kilidini tutan `sync_route` içinde yeniden kilit alıyordu (kilitlenme); kilitsiz bölüme taşındı.
   Sınanmayan: arka ucun XOAUTH2 ile gerçek IMAP'e bağlanması (taklit IMAP sunucusu yok; kumru-mail birim testi + kod incelemesi).
-- [ ] 6. Gerçek AI sağlayıcıları (501).
+- [x] 6. Gerçek AI sağlayıcıları (`ai.rs`): Anthropic Messages API, OpenAI uyumlu uç, Ollama; Node istem metinleri, `dataBlock`,
+  maskeleme (bulutta açık, Ollama'da yok, dönüştür/çeviride geri açılabilir), şema doğrulayıcı + çit içinden JSON çıkarma, kayıtlı
+  anahtar yalnız kayıtlı sağlayıcı + adresle. AI işlevleri eşzamansız: veritabanı kilidi ağ çağrısı boyunca tutulmaz. Testler
+  `tests/ai.rs` (8; yalnız taklit HTTP ile, gerçek API'ye istek yok). Fark: 3xx yanıt izlenmez (Node fetch izler) -> ai_provider_error.
 - [ ] 7. Görsel vekili indirme, tek tık abonelikten çıkma (501).
 
 ### Aşama 2 kararları
@@ -52,7 +55,7 @@ Komutlar, mimari, kapsam tablosu, aşama 2/3 notları: `core/README.md`.
   (Node tarafı ce8befd ile aynı şemaya geçti; `tools/verify.mjs` iki yönde yeşil).
 - Giriş deneme sınırı: deneme parola doğrulamasından önce kilit altında sayılır.
 - Statik sunum: yalnız `Component::Normal`, `:` / `\` / NUL reddi, `canonicalize` + web klasörü içinde kalma.
-- AI: yalnız sahte sağlayıcı; istem metinleri ve JSON şema doğrulayıcı taşınmadı (gerçek sağlayıcıyla birlikte, `ai.rs` başındaki not).
+- AI: aşama 2'de gerçek sağlayıcılar eklendi (yukarıda madde 6).
 - `prepare_cached` yerine `prepare` (rusqlite'ta `cache` özelliği ek bağımlılık ister); ölçüm gerekirse açılır.
 
 ## Güvenlik incelemesi bulguları (2026-12-08, hepsi önce kırmızı testle doğrulandı)
@@ -82,7 +85,6 @@ Testler: `kumru-core/tests/http.rs`. Dosya adı alan diğer yollar (ek, .eml, y�
    (istemler + şema doğrulayıcı `src/ai/index.js`'ten), OAuth akışları.
 
 ## Bilinen eksikler / kestirmeler
-- AI istem metinleri ve JSON şema doğrulayıcı yok (yalnız sahte sağlayıcı).
 - `.eml` yeniden kurucusu küçük ve yerel (nodemailer çıktısıyla bayt bayt aynı değil; başlıklar ve ekler eşdeğer).
 - İşleyici içinde panik bağlantıyı kapatır (yanıt 500 yerine boş); panik yakalama katmanı yok. Bir kez yaşandı (derlenmeyen düzenli
   ifade), düzeltildi; tüm düzenli ifadeleri açılışta derleyen bir sınama yok.

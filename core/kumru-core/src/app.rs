@@ -147,10 +147,7 @@ impl App {
                 return;
             }
             app.classify_running.store(true, Ordering::SeqCst);
-            let r = {
-                let db = app.db();
-                crate::ai::classify_messages(&app, &db, &serde_json::json!({ "since": now_ms() - 3 * 24 * 3600 * 1000 }))
-            };
+            let r = crate::ai::classify_messages(&app, &serde_json::json!({ "since": now_ms() - 3 * 24 * 3600 * 1000 })).await;
             app.classify_running.store(false, Ordering::SeqCst);
             if let Err(e) = r {
                 app.log(&format!("otomatik sınıflandırma başarısız: {}", e.code));
