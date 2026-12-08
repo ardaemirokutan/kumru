@@ -18,8 +18,9 @@ cmd.tools.today = {
   icon: 'today', ai: 'today',
   async load({ silent, live }) {
     if (silent && today) return;   // canlı olaylarda modeli yeniden çağırma; kullanıcı "Yenile" der
-    try { const d = await post('/api/ai/today', { tz: new Date().getTimezoneOffset() }); if (live()) today = d; }
-    catch (e) { if (live()) today = { error: e }; }
+    // Yanıt geç gelip kullanıcı başka kutuya geçtiyse hiçbir şeye (S.cursor dahil) dokunulmaz.
+    try { const d = await post('/api/ai/today', { tz: new Date().getTimezoneOffset() }); if (!live()) return; today = d; }
+    catch (e) { if (!live()) return; today = { error: e }; }
     S.cursor = null;
   },
   render() {
@@ -64,7 +65,7 @@ function subRow(s) {
         s.in_inbox ? h('span', { class: 'chip' }, t('subs.in_inbox', { n: s.in_inbox })) : null, s.unread ? h('span', { class: 'chip reply' }, t('n.unread', { n: s.unread })) : null),
       h('div', { class: 'row-acts' },
         // Çıkış her zaman onay ister (cmd.unsubscribe onay kutusu açar).
-        h('button', { type: 'button', class: 'btn sm', onclick: () => cmd.unsubscribe({ id: s.unsubscribe.message_id, list_unsubscribe: s.unsubscribe, from: { name: s.name, email: s.email }, account_id: null }), title: t('subs.leave.h', { who }), 'aria-label': t('subs.leave.h', { who }) }, t('subs.leave')),
+        !s.unsubscribe ? null : h('button', { type: 'button', class: 'btn sm', onclick: () => cmd.unsubscribe({ id: s.unsubscribe.message_id, list_unsubscribe: s.unsubscribe, from: { name: s.name, email: s.email }, account_id: null }), title: t('subs.leave.h', { who }), 'aria-label': t('subs.leave.h', { who }) }, t('subs.leave')),
         h('button', { type: 'button', class: 'btn sm', disabled: !s.in_inbox, onclick: async () => {
           try { const r = await post('/api/subscriptions/archive', { email: s.email }); undoable(t('subs.archived', { n: r.affected }), r.undo_token); await reload(); cmd.refreshCounts(); } catch (e) { toastErr(errText(e)); }
         }, title: t('subs.archive.h', { n: s.in_inbox }), 'aria-label': t('subs.archive.h', { n: s.in_inbox }) }, t('subs.archive')),
@@ -143,7 +144,7 @@ function ruleRow(r, i) {
       h('div', { class: 'row-snip wrap' }, cmd.ruleText(r)),
       h('div', { class: 'row-acts' },
         h('button', { type: 'button', class: 'btn sm', onclick: () => cmd.openRule(reload, r) }, icon('compose', 16), t('edit')),
-        iconBtn('up', t('rules.up'), () => move(-1), i === 0 ? 'sm dis' : 'sm'), iconBtn('down', t('rules.down'), () => move(1), i === rules.length - 1 ? 'sm dis' : 'sm'),
+        Object.assign(iconBtn('up', t('rules.up'), () => move(-1), 'sm'), { disabled: i === 0 }), Object.assign(iconBtn('down', t('rules.down'), () => move(1), 'sm'), { disabled: i === rules.length - 1 }),
         h('span', { class: 'grow' }),
         h('button', { type: 'button', class: 'btn sm danger-o', 'aria-label': `${t('delete')}: ${r.description || ''}`, onclick: async () => {
           if (!await confirm({ title: t('rules.del'), text: t('rules.del.q', { name: r.description || cmd.ruleText(r) }), ok: t('delete'), danger: true })) return;
@@ -161,14 +162,15 @@ cmd.tools.rules = {
 };
 
 // ---- Kayıtlı aramalar ("Görünümler", API.md §17.5) ----
-cmd.saveSearch = (query) => {
-  const name = h('input', { type: 'text', class: 'inp', maxLength: 100, value: query.slice(0, 100), autofocus: true });
+// existing verilirse yeniden adlandırma.
+cmd.saveSearch = (query, existing) => {
+  const name = h('input', { type: 'text', class: 'inp', maxLength: 100, value: existing?.name || query.slice(0, 100), autofocus: true });
   const err = h('p', { class: 'form-err', role: 'alert' });
   const save = async (d) => {
     if (!name.value.trim()) { name.focus(); return; }
-    try { await post('/api/searches', { name: name.value.trim(), query }); d.close(); await cmd.loadExtras(); toast({ text: t('view.saved'), duration: 4000 }); } catch (e) { err.textContent = errText(e); }
+    try { if (existing) await patch(`/api/searches/${existing.id}`, { name: name.value.trim() }); else await post('/api/searches', { name: name.value.trim(), query }); d.close(); await cmd.loadExtras(); toast({ text: t('view.saved'), duration: 4000 }); } catch (e) { err.textContent = errText(e); }
   };
-  const d = dialog({ title: t('view.save'), cls: 'small', body: h('form', { class: 'stack', onsubmit: (e) => { e.preventDefault(); save(d); } },
+  const d = dialog({ title: t(existing ? 'view.rename' : 'view.save'), cls: 'small', body: h('form', { class: 'stack', onsubmit: (e) => { e.preventDefault(); save(d); } },
     field(t('view.name'), name, t('view.name.h')), h('code', { class: 'code sm' }, query), err), actions: [{ label: t('cancel'), fn: (x) => x.close() }, { label: t('save'), kind: 'primary', fn: save }] });
   name.select();
 };

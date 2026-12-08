@@ -1,14 +1,15 @@
 # Kumru
 
-Kumru, kendi bilgisayarınızda çalışan bir e-posta istemcisidir: tek bir Node.js süreci, tarayıcı arayüzü, her IMAP/SMTP hesabı ve yalnız öneride bulunan, isteğe bağlı yapay zekâ.
+Kumru, kendi bilgisayarınızda çalışan bir e-posta istemcisidir: tek bir Node.js süreci, tarayıcı arayüzü ya da masaüstü programı, her IMAP/SMTP hesabı ve yalnız öneride bulunan, isteğe bağlı yapay zekâ.
 
 [English](README.md)
 
-Durum: v0.1, erken sürüm. Önem verdiğiniz bir hesabı bağlamadan önce [Bilinen sınırlar](#bilinen-sınırlar) bölümünü okuyun.
+Durum: v0.2, erken sürüm. Önem verdiğiniz bir hesabı bağlamadan önce [Bilinen sınırlar](#bilinen-sınırlar) bölümünü okuyun.
 
 <p>
-  <img src="docs/assets/konusma-1440-light.png" alt="Masaüstünde Kumru: klasörler, bölünmüş gelen kutusu ve özetiyle açık bir konuşma" width="68%">
-  <img src="docs/assets/gelen-kutusu-390-light.png" alt="Telefonda Kumru: tek sütunda gelen kutusu" width="21%">
+  <img src="docs/assets/konusma-1440-light.png" alt="Masaüstünde Kumru: klasörler, araçlar, bölünmüş gelen kutusu ve özetiyle açık bir konuşma" width="62%">
+  <img src="docs/assets/gelen-kutusu-390-light.png" alt="Telefonda Kumru: tek sütunda gelen kutusu" width="17%">
+  <img src="docs/assets/coklu-secim-390-light.png" alt="Telefonda çoklu seçim: üç konuşma seçili, üstte toplu işlem çubuğu" width="17%">
 </p>
 
 ## Neler yapar
@@ -20,6 +21,18 @@ Durum: v0.1, erken sürüm. Önem verdiğiniz bir hesabı bağlamadan önce [Bil
 - `from:`, `has:attachment`, `is:unread`, `after:2026-12-01` gibi süzgeçlerle arama.
 - Listelerden çıkma (RFC 8058 tek tık, mailto ya da bağlantı); her zaman onayınızdan sonra.
 - Uzak görseller varsayılan kapalıdır; açtığınızda yerel bir vekil üzerinden yüklenir, izleme pikselleri sayılır.
+- Çoklu seçim ve toplu işlem: onay kutusu, Shift ile aralık, `x` tuşu, telefonda uzun basış; arşivle, sil, okundu/okunmadı, taşı, ertele, sekme değiştir; hepsi tek "Geri al" ile.
+- Doğrulama kodları yerelde algılanır; listede ve konuşmada "Kodu kopyala".
+- Sahtecilik uyarısı: SPF/DKIM/DMARC başarısızsa ya da görünen ad ile adres çelişiyorsa konuşmanın üstünde nedeni yazan bir şerit ve "bu göndericiyi engelle".
+- Abonelikler ekranı (çık, hepsini arşivle, hep Bülten'e koy) ve Ekler ekranı (türe göre süzme, arama, konuşmaya gitme).
+- Elle kurallar: gönderen, alıcı, konu ya da metin koşulu; sekmeye koy, arşivle, okundu yap, yıldızla. Önizleme kaç postayı etkilediğini gösterir.
+- Hazır yanıtlar, hesap başına imza, kayıtlı aramalar ("Görünümler"), konuşmayı sessize alma, gönderen engelleme.
+- "Yanıt gelmezse hatırlat": gönderirken seçilir; süre dolunca konuşma gelen kutusunun başına döner.
+- Takvim daveti (.ics) özeti, postayı .eml olarak indirme, yazdırma (düz metin).
+- Yeni "Önemli" posta için bildirim (izinle; yalnız gönderen ve konu görünür), sekme başlığında ve uygulama simgesinde okunmamış sayısı.
+- Yazarken sürükle-bırak ek ve panodan görsel yapıştırma.
+- Büyük ekler ilk eşitlemede indirilmez; eke dokununca posta sunucusundan çekilir.
+- Hesap durumu (bağlı, eşitleniyor, şifre kabul edilmedi, bağlantı yok) ve ne yapılacağı arayüzde yazar; şifre hesabı silmeden güncellenir.
 - Komut paleti (Ctrl/Cmd+K) ve Gmail benzeri kısayollar; her şey fareyle ve dokunarak da yapılır.
 - Masaüstünde üç bölme, telefonda tek sütun, açık ve koyu tema, PWA olarak kurulabilir.
 - Arayüz Türkçe ve İngilizce.
@@ -45,6 +58,14 @@ npm run demo
 
 Demo, uydurma yaklaşık 60 postalık bir kutu ve sahte bir yapay zekâ kullanır. Ağa istek atmaz, diske yazmaz.
 
+## Masaüstü programı
+
+`desktop/` klasöründe Kumru'nun Electron ile paketlenmiş hâli vardır: çift tıklanır, kendi penceresinde açılır, sunucu programın içinde yalnız `127.0.0.1` üzerinde çalışır, adres ya da parola yazılmaz. Veri yine `~/.kumru` klasöründedir. Geliştirme, derleme ve güvenlik modeli: [desktop/README.md](desktop/README.md).
+
+- Kurulum dosyaları (Windows `.exe`, macOS `.dmg`, Linux `.AppImage`) bir sürüm etiketi itildiğinde derlenir ve [GitHub Releases](https://github.com/ardaemirokutan/kumru/releases) sayfasına eklenir. Orada henüz sürüm yoksa `cd desktop && npm install && npm run dist` ile kendiniz derleyebilirsiniz.
+- Paketler imzasızdır. Windows'ta SmartScreen uyarı gösterir ("Ek bilgi" > "Yine de çalıştır"); macOS'ta Gatekeeper engeller (Sistem Ayarları > Gizlilik ve Güvenlik > "Yine de Aç").
+- Otomatik güncelleme yoktur; yeni sürüm elle indirilip kurulur.
+
 ## Hesap ekleme
 
 Kumru, IMAP ve SMTP'ye normal şifrenizle değil **uygulama şifresiyle** bağlanır. Kurulum ekranı seçtiğiniz sağlayıcı için bu adımları gösterir ve sunucu ayarlarını kendisi doldurur.
@@ -57,9 +78,9 @@ Kumru, IMAP ve SMTP'ye normal şifrenizle değil **uygulama şifresiyle** bağla
 | Yahoo | Ön ayarı vardır; adımlar kurulum ekranında yazar. |
 | Diğer | IMAP ve SMTP sunucusunu, portu ve güvenlik türünü kendiniz yazarsınız. |
 
-**Outlook.com ve Microsoft 365 henüz desteklenmiyor.** Bu hizmetler yalnız OAuth ile giriş kabul ediyor; Kumru v0.1'de OAuth yok.
+**Outlook.com ve Microsoft 365 henüz desteklenmiyor.** Bu hizmetler yalnız OAuth ile giriş kabul ediyor; Kumru'da OAuth yok.
 
-Bağlantı kurulamazsa Kumru hangi tarafın (gelen ya da giden) neden başarısız olduğunu ve ne deneyebileceğinizi söyler.
+Bağlantı kurulamazsa Kumru hangi tarafın (gelen ya da giden) neden başarısız olduğunu ve ne deneyebileceğinizi söyler. Uygulama şifresi sonradan değişirse Ayarlar > Hesaplar > "Şifreyi güncelle" ile yenisini yazarsınız; yeni şifre kaydedilmeden önce sunucuda sınanır, postalarınız ve ayarlarınız yerinde kalır.
 
 ## Yapay zekâ (isteğe bağlı)
 
@@ -77,6 +98,9 @@ Modele ne, ne zaman gider:
 - **Taslak yanıt**: o konuşma ve yazdığınız yönerge. Taslak düzenleme kutusuna düşer; gönderip göndermemek sizin elinizdedir.
 - **Gelen kutuna sor**: Kumru önce yerelde arar, modele en çok 8 eşleşen posta verir.
 - **Düz dille kural**: model cümlenizi kurala çevirir. Kaç postayı etkilediğini görür, onaylarsınız; onaysız hiçbir şey kaydedilmez.
+- **Bugün**: bugün gelen Önemli postalar ve son 14 günün yanıt bekleyenleri (en çok 20 konuşma); yalnız "Bugün" ekranını açtığınızda. Her madde kaynak konuşmaya gider.
+- **Metni dönüştür** (kısalt, resmileştir, samimileştir, yazımı düzelt, çevir): yazdığınız metin ya da seçtiğiniz bölüm. Sonucu önizlersiniz; "Uygula" demeden metniniz değişmez.
+- **Postayı çevir**: o posta; yalnız siz istediğinizde.
 - Yeni postaların **kendiliğinden sınıflandırılması** varsayılan kapalıdır. Açıkken yeni postalar modele gider; model yalnız sekmeyi ve "yanıt bekliyor" işaretini değiştirebilir.
 
 Posta bulut modele gitmeden önce doğrulama kodları ile kart, IBAN, telefon ve kimlik numarası benzeri sayılar maskelenir (varsayılan açık; Ollama'da uygulanmaz). Posta metni sınırları belli bir veri bloğu olarak verilir, çağrılar araçsız yapılır, model çıktısı düz metin olarak gösterilir. Model hiçbir zaman posta göndermez, silmez, taşımaz; bu işlemlerin her biri sizin ayrı bir tıklamanızdır.
@@ -107,18 +131,23 @@ Posta bulut modele gitmeden önce doğrulama kodları ile kart, IBAN, telefon ve
 | `s` | Yıldız |
 | `Shift+U` | Okunmadı yap |
 | `!` | Spam bildir |
+| `m` | Konuşmayı sessize al / sesi aç |
+| `x` | Konuşmayı seç / bırak (seçim varken `e` ve `#` seçililere uygulanır) |
 | `z` | Geri al |
-| `g` sonra `i` / `s` / `d` / `t` / `a` | Gelen Kutusu / Yıldızlı / Taslaklar / Gönderilenler / Tüm postalar |
+| `g` sonra `i` / `s` / `d` / `t` / `a` / `b` | Gelen Kutusu / Yıldızlı / Taslaklar / Gönderilenler / Tüm postalar / Bugün |
 | `?` | Kısayol listesi |
 
 ## Bilinen sınırlar
 
-- Gerçek Gmail ya da iCloud hesabıyla henüz sınanmadı. IMAP/SMTP kodu yalnız GreenMail adlı sınama posta sunucusuyla sınandı.
+- Gerçek Gmail ya da iCloud hesabıyla henüz sınanmadı. Gmail'e özgü davranışlar (aynı postanın birden çok klasörde görünmesi, arşivleme, Gönderilenler kopyası) ve IMAP/SMTP kodu yalnız taklit sunucuyla ve GreenMail adlı sınama posta sunucusuyla sınandı.
 - Gerçek Anthropic, OpenAI uyumlu ya da Ollama API'leriyle henüz sınanmadı; yalnız sahte sağlayıcıyla sınandı.
-- Windows'ta sınanmadı. Geliştirme ve testler Linux'ta yapıldı.
+- Masaüstü programı yalnız Linux'ta sınandı. Windows ve macOS paketleri sürüm iş akışında (CI) derlenir; bu paketler gerçek makinede henüz denenmedi. Komut satırı sürümü de Windows'ta sınanmadı.
+- Kural eylemleri (arşivle, okundu yap, yıldızla) yalnız Kumru çalışırken gelen postaya uygulanır; Kumru kapalıyken gelenlere kendiliğinden işlemez.
+- Bildirimler tarayıcı izni ister. iPhone ve iPad'de yalnız Kumru "Ana Ekrana Ekle" ile kurulduktan sonra çalışır; gerçek telefonda denenmedi.
+- Yazdırma postanın düz metnini basar; HTML görünümü basılmaz.
+- Takvim davetinin yalnız özeti gösterilir; davete yanıt gönderilmez.
 - Arayüz kendiliğinden yalnız Chromium'da sınanıyor; Safari, Firefox ve gerçek telefonlar denetlenmedi.
 - OAuth yok; bu yüzden Outlook.com ve Microsoft 365 yok.
-- Listede çoklu seçim yok; eylemler tek konuşmaya uygulanır.
 - HTML temizleyici regex tabanlıdır. Asıl güvence sandbox'lı iframe ile Content-Security-Policy'dir; temizleyici ek katmandır.
 - HTML postanın yüksekliği kestirilir, çünkü sandbox'lı çerçeve ölçülemez. Her postanın yanında "büyüt" denetimi vardır.
 - Tek kullanıcılıdır; ayrı kullanıcı hesapları yoktur.
@@ -126,11 +155,11 @@ Posta bulut modele gitmeden önce doğrulama kodları ile kart, IBAN, telefon ve
 
 ## Yol haritası
 
-v0.1 kapsamı dışında, sonrası için düşünülenler: OAuth (Gmail ve Microsoft), JMAP, PGP ve S/MIME, takvim ve kişiler, çok kullanıcılı sunucu, yerel mobil uygulama, eklenti sistemi.
+v0.2 kapsamı dışında, sonrası için düşünülenler: OAuth (Gmail ve Microsoft), JMAP, PGP ve S/MIME, takvim ve kişi eşitleme, çok kullanıcılı sunucu, App Store / Play Store mobil uygulaması, eklenti sistemi.
 
 ## Geliştirme
 
-Sunucuda da arayüzde de derleme adımı yoktur. Klasörler: `src/` sunucu, `web/` arayüz, `test/` testler, `docs/SPEC.md` ürün tanımı, `docs/API.md` ikisi arasındaki HTTP sözleşmesi.
+Sunucuda da arayüzde de derleme adımı yoktur. Klasörler: `src/` sunucu, `web/` arayüz, `desktop/` masaüstü programı, `test/` testler, `docs/SPEC.md` ürün tanımı, `docs/API.md` ikisi arasındaki HTTP sözleşmesi.
 
 ```sh
 npm test            # birim testleri (node:test)

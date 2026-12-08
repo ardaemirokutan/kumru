@@ -159,7 +159,7 @@ function warnStrip(m) {
       h('ul', {}, w.reasons.map((k) => h('li', {}, t(`warn.${k}`, { claimed: w.claimed ? w.claimed[0].toLocaleUpperCase() + w.claimed.slice(1) : '', email: m.from.email }, k)))),
       h('p', {}, t('warn.advice')),
       h('div', { class: 'inline' },
-        m.sender_status === 'blocked' ? h('span', { class: 'chip' }, icon('block', 13), t('block.already')) : h('button', { type: 'button', class: 'btn sm', onclick: () => cmd.blockSender(m.from, true, m.sender_status) }, icon('block', 16), t('block.ok')),
+        m.sender_status === 'blocked' ? h('span', { class: 'chip' }, icon('block', 13), t('block.already')) : h('button', { type: 'button', class: 'btn sm', onclick: () => cmd.blockSender(m.from) }, icon('block', 16), t('block.ok')),
         (S.thread?.data?.thread.folder_roles || []).includes('spam') ? null : h('button', { type: 'button', class: 'btn sm', onclick: () => cmd.act('spam', [S.thread.id]) }, icon('spam', 16), t('act.spam')))));
 }
 function otpCard(m) {
@@ -276,7 +276,7 @@ function message(m, isLast) {
         m.eml_url ? { label: t('msg.eml'), icon: 'download', fn: () => { const a = h('a', { href: m.eml_url, download: '', hidden: true }); document.body.append(a); a.click(); a.remove(); } } : null,
         m.list_unsubscribe ? { label: t('unsub.title'), icon: 'eyeOff', fn: () => cmd.unsubscribe(m) } : null,
         me ? null : { sep: true },
-        me ? null : m.sender_status === 'blocked' ? { label: t('block.undo'), icon: 'check', fn: () => cmd.blockSender(m.from, false) } : { label: t('block.ok'), icon: 'block', danger: true, fn: () => cmd.blockSender(m.from, true, m.sender_status) },
+        me ? null : m.sender_status === 'blocked' ? { label: t('block.undo'), icon: 'check', fn: () => cmd.blockSender(m.from, false) } : { label: t('block.ok'), icon: 'block', danger: true, fn: () => cmd.blockSender(m.from) },
       ]), 'sm')) : null);
   const el = h('article', { class: `msg ${open ? 'open' : ''}`, dataset: { id: m.id }, 'aria-label': t('thread.msgFrom', { who: nameOf(m.from) }) }, head);
   if (!open) return el;

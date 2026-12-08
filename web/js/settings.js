@@ -48,6 +48,29 @@ cmd.openSettings = (tab = 'general') => {
   dlg = dialog({ title: t('settings'), cls: 'settings', body: h('div', { class: 'set' }, nav, pane), onClose: () => { dlg = null; redraw = null; } });
 };
 
+// "Şifreyi güncelle": yeni bilgi önce sunucuda sınanır, başarısızsa eski bilgi kalır (API.md §4). Hesap silinmez.
+function pwBox(a, st, refresh) {
+  const pw = h('input', { type: 'password', class: 'inp', autocomplete: 'off' });
+  const user = h('input', { type: 'text', class: 'inp', value: a.username || '', autocomplete: 'off', spellcheck: false });
+  const err = h('p', { class: 'form-err', role: 'alert' });
+  const go = async () => {
+    err.textContent = '';
+    const body = {}, u = user.value.trim();
+    if (pw.value) body.password = pw.value;
+    if (u && u !== a.username) body.username = u;
+    // Kullanıcı adı değişiyorsa şifre zorunlu: kayıtlı şifre başka bir kimlikle sunucuya gönderilmez.
+    if (!body.password) { err.textContent = t(body.username ? 'err.password_required' : 'acc.pw.need'); pw.focus(); return; }
+    try { await patch(`/api/accounts/${a.id}`, body); await cmd.loadMeta(); toast({ text: t('acc.pw.done'), duration: 4000 }); refresh(); }
+    catch (e) {
+      const bad = e.code === 'connection_failed' ? [e.body.imap, e.body.smtp].find((x) => x && !x.ok) : null;
+      err.textContent = bad ? `${t(`conn.${bad.code}`, null, bad.message)}. ${t(`conn.${bad.code}.fix`, null, '')}` : errText(e);
+    }
+  };
+  return h('details', { class: 'fold acc-pw', open: st.state === 'auth_error' }, h('summary', {}, t('acc.pw')),
+    h('div', { class: 'stack' }, field(t('acc.pw.new'), pw, t('acc.pw.h')), field(t('wiz.username'), user, t('acc.pw.user.h')), err,
+      h('div', { class: 'inline' }, h('button', { type: 'button', class: 'btn primary sm', onclick: go }, t('acc.pw.go')))));
+}
+
 const PANES = {
   general: (_, reopen) => {
     const s = S.settings;
@@ -75,6 +98,7 @@ const PANES = {
             st.last ? h('span', { class: 'field-h' }, t('acc.last', { when: fmtWhen(st.last) })) : null,
             steps.length ? h('ol', {}, steps.map((x) => h('li', {}, x))) : null,
             help?.help_url ? h('a', { href: help.help_url, target: '_blank', rel: 'noopener noreferrer' }, t('wiz.help.link')) : null)),
+        pwBox(a, st, refresh),
         field(t('acc.name'), name), field(t('acc.signature'), sig, t('acc.signature.h')),
         h('div', { class: 'inline' },
           h('button', { type: 'button', class: 'btn primary sm', onclick: async () => { try { await patch(`/api/accounts/${a.id}`, { name: name.value, signature: sig.value }); await cmd.loadMeta(); toast({ text: t('saved'), duration: 2500 }); } catch (e) { toastErr(errText(e)); } } }, t('save')),

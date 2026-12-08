@@ -1,14 +1,15 @@
 # Kumru
 
-Kumru is an email client that runs on your own computer: one Node.js process, a browser interface, any IMAP/SMTP account, and optional AI that only ever suggests.
+Kumru is an email client that runs on your own computer: one Node.js process, a browser interface or a desktop app, any IMAP/SMTP account, and optional AI that only ever suggests.
 
 [Türkçe](README.tr.md)
 
-Status: v0.1, early. Read [Known limits](#known-limits) before trusting it with an account you care about.
+Status: v0.2, early. Read [Known limits](#known-limits) before trusting it with an account you care about.
 
 <p>
-  <img src="docs/assets/konusma-1440-light.png" alt="Kumru on a desktop: folders, the split inbox and an open conversation with a summary" width="68%">
-  <img src="docs/assets/gelen-kutusu-390-light.png" alt="Kumru on a phone: the inbox in a single column" width="21%">
+  <img src="docs/assets/konusma-1440-light.png" alt="Kumru on a desktop: folders, tools, the split inbox and an open conversation with a summary" width="62%">
+  <img src="docs/assets/gelen-kutusu-390-light.png" alt="Kumru on a phone: the inbox in a single column" width="17%">
+  <img src="docs/assets/coklu-secim-390-light.png" alt="Multi-select on a phone: three conversations selected, with the bulk action bar on top" width="17%">
 </p>
 
 ## What it does
@@ -20,6 +21,18 @@ Status: v0.1, early. Read [Known limits](#known-limits) before trusting it with 
 - Search with filters such as `from:`, `has:attachment`, `is:unread`, `after:2026-12-01`.
 - Unsubscribe from mailing lists (RFC 8058 one-click, mailto or link), always after a confirmation.
 - Remote images are off by default; when you show them they load through a local proxy, and tracking pixels are counted.
+- Multi-select and bulk actions: checkbox, Shift for a range, the `x` key, long press on a phone; archive, delete, read/unread, move, snooze, change tab, all with a single Undo.
+- Verification codes are detected locally; "Copy code" in the list and in the conversation.
+- Spoofing warning: when SPF/DKIM/DMARC fails or the display name contradicts the address, a strip above the conversation states the reason and offers "Block this sender".
+- A Subscriptions screen (unsubscribe, archive all, always file under News) and an Attachments screen (filter by type, search, jump to the conversation).
+- Manual rules: sender, recipient, subject or body condition; file under a tab, archive, mark read, star. A preview shows how many messages are affected.
+- Templates, a signature per account, saved searches ("Views"), mute a conversation, block a sender.
+- "Remind me if no reply": chosen when sending; when the time is up the conversation returns to the top of the inbox.
+- Calendar invitation (.ics) summary, download a message as .eml, print (plain text).
+- Notifications for new Important mail (with permission; only sender and subject are shown), unread count in the tab title and on the app icon.
+- Drag-and-drop attachments and pasting images from the clipboard while writing.
+- Large attachments are skipped on first sync and fetched from the mail server when you tap them.
+- Account status (connected, syncing, password not accepted, offline) and what to do about it are shown in the interface; the password can be updated without removing the account.
 - Command palette (Ctrl/Cmd+K) and Gmail-style shortcuts; everything also works with mouse or touch.
 - Three panes on a desktop, one column on a phone, light and dark themes, installable as a PWA.
 - Interface in English and Turkish.
@@ -45,6 +58,14 @@ npm run demo
 
 The demo uses an invented mailbox of about 60 messages and a mock AI. It makes no network requests and writes nothing to disk.
 
+## Desktop app
+
+The `desktop/` folder holds Kumru packaged with Electron: double-click it, it opens in its own window, the server runs inside the app on `127.0.0.1` only, and there is no address or password to type. Data still lives in `~/.kumru`. Development, building and the security model: [desktop/README.md](desktop/README.md).
+
+- Installers (Windows `.exe`, macOS `.dmg`, Linux `.AppImage`) are built when a version tag is pushed and attached to [GitHub Releases](https://github.com/ardaemirokutan/kumru/releases). If there is no release there yet, build one yourself with `cd desktop && npm install && npm run dist`.
+- The packages are unsigned. Windows SmartScreen shows a warning ("More info" > "Run anyway"); macOS Gatekeeper blocks the app (System Settings > Privacy & Security > "Open Anyway").
+- There is no auto-update; download and install a new version by hand.
+
 ## Adding an account
 
 Kumru signs in with IMAP and SMTP using an **app password**, not your normal password. The setup screen shows these steps for the provider you pick and fills in the server settings.
@@ -57,9 +78,9 @@ Kumru signs in with IMAP and SMTP using an **app password**, not your normal pas
 | Yahoo | Preset included; the setup screen lists the steps. |
 | Other | Enter the IMAP and SMTP host, port and security yourself. |
 
-**Outlook.com and Microsoft 365 are not supported yet.** They only accept OAuth sign-in, and Kumru v0.1 has no OAuth.
+**Outlook.com and Microsoft 365 are not supported yet.** They only accept OAuth sign-in, and Kumru has no OAuth.
 
-If the connection fails, Kumru tells you which side failed (incoming or outgoing), why, and what to try.
+If the connection fails, Kumru tells you which side failed (incoming or outgoing), why, and what to try. If the app password changes later, enter the new one under Settings > Accounts > "Update password"; it is tested against the server before it is saved, and your mail and settings stay in place.
 
 ## AI (optional)
 
@@ -77,6 +98,9 @@ What is sent to the model, and when:
 - **Draft a reply**: that conversation and your instruction. The draft lands in the editor; you send it or you don't.
 - **Ask your inbox**: Kumru searches locally first and gives the model at most 8 matching messages.
 - **Rules in plain language**: the model turns your sentence into a rule. You see how many messages it affects and approve before anything is saved.
+- **Today**: Important mail received today and conversations from the last 14 days that still need a reply (at most 20 conversations), only when you open the Today screen. Each item links to its conversation.
+- **Rewrite text** (shorten, more formal, friendlier, fix spelling, translate): the text you wrote or the part you selected. You preview the result; nothing changes until you press Apply.
+- **Translate message**: that message, only when you ask.
 - **Automatic classification** of new mail is off by default. When on, new messages are sent to the model, which can change only the tab and the "needs reply" mark.
 
 Before mail goes to a cloud model, verification codes and card, IBAN, phone and ID-like numbers are masked (on by default, not applied for Ollama). Mail text is passed as data in a delimited block, calls are made without tools, and model output is shown as plain text. The model never sends, deletes or moves mail; every such action is a separate click by you.
@@ -107,18 +131,23 @@ Before mail goes to a cloud model, verification codes and card, IBAN, phone and 
 | `s` | Star |
 | `Shift+U` | Mark unread |
 | `!` | Report spam |
+| `m` | Mute / unmute the conversation |
+| `x` | Select / deselect a conversation (with a selection, `e` and `#` apply to the selected) |
 | `z` | Undo |
-| `g` then `i` / `s` / `d` / `t` / `a` | Go to Inbox / Starred / Drafts / Sent / All mail |
+| `g` then `i` / `s` / `d` / `t` / `a` / `b` | Go to Inbox / Starred / Drafts / Sent / All mail / Today |
 | `?` | Shortcut list |
 
 ## Known limits
 
-- Not yet tested against real Gmail or iCloud accounts. The IMAP/SMTP code is tested only against GreenMail, a test mail server.
+- Not yet tested against real Gmail or iCloud accounts. Gmail-specific behaviour (the same message appearing in several folders, archiving, the Sent copy) and the IMAP/SMTP code are tested only against a mock server and GreenMail, a test mail server.
 - Not yet tested against the real Anthropic, OpenAI-compatible or Ollama APIs, only against a mock provider.
-- Not tested on Windows. Development and tests ran on Linux.
+- The desktop app has been tested on Linux only. The Windows and macOS packages are built by the release workflow (CI) and have not been tried on a real machine yet. The command-line version has not been tested on Windows either.
+- Rule actions (archive, mark read, star) apply only to mail that arrives while Kumru is running; they are not applied automatically to mail that arrived while it was closed.
+- Notifications need the browser's permission. On iPhone and iPad they work only after Kumru is installed with "Add to Home Screen"; this has not been tried on a real phone.
+- Printing prints the plain text of a message; the HTML view is not printed.
+- Calendar invitations show a summary only; Kumru does not send a reply to the invitation.
 - The interface is tested automatically in Chromium only; Safari, Firefox and real phones have not been checked.
 - No OAuth, so no Outlook.com or Microsoft 365.
-- No multi-select in the list; actions apply to one conversation at a time.
 - The HTML cleaner is regex-based. The actual protection is the sandboxed iframe plus the Content-Security-Policy; the cleaner is an extra layer.
 - The height of an HTML message is estimated, because a sandboxed frame cannot be measured. A "make taller" control is next to each message.
 - Single user. There are no separate user accounts.
@@ -126,11 +155,11 @@ Before mail goes to a cloud model, verification codes and card, IBAN, phone and 
 
 ## Roadmap
 
-Out of scope for v0.1 and planned later: OAuth (Gmail and Microsoft), JMAP, PGP and S/MIME, calendar and contacts, a multi-user server, native mobile apps, a plugin system.
+Out of scope for v0.2 and planned later: OAuth (Gmail and Microsoft), JMAP, PGP and S/MIME, calendar and contact sync, a multi-user server, App Store / Play Store mobile apps, a plugin system.
 
 ## Development
 
-There is no build step, for the server or the interface. Source layout: `src/` server, `web/` interface, `test/` tests, `docs/SPEC.md` product definition, `docs/API.md` the HTTP contract between the two.
+There is no build step, for the server or the interface. Source layout: `src/` server, `web/` interface, `desktop/` desktop app, `test/` tests, `docs/SPEC.md` product definition, `docs/API.md` the HTTP contract between the two.
 
 ```sh
 npm test            # unit tests (node:test)

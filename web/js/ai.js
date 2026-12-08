@@ -124,9 +124,11 @@ cmd.openRule = (onSaved, editing) => {
     { label: t('rule.save'), kind: 'primary', fn: async (x) => {
       if (!cur) return;
       try {
-        if (editing) { await patch(`/api/rules/${editing.id}`, { description: cur.description, rule: cur.rule }); x.close(); toast({ text: t('saved'), duration: 3000 }); }
+        // Ad önizlemeden sonra değişmiş olabilir: kayıtta kutudaki güncel ad okunur.
+        const description = desc.value.trim() || cur.description;
+        if (editing) { await patch(`/api/rules/${editing.id}`, { description, rule: cur.rule }); x.close(); toast({ text: t('saved'), duration: 3000 }); }
         else {
-          const r = await post('/api/rules', { ...cur, apply_existing: existing.checked }); x.close();
+          const r = await post('/api/rules', { ...cur, description, apply_existing: existing.checked }); x.close();
           if (r.undo_token) { S.lastUndo = r.undo_token; toast({ text: t('rule.saved', { n: r.applied }), duration: 8000, action: { label: t('undo'), fn: () => cmd.undo(r.undo_token) } }); }
           else toast({ text: t('rule.saved', { n: r.applied }) });
         }

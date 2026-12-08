@@ -48,7 +48,7 @@ cmd.openCompose = async ({ mode, message, draft, ai } = {}) => {
     }
   } catch (e) { toastErr(errText(e)); return; }
   if (C) return;   // beklerken başka bir pencere açıldı
-  C = { remind: 0, id: draft?.id || null, d, mode: mode || (d.reply_to_message_id ? 'reply' : d.forward_attachment_ids?.length ? 'forward' : 'new'), dirty: false, chain: Promise.resolve(true), timer: null, uploading: 0, sending: false, closing: false };
+  C = { remind: Number(draft?.remind_days) || 0, id: draft?.id || null, d, mode: mode || (d.reply_to_message_id ? 'reply' : d.forward_attachment_ids?.length ? 'forward' : 'new'), dirty: false, chain: Promise.resolve(true), timer: null, uploading: 0, sending: false, closing: false };
   render();
   if (ai) runAI(ai);
 };
@@ -61,6 +61,7 @@ function gather(forSend) {
   if (d.forward_attachment_ids?.length) body.forward_attachment_ids = d.forward_attachment_ids;
   // İletilen eklerin adı prefill'den gelir; taslak yeniden açılınca gösterebilmek için taslakta saklanır.
   if (!forSend && d.forward_attachments) body.forward_attachments = d.forward_attachments;
+  if (C.remind) body.remind_days = C.remind;   // taslakta da saklanır: yeniden açınca seçim geri gelir
   return body;
 }
 const hasContent = (b) => !!(b.to.length || b.cc.length || b.bcc.length || b.subject.trim() || b.text.trim() || b.attachments.length);
@@ -134,7 +135,7 @@ async function send(sendAt) {
     clearTimeout(c.timer); c.dirty = false;
     await c.chain;
     let r;
-    try { r = await post('/api/send', { ...gather(true), draft_id: c.id || undefined, send_at: sendAt || undefined, remind_days: c.remind || undefined }); }
+    try { r = await post('/api/send', { ...gather(true), draft_id: c.id || undefined, send_at: sendAt || undefined }); }
     catch (e) {
       // Gönderilemedi: son düzenlemeler kaybolmasın diye taslak yeniden "kirli" sayılır ve kaydı zamanlanır.
       c.dirty = true; c.timer = setTimeout(save, 2000);
@@ -189,12 +190,12 @@ function templateMenu(anchor) {
 }
 function renderOpts(c = C) {
   clear(c.f.opts, c.remind ? h('span', { class: 'chip opt' }, icon('bell', 13), t('remind.on', { n: c.remind }),
-    iconBtn('close', t('remind.off'), () => { c.remind = 0; renderOpts(c); }, 'sm')) : null);
+    iconBtn('close', t('remind.off'), () => { c.remind = 0; renderOpts(c); touch(); }, 'sm')) : null);
 }
 function remindMenu(anchor) {
   const c = C;
   menu(anchor, [[0, t('remind.none')], [1, t('remind.d1')], [3, t('remind.dn', { n: 3 })], [7, t('remind.dn', { n: 7 })], [14, t('remind.dn', { n: 14 })]]
-    .map(([n, label]) => ({ label, checked: c.remind === n, fn: () => { c.remind = n; renderOpts(c); } })), { title: t('remind.title') });
+    .map(([n, label]) => ({ label, checked: c.remind === n, fn: () => { c.remind = n; renderOpts(c); touch(); } })), { title: t('remind.title') });
 }
 // Dönüştürülecek bölüm: seçim varsa seçim; yoksa alıntıdan (">" satırları ve üstündeki "... yazdı:" satırı) önceki kısım.
 function rewriteRange(ta) {
@@ -322,7 +323,7 @@ function render() {
   $('#layer').before(c.el);
   history.pushState({ kumruCompose: true }, '');
   document.body.classList.add('composing');
-  renderFiles();
+  renderFiles(); renderOpts(c);
   if (c.mode === 'reply') { f.text.focus(); f.text.setSelectionRange(0, 0); f.text.scrollTop = 0; } else f.to.focus();
 }
 

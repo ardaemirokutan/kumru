@@ -556,7 +556,7 @@ try {
     const st = p.locator('.set-pane .acc', { hasText: 'deniz@example.com' }).first().locator('.acc-st.err');
     await st.waitFor();
     assert.ok(await st.locator('ol li').count() >= 1, 'sağlayıcı adımları');
-    assert.match(await st.innerText(), /kaldırıp yeni şifreyle yeniden ekleyin/);
+    assert.match(await st.innerText(), /Şifreyi güncelle/);
     assert.match(await st.innerText(), /Son eşitleme/);
     await p.keyboard.press('Escape');
     await emit('sync', { account_id: 1, state: 'error', status: { state: 'offline', error: { code: 'timeout', message: 'x' }, last_sync: null } });
@@ -862,19 +862,7 @@ try {
     await toastAction(page).click();
     await page.locator('.compose .c-text').waitFor();
     await discard();
-    // süre doldu: sunucu olayı + reminded alanı taklit edilir
-    const { p, emit } = await withEvents();
-    const mark = async (r) => { const res = await r.fetch(), d = await res.json(); for (const th of d.threads || [d.thread]) if (th.id === 20) th.reminded = true; await r.fulfill({ response: res, json: d }); };
-    await p.route(/\/api\/threads(\?|\/20)/, mark);
-    await emit('reminder', { thread_ids: [20] });
-    await toastText('Beklediğiniz yanıt gelmedi', p).waitFor();
-    const row = rowBySubject(p, 'Q4 raporu');
-    await row.locator('.chip', { hasText: 'Yanıt gelmedi' }).waitFor();
-    await p.locator('#toasts .toast-act', { hasText: 'Göster' }).click();
-    await p.locator('.remind-note').waitFor();
-    const [dis] = await Promise.all([p.waitForRequest((r) => r.url().endsWith('/api/threads/remind/dismiss')), p.locator('.remind-note .btn').click()]);
-    assert.deepEqual(dis.postDataJSON().thread_ids, [20]);
-    await p.close();
+    // sürenin dolması ayrı adımda gerçek SSE ile sınanır (demo tetiği)
   });
 
   await step('görünümler: kayıtlı aramayı aç, aramadan kaydet, sil', async () => {
@@ -892,6 +880,7 @@ try {
     await side('Gezi <i>planı</i>').click();
     await rowBySubject(page, 'Kapadokya').waitFor();
     await page.locator('#list-head .view-b.on').click();
+    await page.locator('.menu .mi', { hasText: 'Görünümü sil' }).click();
     await page.locator('.dlg.small .btn.danger').click();
     await side('Gezi <i>planı</i>').waitFor({ state: 'detached' });
     await page.locator('#q').fill('');
@@ -974,25 +963,26 @@ try {
     await p.goto(demo.origin);
     await p.waitForSelector('#list .row');
     await p.waitForFunction(() => window.__es?.readyState === 1);
-    const emit = (d) => p.evaluate((x) => window.__es.dispatchEvent(new MessageEvent('new_mail', { data: JSON.stringify(x) })), d);
-    const mail = { message_id: 81, thread_id: 49, account_id: 1, from: { name: 'Elif Kaya', email: 'elif@example.net' }, subject: 'Yarın?', snippet: 'GİZLİ GÖVDE METNİ', date: Date.now(), category: 'important' };
-    await emit(mail);
+    // Gerçek yol: demo tetiği gelen kutusuna posta ekler, sunucu new_mail olayını SSE ile yayar.
+    const emit = () => p.evaluate(async () => { const r = await (await fetch('/api/demo/event', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"type":"new_mail"}' })).json(); return (await (await fetch(`/api/threads/${r.thread_id}`)).json()).messages.pop(); });
+    await emit();
+    await p.waitForTimeout(400);
     assert.equal(await p.evaluate(() => window.__notes.length), 0, 'izin verilmeden bildirim olmaz');
     const ask = p.locator('#notice .notice.ask');
     await ask.waitFor();
     await ask.locator('.btn.primary').click();
     await ask.waitFor({ state: 'detached' });
-    await emit(mail);
+    const m = await emit();
     await p.waitForFunction(() => window.__notes.length === 1);
     const [title, opts] = await p.evaluate(() => window.__notes[0]);
-    assert.equal(title, 'Elif Kaya');
-    assert.equal(opts.body, 'Yarın?');
-    assert.ok(!JSON.stringify(opts).includes('GİZLİ'), 'bildirimde gövde metni olmamalı');
+    assert.equal(title, m.from.name);
+    assert.equal(opts.body, m.subject);
+    assert.ok(m.text.trim().length > 5 && !JSON.stringify(opts).includes(m.text.trim().slice(0, 20)), 'bildirimde gövde metni olmamalı');
     await p.keyboard.press('Control+k'); await p.locator('.pal-i').fill('Ayarlar: Genel'); await p.keyboard.press('Enter');
     await p.locator('.set-pane .switch', { hasText: 'Yeni önemli posta bildirimi' }).click();
     await p.waitForFunction(async () => (await (await fetch('/api/settings')).json()).notify === false);
-    await emit(mail);
-    await p.waitForTimeout(300);
+    await emit();
+    await p.waitForTimeout(400);
     assert.equal(await p.evaluate(() => window.__notes.length), 1, 'ayar kapalıyken bildirim olmaz');
     await p.locator('.set-pane .switch', { hasText: 'Yeni önemli posta bildirimi' }).click();
     await p.waitForFunction(async () => (await (await fetch('/api/settings')).json()).notify === true);
@@ -1060,6 +1050,189 @@ try {
     assert.equal(await link.getAttribute('rel'), 'noopener noreferrer');
     assert.equal(await link.getAttribute('target'), '_blank');
     await page.keyboard.press('Escape');
+  });
+
+  // ---- Codex (Astra) bulguları ve API 0.2.0 ----
+  const api = (method, url, body, p = page) => p.evaluate(async ([m, u, b]) => { const r = await fetch(u, { method: m, headers: b ? { 'content-type': 'application/json' } : {}, body: b ? JSON.stringify(b) : undefined }); return r.json(); }, [method, url, body]);
+
+  await step('seçim: "listenin tamamını seç" sürerken kutu değişirse eski görünümün postaları seçilmez', async () => {
+    await page.route(/\/api\/threads\?/, async (r) => { if (r.request().url().includes('limit=200')) await new Promise((x) => setTimeout(x, 700)); await r.continue({ url: r.request().url().replace(/limit=\d+/, 'limit=8') }); });
+    await side('Tüm postalar').click();
+    await page.waitForFunction(() => document.querySelectorAll('#list .row').length >= 16);
+    await page.waitForTimeout(500);
+    const first = page.locator('#list .row').first();
+    await first.hover(); await first.locator('.row-check').click();
+    await page.locator('#bulk .linkb', { hasText: 'Görünenlerin tümünü seç' }).click();
+    await page.locator('#bulk .linkb', { hasText: 'Listenin tamamını seç' }).click();
+    await side('Gelen Kutusu').click();   // istekler sürerken kutu değişir
+    await rowBySubject(page, 'Q4 raporu').waitFor();
+    await page.waitForTimeout(3500);
+    assert.equal(await page.locator('#list .row.picked').count(), 0, 'yeni görünümde seçili satır olmamalı');
+    assert.ok(!await page.locator('#bulk').isVisible(), 'eski görünümün kimlikleri seçime yazıldı');
+    // aynı görünümde kalınırsa tamamı seçilir; yüklenmemiş konuşmaların hesabı ve okunmamış bilgisi de bilinir
+    await nav(`#/all?q=${encodeURIComponent('to:deniz@example.com')}`);
+    await page.waitForFunction(() => document.querySelectorAll('#list .row').length >= 16);
+    await page.waitForTimeout(500);
+    const total = await page.evaluate(async (q) => { const out = []; let c = ''; do { const d = await (await fetch(`/api/threads?box=all&limit=200&q=${q}${c ? `&cursor=${encodeURIComponent(c)}` : ''}`)).json(); out.push(...d.threads); c = d.next_cursor; } while (c); return out; }, encodeURIComponent('to:deniz@example.com'));
+    assert.ok(total.length > 16 && total.every((x) => x.account_id === 1), 'sınama verisi: tek hesap, birden çok sayfa');
+    const f2 = page.locator('#list .row').first();
+    await f2.hover(); await f2.locator('.row-check').click();
+    await page.locator('#bulk .linkb', { hasText: 'Görünenlerin tümünü seç' }).click();
+    await page.locator('#bulk .linkb', { hasText: 'Listenin tamamını seç' }).click();
+    await page.locator('#bulk .bulk-n', { hasText: `${total.length} seçildi` }).waitFor();
+    await page.locator('#bulk [aria-label="Klasöre taşı"]').click();
+    await page.locator('.menu .mi', { hasText: 'Arşiv' }).waitFor();   // tek hesap: "karışık" sayılmamalı
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#bulk [aria-label="Okundu yap"]').count(), total.some((x) => x.unread) ? 1 : 0, 'okunmamış bilgisi yüklenmemiş sayfalardan da gelmeli');
+    await page.keyboard.press('Escape');
+    await page.unroute(/\/api\/threads\?/);
+    await nav('#/inbox?tab=important');
+    await rowBySubject(page, 'Q4 raporu').waitFor();
+  });
+
+  await step('sessize al: geri al sessiz bayrağını da kaldırır', async () => {
+    const a = rowBySubject(page, 'Bayram planı');
+    const id = Number(await a.getAttribute('data-id'));
+    await a.hover(); await a.locator('.row-check').click();
+    await page.locator('#bulk [aria-label="Diğer"]').click();
+    await page.locator('.menu .mi', { hasText: 'Sessize al' }).click();
+    await a.waitFor({ state: 'detached' });
+    assert.equal((await api('GET', `/api/threads/${id}`)).thread.muted, true);
+    await toastAction(page).click();
+    await a.waitFor();
+    assert.equal((await api('GET', `/api/threads/${id}`)).thread.muted, false, 'geri alınca konuşma sessizde kaldı');
+  });
+
+  await step('hatırlatma seçimi taslağa kaydedilir ve taslak açılınca geri gelir', async () => {
+    await openNew();
+    await page.locator('#c-to').fill('elif@example.net');
+    await subject().fill('Hatırlatmalı taslak');
+    await page.locator('.compose .c-status', { hasText: 'Taslak kaydedildi' }).waitFor({ timeout: 6000 });
+    await page.locator('.compose .c-tool-bell').click();
+    await page.locator('.menu .mi', { hasText: '7 gün içinde yanıt gelmezse' }).click();
+    await page.locator('.compose [aria-label="Taslağı kaydet ve kapat"]').click();
+    await page.locator('.compose').waitFor({ state: 'detached' });
+    const d = (await drafts()).find((x) => x.subject === 'Hatırlatmalı taslak');
+    assert.equal(d?.remind_days, 7, 'taslakta remind_days yok');
+    await side('Taslaklar').click();
+    await page.locator('#list .row', { hasText: 'Hatırlatmalı taslak' }).locator('.row-main').click();
+    await page.locator('.compose .c-opts .chip', { hasText: '7 gün içinde yanıt gelmezse hatırlat' }).waitFor();
+    await discard();
+    await side('Gelen Kutusu').click();
+  });
+
+  await step('Bugün: ayrıldıktan sonra gelen yavaş yanıt gidilen kutunun sayfalamasını bozmaz', async () => {
+    await page.route(/\/api\/ai\/today$/, async (r) => { await new Promise((x) => setTimeout(x, 1500)); await r.continue(); });
+    await page.route(/\/api\/threads\?/, (r) => r.continue({ url: r.request().url().replace(/limit=\d+/, 'limit=8') }));
+    await side('Bugün').click();
+    await side('Tüm postalar').click();
+    await page.waitForFunction(() => document.querySelectorAll('#list .row').length >= 16);
+    await page.waitForTimeout(2200);   // geç yanıt bu sırada gelir
+    await page.locator('#list[aria-busy="false"]').waitFor();
+    const before = await page.locator('#list .row').count();
+    await page.locator('#list').evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await page.waitForFunction((n) => document.querySelectorAll('#list .row').length > n, before);
+    await page.unroute(/\/api\/threads\?/); await page.unroute(/\/api\/ai\/today$/);
+    await side('Gelen Kutusu').click();
+  });
+
+  await step('abonelikler: çıkış bilgisi olmayan satırda "Çık" yok, diğer eylemler duruyor', async () => {
+    await page.route(/\/api\/subscriptions$/, async (r) => { const res = await r.fetch(), d = await res.json(); d.subscriptions[0].unsubscribe = null; await r.fulfill({ response: res, json: d }); });
+    await side('Abonelikler').click();
+    const row = page.locator('#list .row').first();
+    await row.locator('.btn', { hasText: "Bülten'e koy" }).waitFor();
+    assert.equal(await row.locator('.btn:not([disabled])', { hasText: 'Çık' }).count(), 0);
+    assert.equal(await row.locator('.btn', { hasText: "Bülten'e koy" }).count(), 1);
+    assert.equal(await page.locator('#list .row').nth(1).locator('.btn:not([disabled])', { hasText: 'Çık' }).count(), 1);
+    await page.unroute(/\/api\/subscriptions$/);
+  });
+
+  await step('kurallar: önizlemeden sonra yalnız ad değişirse yeni ad kaydedilir; sınırdaki sıra düğmeleri gerçekten kapalı', async () => {
+    for (const n of ['Bir', 'İki']) await api('POST', '/api/rules', { description: n, rule: { match: { subject_contains: `sınama-${n}` }, category: 'other' }, apply_existing: false });
+    await side('Kurallar').click();
+    const row = (n) => page.locator('#list .rule-row', { hasText: n });
+    await row('Bir').waitFor();
+    assert.ok(await row('Bir').locator('[aria-label="Yukarı taşı"]').isDisabled(), 'ilk kuralın Yukarı düğmesi klavyeye de kapalı olmalı');
+    assert.ok(await row('İki').locator('[aria-label="Aşağı taşı"]').isDisabled(), 'son kuralın Aşağı düğmesi klavyeye de kapalı olmalı');
+    assert.ok(!await row('İki').locator('[aria-label="Yukarı taşı"]').isDisabled());
+    await row('Bir').locator('.btn', { hasText: 'Düzenle' }).click();
+    await page.locator('.dlg.rule .rule-card').waitFor();
+    await page.locator('.dlg.rule .field', { hasText: 'Kuralın adı' }).locator('input').fill('Birinci kural');
+    await page.locator('.dlg.rule .dlg-foot .btn.primary:not([disabled])').click();
+    await row('Birinci kural').waitFor();
+    for (const r of (await api('GET', '/api/rules')).rules) await api('DELETE', `/api/rules/${r.id}`);
+    await side('Gelen Kutusu').click();
+  });
+
+  await step('görünüm yeniden adlandırılır', async () => {
+    await side('Ekli faturalar').click();
+    await page.locator('#list-head .view-b').click();
+    await page.locator('.menu .mi', { hasText: 'Yeniden adlandır' }).click();
+    await page.locator('.dlg.small input').fill('Faturalar (ekli)');
+    await page.locator('.dlg.small .btn.primary').click();
+    await side('Faturalar (ekli)').waitFor();
+    await page.locator('.list-title', { hasText: 'Faturalar (ekli)' }).waitFor();
+    await page.locator('#list-head .view-b').click();
+    await page.locator('.menu .mi', { hasText: 'Yeniden adlandır' }).click();
+    await page.locator('.dlg.small input').fill('Ekli faturalar');
+    await page.locator('.dlg.small .btn.primary').click();
+    await side('Ekli faturalar').waitFor();
+    await side('Gelen Kutusu').click();
+  });
+
+  await step('kimlik hatası: "Şifreyi güncelle" kutusu; reddedilirse neden gösterilir, hesap silinmez', async () => {
+    const { p, emit } = await withEvents();
+    await emit('sync', { account_id: 1, state: 'error', status: { state: 'auth_error', error: { code: 'auth_failed', message: 'x' }, last_sync: null } });
+    await p.locator('#notice .notice.err .btn').click();
+    const acc = p.locator('.set-pane .acc', { hasText: 'deniz@example.com' }).first();
+    const box = acc.locator('.acc-pw');
+    await box.locator('input[type=password]').waitFor();
+    assert.ok(!/kaldırıp/.test(await acc.innerText()), 'hesabı silip yeniden ekleme önerilmemeli');
+    await p.route(/\/api\/accounts\/1$/, (r) => r.fulfill({ status: 422, contentType: 'application/json', body: '{"error":{"code":"connection_failed","message":"x","imap":{"ok":false,"code":"auth_failed","message":"x"},"smtp":{"ok":true}}}' }));
+    await box.locator('input[type=password]').fill('yanlis');
+    quiet = true;
+    await box.locator('.btn.primary').click();
+    await box.locator('.form-err', { hasText: 'kabul edilmedi' }).waitFor();
+    quiet = false;
+    await p.unroute(/\/api\/accounts\/1$/);
+    await box.locator('input[type=password]').fill('abcd efgh ijkl mnop');
+    const [req] = await Promise.all([p.waitForRequest((r) => r.method() === 'PATCH' && r.url().endsWith('/api/accounts/1')), box.locator('.btn.primary').click()]);
+    assert.deepEqual(req.postDataJSON(), { password: 'abcd efgh ijkl mnop' });
+    await p.locator('#toasts .toast', { hasText: 'Şifre güncellendi' }).waitFor();
+    assert.equal((await api('GET', '/api/accounts', undefined, p)).accounts.length, 2);
+    await p.close();
+  });
+
+  await step('gerçek SSE (demo tetiği): yeni posta sayacı artırır; hatırlatma işareti ve "Tamam"', async () => {
+    await nav('#/inbox?tab=important');
+    await rowBySubject(page, 'Q4 raporu').waitFor();
+    const before = await page.evaluate(() => Number((document.title.match(/^\((\d+)\)/) || [])[1] || 0));
+    const r = await api('POST', '/api/demo/event', { type: 'new_mail' });
+    await page.waitForFunction((n) => document.title === `(${n + 1}) Kumru`, before);
+    await page.locator(`#list .row.unread[data-id="${r.thread_id}"]`).waitFor();
+    await api('POST', '/api/demo/event', { type: 'reminder', thread_id: 20 });
+    await toastText('Beklediğiniz yanıt gelmedi').waitFor();
+    const row = rowBySubject(page, 'Q4 raporu');
+    await row.locator('.chip', { hasText: 'Yanıt gelmedi' }).waitFor();
+    await page.locator('#toasts .toast-act', { hasText: 'Göster' }).click();
+    await page.locator('.remind-note .btn').click();
+    await page.locator('.remind-note').waitFor({ state: 'detached' });
+    await nav('#/inbox?tab=important');
+    await row.waitFor();
+    assert.equal(await row.locator('.chip', { hasText: 'Yanıt gelmedi' }).count(), 0);
+  });
+
+  await step('gerçek uzak ek (demo): ilerleme gösterir, iner, hazır olur', async () => {
+    await side('Ekler').click();
+    const row = page.locator('#list .file-row', { hasText: 'Q4-rapor-taslak.xlsx' });
+    await row.waitFor();
+    assert.match(await row.textContent(), /sunucuda/);
+    const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }), row.locator('.file-get').click(), row.locator('.row-snip', { hasText: /İndiriliyor\.\.\. %[1-9]/ }).waitFor()]);   // %0'dan sonra gerçek ilerleme olayı
+    assert.equal(dl.suggestedFilename(), 'Q4-rapor-taslak.xlsx');
+    await page.locator('#list .file-row a.file-get[download="Q4-rapor-taslak.xlsx"]').waitFor();
+    await page.waitForFunction(() => !/sunucuda/.test([...document.querySelectorAll('#list .file-row')].find((e) => e.textContent.includes('Q4-rapor-taslak.xlsx'))?.textContent || 'sunucuda'));
+    await page.keyboard.press('Escape');
+    await side('Gelen Kutusu').click();
   });
 
   await step('PWA: manifest, simgeler, çevrimdışı kabuk; API yanıtı önbelleğe girmez', async () => {

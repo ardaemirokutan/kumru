@@ -128,19 +128,23 @@ cmd.moveMenu = (anchor, ths, after) => {
 cmd.mute = async (ids, muted) => {
   try {
     const token = await bulk('/api/threads/mute', ids, { muted });
-    if (muted) undoToast(t('done.mute'), token || (() => post('/api/threads/mute', { thread_ids: ids, muted: false })));
+    // Sunucunun jetonu yalnız arşivlemeyi geri alır; sessiz bayrağı ayrıca kaldırılır (yoksa sonraki yanıtlar sessizce arşivlenirdi).
+    if (muted) undoToast(t('done.mute'), async () => {
+      if (typeof token === 'function') await token(); else if (token) await post('/api/undo', { token });
+      await bulk('/api/threads/mute', ids, { muted: false });
+    });
     else toast({ text: t('done.unmute'), duration: 4000 });
     cmd.softReload(); cmd.threadChanged(); cmd.refreshCounts();
   } catch (e) { fail(e); }
 };
 // Gönderen engelle / engeli kaldır (API.md §17.3).
-cmd.blockSender = async (from, blocked = true, prev = null) => {
+cmd.blockSender = async (from, blocked = true) => {
   const who = from.name || from.email;
   if (blocked && !await confirm({ title: t('block.title'), text: t('block.q', { who, email: from.email }), ok: t('block.ok'), danger: true })) return;
   try {
     await post('/api/senders/block', { email: from.email, blocked });
-    // Geri al: engeli kaldırmak, screener açıkken göndereni "onay bekleyen"e düşürür; önceden kabul edilmişse yeniden kabul edilir.
-    if (blocked) undoToast(t('block.done', { who }), () => (prev === 'accepted' ? post('/api/screener', { email: from.email, decision: 'accept' }) : post('/api/senders/block', { email: from.email, blocked: false })));
+    // Geri al: sunucu göndereni engellenmeden önceki durumuna döndürür (API.md §17.3).
+    if (blocked) undoToast(t('block.done', { who }), () => post('/api/senders/block', { email: from.email, blocked: false }));
     else toast({ text: t('block.undone', { who }), duration: 4000 });
     cmd.softReload(); cmd.threadChanged(); cmd.refreshCounts();
   } catch (e) { toastErr(errText(e)); }

@@ -205,7 +205,7 @@ function navGroup(key, title, items) {
 function renderSidebar() {
   const el = $('#side'); if (!el) return;
   const r = S.route;
-  const keep = el.scrollTop;
+  const keep = $('.side-nav', el)?.scrollTop || 0;
   const tools = Object.entries(cmd.tools).filter(([, x]) => !x.ai || aiOn(x.ai));
   const base = { tab: 'important', q: '', folder: null, t: null, account: r.account };
   const boxes = BOXES.filter(([b]) => b !== 'screener' || S.settings.screener || S.counts.screener);
@@ -214,6 +214,8 @@ function renderSidebar() {
     h('div', { class: 'brand' }, logo(), h('span', { class: 'brand-n' }, 'Kumru'), S.session.demo ? h('span', { class: 'chip' }, t('demo')) : null,
       iconBtn('close', t('close'), () => document.body.classList.remove('nav-open'), 'nav-x')),
     h('button', { type: 'button', class: 'btn primary compose-b', onclick: () => cmd.openCompose() }, icon('compose', 18), t('compose')),
+    // Orta bölüm kendi içinde kayar; marka, "Yeni posta" ve alt bölüm hep görünür.
+    h('div', { class: 'side-nav' },
     h('div', { class: 'nav-g' }, boxes.map(([b, ic]) => navItem(t(`box.${b}`), ic, { ...base, box: b }, boxCount(b), r.box === b && !r.q))),
     navGroup('tools', t('nav.tools'), tools.map(([b, x]) => navItem(t(`box.${b}`), x.icon, { ...base, box: b, tab: null }, 0, r.box === b))),
     S.searches.length ? navGroup('views', t('nav.views'), S.searches.map((x) => navItem(x.name, 'bookmark', { ...base, box: 'all', q: x.query }, 0, r.box === 'all' && r.q === x.query))) : null,
@@ -222,14 +224,14 @@ function renderSidebar() {
     S.accounts.length > 1 ? h('div', { class: 'nav-g' }, h('div', { class: 'nav-h' }, t('accounts')),
       h('a', { class: `nav-i ${!r.account ? 'on' : ''}`, href: href({ ...r, account: null, t: null, box: r.box === 'folder' ? 'inbox' : r.box }) }, icon('all', 18), h('span', { class: 'nav-l' }, t('accounts.all'))),
       S.accounts.map((a, i) => h('a', { class: `nav-i ${r.account === a.id ? 'on' : ''}`, href: href({ ...r, account: a.id, t: null, box: r.box === 'folder' ? 'inbox' : r.box }), title: a.email },
-        h('i', { class: `acc-dot a${i % 4}` }), h('span', { class: 'nav-l' }, a.email), accMark(a)))) : null,
+        h('i', { class: `acc-dot a${i % 4}` }), h('span', { class: 'nav-l' }, a.email), accMark(a)))) : null),
     h('div', { class: 'side-foot' },
       aiOn('ask') ? h('button', { type: 'button', class: 'nav-i', onclick: () => cmd.openAsk() }, icon('ask', 18), h('span', { class: 'nav-l' }, t('ask.title'))) : null,
       h('button', { type: 'button', class: 'nav-i', onclick: () => cmd.openPalette() }, icon('keyboard', 18), h('span', { class: 'nav-l' }, t('palette.title')), h('kbd', {}, /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K')),
       h('button', { type: 'button', class: 'nav-i', onclick: () => cmd.openSettings() }, icon('settings', 18), h('span', { class: 'nav-l' }, t('settings'))),
       h('button', { type: 'button', class: 'status', id: 'status', 'aria-live': 'polite', onclick: () => cmd.openSettings('accounts') })));
   renderStatus();
-  el.scrollTop = keep;
+  $('.side-nav', el).scrollTop = keep;
 }
 // Sorunlu hesabın yanında küçük işaret (ad + durum ekran okuyucuya da okunur).
 function accMark(a) {
@@ -266,7 +268,7 @@ function renderListHead() {
   const tool = cmd.tools[r.box];
   const saved = r.q && !tool ? S.searches.find((x) => x.query === r.q) : null;
   const saveBtn = () => (!r.q || tool ? null : saved
-    ? iconBtn('bookmark', t('view.remove', { name: saved.name }), () => cmd.removeSearch(saved), 'on view-b')
+    ? iconBtn('bookmark', t('view.menu', { name: saved.name }), (e) => menu(e.currentTarget, [{ label: t('view.rename'), icon: 'compose', fn: () => cmd.saveSearch(saved.query, saved) }, { label: t('view.del'), icon: 'trash', danger: true, fn: () => cmd.removeSearch(saved) }], { title: saved.name }), 'on view-b')
     : iconBtn('bookmark', t('view.save'), () => cmd.saveSearch(r.q), 'view-b'));
   if ($('#q') === document.activeElement && $('#q').dataset.box === r.box) { $('.list-title', el).textContent = boxTitle(); $('.view-b', el)?.remove(); const b = saveBtn(); if (b) $('.list-bar', el).append(b); renderTabs(); return; }
   const input = h('input', { id: 'q', type: 'search', class: 'search-i', dataset: { box: r.box }, placeholder: t(tool?.search || 'search.ph'), 'aria-label': t('search'), value: r.q || '', autocomplete: 'off', enterKeyHint: 'search' });
