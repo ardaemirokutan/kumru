@@ -4,7 +4,23 @@ Oturum kesilirse buradan devam edilir. Dal: `ios-kabuk` (yalnız bu dala itilir;
 
 ## Tur 2: gerçek motor (kumru-core, demo kipi)
 
-- **CI denemesi (bu tur):** 9 / 12 (itildi, sonuç bekleniyor; TANI denemesi, kırmızı beklenir)
+- **CI denemesi (bu tur):** 10 / 12 (itildi, sonuç bekleniyor)
+- **KANITLANANLAR (deneme 9, https://github.com/ardaemirokutan/kumru/actions/runs/48166071520, a0c4dc4; ilk koşuda
+  koşucu atanmadı, yeniden başlatıldı):** tam motor (kumru-mail, rustls + **ring 0.17.14**) macOS'ta sınandı ve
+  `aarch64-apple-ios-sim` + `aarch64-apple-ios` için derlendi (2 dk 37 sn + 2 dk 22 sn), uygulamaya bağlandı;
+  **gerçek kip** (Release, demo yok) simülatörde açıldı, ilk açılışta hesap sihirbazı geldi, `Application
+  Support/Kumru` içinde veritabanı dosyası var (`KumruGercekKipUITests` geçti, görüntü `13-gercek-kip-sihirbaz.png`);
+  cihaz hedefi Release imzasız derlendi. Demo sınamaları 7/8 (dış bağlantı katı hâliyle geçti).
+- **Klavye çökmesi, deneme 9 ölçümleri:** kabuğun görünüm ayarları olmadan ÇÖKTÜ; İngilizce klavyeyle ÇÖKTÜ; öğe
+  dokunuşuyla ÇÖKTÜ; arama kutusu odaktayken LİSTE SATIRINA dokununca da ÇÖKTÜ (yani metin alanı şart değil).
+  Çökmeyenler: klavyeyi önce "Bitti" ile kapatıp Konu'ya dokunmak; araç çubuğundaki "Sonraki" ile odak değiştirmek;
+  başlığa dokunmak (deneme 8). Özet: klavye açıkken web görünümünde ODAĞI DEĞİŞTİREN/kaldıran bir dokunuş çökertiyor.
+  ÇIKMAZ (tekrarlama): görünüm ayarları, dil, dokunuş türü, küçültme yöntemi (SwiftUI/UIKit/sabitleme) etken değil.
+- **Deneme 10'da değişen:** SwiftUI tamamen kaldırıldı (UIKit sahne temsilcisi: `AppDelegate.swift`); varsayım:
+  dokunuşları geciktiren hareket tanıyıcı SwiftUI barındırma görünümünden geliyor. Aynı denemede ikinci ölçüm:
+  `-kumruTaniGecikmesiz` (web içeriğindeki kaydırma görünümlerinde `delaysContentTouches = false`). Dört tanı sınaması:
+  (UIKit | gecikmesiz) x (Konu alanı | liste satırı). İkisi de çöküyorsa: kök neden bizim kodumuzda bulunamadı;
+  deneme 11'de tanı kodu silinir, yazma sınaması odak değiştirmeden doğrular ve kusur açıkça raporlanır.
 - **Deneme 1** (https://github.com/ardaemirokutan/kumru/actions/runs/48057647118, 84fbac2): KIRMIZI, 6/8 sınama geçti.
   Görülenler: kumru-core + gömülü SQLite iki iOS hedefine derlendi (`core/` değişmeden), bağlandı
   (`KUMRU_RUST_LIBS = -framework CoreFoundation -liconv -lSystem -lc -lm`), macOS'ta `cargo test` geçti; simülatörde
