@@ -31,4 +31,23 @@ Testler: `kumru-core/tests/http.rs`. Dosya adı alan diğer yollar (ek, .eml, y�
 - [x] `cargo build --release`, `cargo test` (21 test), `cargo clippy --all-targets -- -D warnings` temiz.
 - [x] İki motor yan yana 243 istek (GET'ler, hata yolları, AI uçları): durum kodu ve JSON gövdesi 243/243 aynı.
 - [x] `node core/tools/verify.mjs`: 5/5 (Rust verisini Node açar; çerez iki yönde).
-- [ ] `test/web/smoke.mjs` Rust motoruna karşı: SONUÇ AŞAĞIDA.
+- [x] `test/web/smoke.mjs` Rust motoruna karşı (`KUMRU_SERVER_CMD`, test dosyası değişmeden): 77/77 yeşil (art arda 3 koşu).
+  Not: ilk üç koşuda "doğrulama kodu: ... panoya" adımı pano boş okunarak kırmızıydı (75/77); demo tarihleri saniyeye
+  yuvarlandıktan sonraki koşularda geçti. Neden-sonuç kanıtlanmadı; adım yeniden kırmızı olursa zamanlama yarışı olarak incelenmeli.
+- [x] Node motoru: `test/web/smoke.mjs` 77/77, `npm test` (son satırlar raporda).
+
+## Sıradaki iş (aşama 2'nin ilk adımı)
+1. GreenMail'e karşı (mevcut `npm run test:imap` düzeneği) async-imap ile IDLE + UID FETCH + XOAUTH2 denemesi; kütüphane kararını kesinleştir.
+2. `mail-parser` ile RFC 822 -> `store::NewMessage` (Node `ingest` ile aynı alanlar; karşılaştırma vektörü `export.mjs`'e eklenir).
+3. `App::remote` çağrı yerlerini (grep `remote(`) arka uç arayüzüne bağla: bayrak/taşıma, gönderim, eşitleme, uzak ek, .eml kaynağı.
+4. `/img` için SSRF korumalı indirme (her bağlantı adresinde `netguard::is_public_address`, yönlendirme izlemeden), AI sağlayıcıları
+   (istemler + şema doğrulayıcı `src/ai/index.js`'ten), OAuth akışları.
+
+## Bilinen eksikler / kestirmeler
+- AI istem metinleri ve JSON şema doğrulayıcı yok (yalnız sahte sağlayıcı).
+- `.eml` yeniden kurucusu küçük ve yerel (nodemailer çıktısıyla bayt bayt aynı değil; başlıklar ve ekler eşdeğer).
+- İşleyici içinde panik bağlantıyı kapatır (yanıt 500 yerine boş); panik yakalama katmanı yok. Bir kez yaşandı (derlenmeyen düzenli
+  ifade), düzeltildi; tüm düzenli ifadeleri açılışta derleyen bir sınama yok.
+- Karakter sayımı: Node UTF-16 birimi sayar, burada bazı yerlerde kod noktası sayılır (BMP dışı karakterli uç durumlarda sınır farkı).
+- API.md satır satır denetlenmedi; uç listesi (yöntem + yol) API.md ile birebir, 243 isteklik karşılaştırma Node ile aynı.
+- iOS/Android/Windows/macOS için hiçbir derleme denenmedi (yalnız Linux x86_64).

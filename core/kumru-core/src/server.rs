@@ -390,6 +390,7 @@ pub async fn serve(app: Arc<App>, o: ServerOptions) -> std::io::Result<Server> {
     let task = tokio::spawn(async move {
         loop {
             let Ok((stream, remote)) = listener.accept().await else { continue };
+            let _ = stream.set_nodelay(true); // SSE olayları küçük yazımlardır; bekletilmeden gitsin
             let st = st.clone();
             tokio::spawn(async move {
                 let svc = hyper::service::service_fn(move |req| { let st = st.clone(); async move { Ok::<_, Infallible>(handle(st, remote, req).await) } });
