@@ -57,7 +57,7 @@ function subRow(s) {
   return h('div', { class: 'row static', role: 'listitem' }, h('div', { class: 'row-main' },
     h('i', { class: 'unread-dot' }), cmd.avatar(s),
     h('div', { class: 'row-body' },
-      h('div', { class: 'row-top' }, h('a', { class: 'row-who strong', href: cmd.href({ box: 'all', q: `from:${s.email}` }), title: t('subs.show') }, who),
+      h('div', { class: 'row-top' }, h('span', { class: 'row-who strong' }, who),
         h('span', { class: 'row-meta' }, h('time', { class: 'row-date' }, fmtShort(s.latest_date)))),
       h('div', { class: 'row-sub muted' }, s.email),
       h('div', { class: 'row-snip' }, h('span', { class: 'chip' }, t('subs.count', { n: s.count })),
@@ -68,7 +68,8 @@ function subRow(s) {
         h('button', { type: 'button', class: 'btn sm', disabled: !s.in_inbox, onclick: async () => {
           try { const r = await post('/api/subscriptions/archive', { email: s.email }); undoable(t('subs.archived', { n: r.affected }), r.undo_token); await reload(); cmd.refreshCounts(); } catch (e) { toastErr(errText(e)); }
         } }, icon('archive', 16), t('subs.archive')),
-        news))));
+        news,
+        h('a', { class: 'ib', href: cmd.href({ box: 'all', q: `from:${s.email}` }), 'aria-label': t('subs.show'), title: t('subs.show') }, icon('search'))))));
 }
 cmd.tools.subs = {
   icon: 'news', search: 'subs.search.ph',

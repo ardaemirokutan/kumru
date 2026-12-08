@@ -696,6 +696,329 @@ try {
     await page.keyboard.press('Escape');
   });
 
+  await step('abonelikler: süz, ara, çık onay ister, hepsini arşivle + geri al, hep Bülten kuralı', async () => {
+    await side('Abonelikler').click();
+    await page.locator('.list-title', { hasText: 'Abonelikler' }).waitFor();
+    const rows = page.locator('#list .row');
+    await rows.first().waitFor();
+    assert.equal(await rows.count(), 5);
+    await page.locator('#tabs .tab', { hasText: 'Okunmamış' }).click();
+    await page.waitForFunction(() => { const n = document.querySelectorAll('#list .row').length; return n >= 1 && n < 5; });
+    assert.equal(await page.locator('#list .row .chip.reply').count(), await page.locator('#list .row').count(), 'yalnız okunmamışı olanlar');
+    await page.locator('#tabs .tab', { hasText: 'Tümü' }).click();
+    await page.locator('#q').fill('kitap');
+    await page.waitForFunction(() => document.querySelectorAll('#list .row').length === 1);
+    assert.match(await rows.first().innerText(), /Kitap Kulübü/);
+    await page.locator('#q').fill('');
+    await page.waitForFunction(() => document.querySelectorAll('#list .row').length === 5);
+    const pw = page.locator('#list .row', { hasText: 'Product Weekly' });
+    await pw.locator('.btn', { hasText: 'Çık' }).click();
+    await page.locator('.dlg.small', { hasText: 'Product Weekly' }).waitFor();   // çıkış her zaman onay ister
+    await page.locator('.dlg.small .btn', { hasText: 'Vazgeç' }).click();
+    await pw.locator('.btn', { hasText: 'Hepsini arşivle' }).click();
+    await toastText('1 posta arşivlendi').waitFor();
+    await pw.locator('.btn[disabled]', { hasText: 'Hepsini arşivle' }).waitFor();
+    await toastAction(page).click();
+    await pw.locator('.btn:not([disabled])', { hasText: 'Hepsini arşivle' }).waitFor();
+    await pw.locator('.btn', { hasText: "Hep Bülten'e koy" }).click();
+    await pw.locator('.btn.on[aria-pressed="true"]').waitFor();
+    await pw.locator('.btn.on').click();
+    await pw.locator('.btn[aria-pressed="false"]', { hasText: "Hep Bülten'e koy" }).waitFor();
+  });
+
+  await step('ekler: türe göre süz, ara, indir, konuşmaya git; .ics davet kartı', async () => {
+    await side('Ekler').click();
+    await page.locator('.list-title', { hasText: 'Ekler' }).waitFor();
+    await page.waitForFunction(() => document.querySelectorAll('#list .file-row').length === 10);
+    await page.locator('#tabs .tab', { hasText: 'PDF' }).click();
+    await page.waitForFunction(() => document.querySelectorAll('#list .file-row').length === 5);
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.locator('#list .file-row .file-get').first().click()]);
+    assert.match(dl.suggestedFilename(), /\.pdf$/);
+    await page.locator('#tabs .tab', { hasText: 'Tümü' }).click();
+    await page.locator('#q').fill('davet');
+    await page.waitForFunction(() => document.querySelectorAll('#list .file-row').length === 1);
+    await page.locator('#list .file-row .row-main').click();
+    await page.locator('.t-subject', { hasText: 'Davet' }).waitFor();
+    const card = page.locator('.cal-card');
+    await card.waitFor();
+    assert.match(await card.innerText(), /Ürün yol haritası toplantısı/);
+    assert.match(await card.innerText(), /Toplantı odası 2/);
+    assert.match(await card.innerText(), /Selin Aydın/);
+    assert.match(await card.innerText(), /\d{2}:\d{2} - \d{2}:\d{2}/);
+    await page.locator('#q').fill('');
+    await page.waitForFunction(() => document.querySelectorAll('#list .file-row').length === 10);
+  });
+
+  await step('posta: .eml indir ve yazdır (sade baskı görünümü)', async () => {
+    await nav('#/all?t=51');
+    await page.locator('.t-subject', { hasText: 'Davet' }).waitFor();
+    await page.locator('.msg.open .msg-acts [aria-label="Diğer"]').click();
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.locator('.menu .mi', { hasText: '.eml olarak indir' }).click()]);
+    assert.match(dl.suggestedFilename(), /\.eml$/);
+    await page.evaluate(() => { window.print = () => { window.__printed = document.querySelector('#print')?.innerText || ''; }; });
+    await page.locator('.msg.open .msg-acts [aria-label="Diğer"]').click();
+    await page.locator('.menu .mi', { hasText: 'Yazdır' }).click();
+    const printed = await page.evaluate(() => window.__printed);
+    assert.match(printed, /Davet: Ürün yol haritası/);
+    assert.match(printed, /selin@sirket\.example\.com/);
+    await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+    assert.equal(await page.locator('#print').count(), 0);
+    assert.match(fs.readFileSync(path.join(ROOT, 'web/css/app.css'), 'utf8'), /@media print/);
+  });
+
+  await step('kurallar: elle oluştur + önizle, sırala, kapat, düzenle, sil', async () => {
+    await side('Kurallar').click();
+    await page.locator('#list .empty', { hasText: 'Henüz kural yok' }).waitFor();
+    const fld = (label) => page.locator('.dlg.rule .field', { hasText: label }).locator('input, select');
+    const make = async (fill) => {
+      await page.locator('#list .btn.primary', { hasText: 'Yeni kural' }).click();
+      await page.locator('.dlg.rule .fold summary').click();
+      await fill();
+      await page.locator('.dlg.rule .fold .btn', { hasText: 'Önizle' }).click();
+      await page.locator('.rule-card', { hasText: 'postayı etkiliyor' }).waitFor();
+    };
+    await make(async () => { await fld('Gönderen alan adı').fill('sepetim.example.com'); await page.locator('.dlg.rule .check', { hasText: 'Yıldızla' }).click(); await fld('Kuralın adı').fill('Sepetim'); });
+    assert.match(await page.locator('.rule-card').innerText(), /alan adı sepetim\.example\.com → Fatura, Yıldızla/);
+    await fld('Konuda geçen').fill('x');   // alan değişince eski önizleme geçersiz
+    assert.ok(await page.locator('.dlg.rule .dlg-foot .btn.primary').isDisabled(), 'önizlemeden kaydedilmemeli');
+    await fld('Konuda geçen').fill('');
+    await page.locator('.dlg.rule .fold .btn', { hasText: 'Önizle' }).click();
+    await page.locator('.rule-card').waitFor();
+    await page.locator('.dlg.rule .dlg-foot .btn.primary').click();
+    await toastText('Kural kaydedildi').waitFor();
+    await page.locator('#list .rule-row', { hasText: 'Sepetim' }).waitFor();
+    await toastAction(page).click();   // var olan postalara uygulanan yıldız geri alınır
+    await toastText('Geri alındı').waitFor();
+    await make(async () => { await fld('Konuda geçen').fill('toplantı'); await fld('Sekme').selectOption(''); await page.locator('.dlg.rule .check', { hasText: 'Okundu yap' }).click(); await fld('Kuralın adı').fill('Toplantılar'); await page.locator('.dlg.rule .check', { hasText: 'Var olan' }).click(); });
+    await page.locator('.dlg.rule .dlg-foot .btn.primary').click();
+    await page.locator('.dlg.rule').waitFor({ state: 'detached' });
+    const names = () => page.locator('#list .rule-row .row-who').allInnerTexts();
+    await page.waitForFunction(() => document.querySelectorAll('#list .rule-row').length === 2);
+    assert.deepEqual(await names(), ['Sepetim', 'Toplantılar']);
+    await page.locator('#list .rule-row', { hasText: 'Toplantılar' }).locator('[aria-label="Yukarı taşı"]').click();
+    await page.waitForFunction(() => document.querySelector('#list .rule-row .row-who')?.textContent === 'Toplantılar');
+    await page.locator('#list .rule-row', { hasText: 'Sepetim' }).locator('.switch.mini').click();
+    await page.locator('#list .rule-row.off', { hasText: 'Sepetim' }).waitFor();
+    await page.locator('#list .rule-row', { hasText: 'Toplantılar' }).locator('.btn', { hasText: 'Düzenle' }).click();
+    await page.locator('.dlg.rule .rule-card').waitFor();
+    assert.equal(await fld('Konuda geçen').inputValue(), 'toplantı');
+    await fld('Kuralın adı').fill('Toplantı postaları');
+    await page.locator('.dlg.rule .fold .btn', { hasText: 'Önizle' }).click();
+    await page.locator('.dlg.rule .dlg-foot .btn.primary:not([disabled])').click();
+    await page.locator('#list .rule-row', { hasText: 'Toplantı postaları' }).waitFor();
+    for (const n of ['Toplantı postaları', 'Sepetim']) {
+      await page.locator('#list .rule-row', { hasText: n }).locator('.btn', { hasText: 'Sil' }).click();
+      await page.locator('.dlg.small .btn.danger').click();
+      await page.locator('#list .rule-row', { hasText: n }).waitFor({ state: 'detached' });
+    }
+    await page.locator('#list .empty', { hasText: 'Henüz kural yok' }).waitFor();
+  });
+
+  await step('hazır yanıt: oluştur, yazarken ekle (konu da dolar), sil; hesap değişince imza değişir', async () => {
+    await palette('Hazır yanıtları yönet');
+    await page.locator('.set-pane .tpl-list li').first().waitFor();
+    await page.locator('.set-pane .btn', { hasText: 'Yeni hazır yanıt' }).click();
+    await page.locator('.dlg.tpl .field', { hasText: 'Ad' }).first().locator('input').fill('Sınama <b>şablonu</b>');
+    await page.locator('.dlg.tpl textarea').fill('Şablon metni 123');
+    await page.locator('.dlg.tpl .dlg-foot .btn.primary').click();
+    await page.locator('.set-pane .tpl-list li', { hasText: 'Sınama <b>şablonu</b>' }).waitFor();   // ad düz metin olarak basılır
+    await page.keyboard.press('Escape');
+    await openNew();
+    await page.locator('.compose .c-tool-draft').click();
+    await page.locator('.menu .mi', { hasText: 'Sınama <b>şablonu</b>' }).click();
+    assert.match(await page.locator('.compose .c-text').inputValue(), /Şablon metni 123/);
+    await page.locator('.compose .c-tool-draft').click();
+    await page.locator('.menu .mi', { hasText: 'Toplantı önerisi' }).click();
+    assert.equal(await subject().inputValue(), 'Toplantı');
+    assert.match(await page.locator('.compose .c-text').inputValue(), /kısa bir görüşmede/);
+    assert.match(await page.locator('.compose .c-text').inputValue(), /\n\nDeniz$/);
+    await page.locator('.compose select.c-inp').selectOption({ index: 1 });
+    assert.match(await page.locator('.compose .c-text').inputValue(), /\n\nDeniz Yılmaz\nÜrün Yöneticisi$/);
+    await discard();
+    await palette('Hazır yanıtları yönet');
+    await page.locator('.set-pane .tpl-list li', { hasText: 'Sınama' }).locator('.btn', { hasText: 'Sil' }).click();
+    await page.locator('.dlg.small .btn.danger').click();
+    await page.locator('.set-pane .tpl-list li', { hasText: 'Sınama' }).waitFor({ state: 'detached' });
+    await page.keyboard.press('Escape');
+  });
+
+  await step('yanıt gelmezse hatırlat: seçenek gönderime eklenir; süre dolunca işaret ve "Tamam"', async () => {
+    await openNew();
+    await page.locator('#c-to').fill('elif@example.net');
+    await subject().fill('Hatırlatma sınaması');
+    await page.locator('.compose .c-tool-bell').click();
+    await page.locator('.menu .mi', { hasText: '3 gün içinde yanıt gelmezse' }).click();
+    await page.locator('.compose .c-opts .chip', { hasText: '3 gün içinde yanıt gelmezse hatırlat' }).waitFor();
+    const [req] = await Promise.all([page.waitForRequest((r) => r.url().endsWith('/api/send')), page.locator('.compose .c-foot .btn.primary').click()]);
+    assert.equal(req.postDataJSON().remind_days, 3);
+    await toastText('Gönderiliyor').waitFor();
+    await toastAction(page).click();
+    await page.locator('.compose .c-text').waitFor();
+    await discard();
+    // süre doldu: sunucu olayı + reminded alanı taklit edilir
+    const { p, emit } = await withEvents();
+    const mark = async (r) => { const res = await r.fetch(), d = await res.json(); for (const th of d.threads || [d.thread]) if (th.id === 20) th.reminded = true; await r.fulfill({ response: res, json: d }); };
+    await p.route(/\/api\/threads(\?|\/20)/, mark);
+    await emit('reminder', { thread_ids: [20] });
+    await toastText('Beklediğiniz yanıt gelmedi', p).waitFor();
+    const row = rowBySubject(p, 'Q4 raporu');
+    await row.locator('.chip', { hasText: 'Yanıt gelmedi' }).waitFor();
+    await p.locator('#toasts .toast-act', { hasText: 'Göster' }).click();
+    await p.locator('.remind-note').waitFor();
+    const [dis] = await Promise.all([p.waitForRequest((r) => r.url().endsWith('/api/threads/remind/dismiss')), p.locator('.remind-note .btn').click()]);
+    assert.deepEqual(dis.postDataJSON().thread_ids, [20]);
+    await p.close();
+  });
+
+  await step('görünümler: kayıtlı aramayı aç, aramadan kaydet, sil', async () => {
+    await side('Ekli faturalar').click();
+    await page.locator('.list-title', { hasText: 'Ekli faturalar' }).waitFor();
+    await rowBySubject(page, 'Faturanız hazır').waitFor();
+    await page.locator('#q').fill('kapadokya');
+    await page.locator('.list-title', { hasText: 'Arama sonuçları' }).waitFor();
+    await page.locator('#list-head .view-b').click();
+    await page.locator('.dlg.small input').fill('Gezi <i>planı</i>');
+    await page.locator('.dlg.small .btn.primary').click();
+    await side('Gezi <i>planı</i>').waitFor();   // ad düz metin
+    await page.locator('.list-title', { hasText: 'Gezi <i>planı</i>' }).waitFor();
+    await side('Gelen Kutusu').click();
+    await side('Gezi <i>planı</i>').click();
+    await rowBySubject(page, 'Kapadokya').waitFor();
+    await page.locator('#list-head .view-b.on').click();
+    await page.locator('.dlg.small .btn.danger').click();
+    await side('Gezi <i>planı</i>').waitFor({ state: 'detached' });
+    await page.locator('#q').fill('');
+    await page.locator('.list-title', { hasText: 'Gelen Kutusu' }).waitFor();
+  });
+
+  await step('AI: Bugün özeti, her madde kaynak konuşmaya gider', async () => {
+    await side('Bugün').click();
+    const items = page.locator('#list .today-i');
+    await items.first().waitFor();
+    assert.ok(await items.count() >= 3);
+    await page.locator('#list .today-i .chip', { hasText: 'Yanıt bekliyor' }).first().waitFor();
+    await items.filter({ hasText: 'Kapadokya' }).click();
+    await page.locator('.t-subject', { hasText: 'Kapadokya' }).waitFor();
+    assert.ok(await items.first().isVisible(), 'özet listesi açık kalmalı');
+    await page.keyboard.press('Escape');
+  });
+
+  await step('AI: yazarken metni dönüştür (önizleme + Uygula); postayı çevir', async () => {
+    await openNew();
+    const body = page.locator('.compose .c-text');
+    await body.fill('toplantı yarın 3te gelirmisin\n\nDeniz');
+    await page.locator('.compose .c-tool-wand').click();
+    await page.locator('.menu .mi', { hasText: 'Yazımı düzelt' }).click();
+    await page.locator('.dlg.rw .rw-out .rw-text').waitFor();
+    assert.equal(await body.inputValue(), 'toplantı yarın 3te gelirmisin\n\nDeniz', 'Uygula denmeden metin değişmemeli');
+    await page.locator('.dlg.rw .dlg-foot .btn.primary').click();
+    assert.match(await body.inputValue(), /^Toplantı yarın/);
+    await page.locator('.compose .c-tool-wand').click();
+    await page.locator('.menu .mi', { hasText: 'Çevir' }).click();
+    await page.locator('.menu .mi', { hasText: /İngilizce|English/ }).click();
+    await page.locator('.dlg.rw .rw-out .rw-text').waitFor();
+    await page.locator('.dlg.rw .dlg-foot .btn', { hasText: 'Vazgeç' }).click();
+    await discard();
+    await nav('#/inbox?tab=newsletter');
+    await rowBySubject(page, 'Five things').locator('.row-main').click();
+    await page.locator('.msg.open .msg-acts [aria-label="Diğer"]').click();
+    await page.locator('.menu .mi', { hasText: 'Postayı çevir' }).click();
+    await page.locator('.sum.tr .tr-text', { hasText: 'Five things' }).waitFor();
+    await nav('#/inbox?tab=important');
+  });
+
+  await step('yazma: panodan görsel yapıştırma ve sürükle-bırak ek olur', async () => {
+    await openNew();
+    const fire = (type) => page.locator('.compose .c-text').evaluate((el, ty) => {
+      const dt = new DataTransfer();
+      dt.items.add(new File([new Uint8Array([137, 80, 78, 71])], ty === 'paste' ? 'image.png' : 'birakilan.png', { type: 'image/png' }));
+      el.dispatchEvent(ty === 'paste' ? new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }) : new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+    }, type);
+    await fire('paste');
+    await page.locator('.compose .c-files .file:not(.busy)', { hasText: /pano-.*\.png/ }).waitFor();
+    await fire('drop');
+    await page.locator('.compose .c-files .file:not(.busy)', { hasText: 'birakilan.png' }).waitFor();
+    await discard();
+  });
+
+  await step('okunmamış sayacı: sekme başlığı canlı güncellenir', async () => {
+    await rowBySubject(page, 'Bayram planı').waitFor();
+    const count = () => page.evaluate(() => Number((document.title.match(/^\((\d+)\) Kumru$/) || [])[1] || 0));
+    const before = await count();
+    assert.ok(before > 0, `başlıkta sayı yok: ${await page.title()}`);
+    const row = rowBySubject(page, 'Bayram planı');
+    await row.hover(); await row.locator('.row-quick [aria-label="Okunmadı yap"]').click();
+    await page.waitForFunction((n) => document.title === `(${n + 1}) Kumru`, before);
+    await row.hover(); await row.locator('.row-quick [aria-label="Okundu yap"]').click();
+    await page.waitForFunction((n) => document.title === `(${n}) Kumru`, before);
+  });
+
+  await step('bildirim: izin kibarca sorulur; yalnız gönderen + konu; ayardan kapatılır', async () => {
+    const c2 = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'tr-TR', storageState: await ctx.storageState() });
+    c2.setDefaultTimeout(8000);
+    const p = await c2.newPage();
+    watch(p, 'bildirim');
+    await p.addInitScript(() => {
+      const ES = window.EventSource; window.EventSource = class extends ES { constructor(...a) { super(...a); window.__es = this; } };
+      window.__perm = 'default'; window.__notes = [];
+      window.Notification = class { constructor(t, o) { window.__notes.push([t, o]); } static get permission() { return window.__perm; } static async requestPermission() { window.__perm = 'granted'; return 'granted'; } };
+      if (window.ServiceWorkerRegistration) ServiceWorkerRegistration.prototype.showNotification = function (t, o) { window.__notes.push([t, o]); return Promise.resolve(); };
+    });
+    await p.goto(demo.origin);
+    await p.waitForSelector('#list .row');
+    await p.waitForFunction(() => window.__es?.readyState === 1);
+    const emit = (d) => p.evaluate((x) => window.__es.dispatchEvent(new MessageEvent('new_mail', { data: JSON.stringify(x) })), d);
+    const mail = { message_id: 81, thread_id: 49, account_id: 1, from: { name: 'Elif Kaya', email: 'elif@example.net' }, subject: 'Yarın?', snippet: 'GİZLİ GÖVDE METNİ', date: Date.now(), category: 'important' };
+    await emit(mail);
+    assert.equal(await p.evaluate(() => window.__notes.length), 0, 'izin verilmeden bildirim olmaz');
+    const ask = p.locator('#notice .notice.ask');
+    await ask.waitFor();
+    await ask.locator('.btn.primary').click();
+    await ask.waitFor({ state: 'detached' });
+    await emit(mail);
+    await p.waitForFunction(() => window.__notes.length === 1);
+    const [title, opts] = await p.evaluate(() => window.__notes[0]);
+    assert.equal(title, 'Elif Kaya');
+    assert.equal(opts.body, 'Yarın?');
+    assert.ok(!JSON.stringify(opts).includes('GİZLİ'), 'bildirimde gövde metni olmamalı');
+    await p.keyboard.press('Control+k'); await p.locator('.pal-i').fill('Ayarlar: Genel'); await p.keyboard.press('Enter');
+    await p.locator('.set-pane .switch', { hasText: 'Yeni önemli posta bildirimi' }).click();
+    await p.waitForFunction(async () => (await (await fetch('/api/settings')).json()).notify === false);
+    await emit(mail);
+    await p.waitForTimeout(300);
+    assert.equal(await p.evaluate(() => window.__notes.length), 1, 'ayar kapalıyken bildirim olmaz');
+    await p.locator('.set-pane .switch', { hasText: 'Yeni önemli posta bildirimi' }).click();
+    await p.waitForFunction(async () => (await (await fetch('/api/settings')).json()).notify === true);
+    await c2.close();
+  });
+
+  await step('masaüstünde tarayıcı geri tuşu: önce yazma penceresi, sonra konuşma kapanır', async () => {
+    await nav('#/inbox?tab=important');
+    await rowBySubject(page, 'Q4 raporu').locator('.row-main').click();
+    await page.locator('.t-subject', { hasText: 'Q4 raporu' }).waitFor();
+    await page.keyboard.press('c');
+    await page.locator('.compose').waitFor();
+    await page.goBack();
+    await page.locator('.compose').waitFor({ state: 'detached' });
+    assert.ok(await page.locator('.t-subject', { hasText: 'Q4 raporu' }).isVisible(), 'geri tuşu yalnız yazma penceresini kapatmalı');
+    await page.goBack();
+    await page.locator('.reader-empty').waitFor();
+    assert.ok(await rowBySubject(page, 'Q4 raporu').isVisible(), 'geri tuşu uygulamadan çıkmamalı');
+  });
+
+  await step('komut paleti ve kısayol listesi yeni eylemleri içerir', async () => {
+    for (const [q, want] of [['abonelik', /Abonelikler/], ['ekler', /Ekler/], ['kurallar', /Kurallar/], ['bugün', /Bugün/], ['hazır yanıt', /Hazır yanıt/], ['konuşmayı seç', /Konuşmayı seç/], ['ekli fatura', /Görünümler: Ekli faturalar/]]) {
+      await page.keyboard.press('Control+k');
+      await page.locator('.pal-i').fill(q);
+      assert.match(await page.locator('.pal-it.on').innerText(), want, `palet: ${q}`);
+      await page.keyboard.press('Escape');
+    }
+    await page.keyboard.press('?');
+    const help = await page.locator('.dlg.help').innerText();
+    for (const w of ['Konuşmayı seç / bırak', 'Sessize al', 'Bugün']) assert.ok(help.includes(w), `kısayol listesinde yok: ${w}`);
+    await page.keyboard.press('Escape');
+  });
+
   await step('PWA: manifest, simgeler, çevrimdışı kabuk; API yanıtı önbelleğe girmez', async () => {
     const man = await page.evaluate(async () => (await fetch('/manifest.webmanifest')).json());
     assert.equal(man.display, 'standalone');
@@ -786,6 +1109,65 @@ try {
     await mp.goBack();
     await mp.locator('#reader').waitFor({ state: 'hidden' });
     assert.ok(await mp.locator('#list .row').first().isVisible(), 'geri tuşu uygulamadan çıkmamalı');
+    await m.close();
+  });
+
+  await step('390 px: uzun basışla seçim kipi, toplu arşiv + geri al; araç ekranları taşmaz', async () => {
+    const m = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'tr-TR', hasTouch: true, isMobile: true, storageState: await ctx.storageState() });
+    m.setDefaultTimeout(8000);
+    const mp = await m.newPage();
+    watch(mp, '390-seçim');
+    globalThis.activePage = mp;
+    await mp.goto(demo.origin);
+    await mp.waitForSelector('#list .row');
+    const overflow = () => mp.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    const small = (root) => mp.evaluate((sel) => [...document.querySelectorAll(`${sel} button, ${sel} a`)].filter((e) => e.offsetParent).map((e) => { const r = e.getBoundingClientRect(); return { t: e.getAttribute('aria-label') || e.textContent.trim().slice(0, 20), w: Math.round(r.width), h: Math.round(r.height) }; }).filter((x) => x.h < 43.5 || x.w < 43.5), root);
+    const a = rowBySubject(mp, 'Bayram planı'), b = rowBySubject(mp, 'Intro call');
+    const touch = (row, type) => row.evaluate((el, ty) => { const r = el.getBoundingClientRect(), t = new Touch({ identifier: 1, target: el, clientX: r.left + 200, clientY: r.top + 30 }); el.dispatchEvent(new TouchEvent(ty, { bubbles: true, cancelable: true, touches: ty === 'touchend' ? [] : [t], changedTouches: [t] })); }, type);
+    await touch(a, 'touchstart');
+    await mp.locator('#bulk .bulk-n', { hasText: '1 seçildi' }).waitFor();   // parmak kalkmadan seçim kipi açılır
+    await touch(rowBySubject(mp, 'Bayram planı'), 'touchend');
+    await mp.waitForTimeout(950);   // uzun basışı izleyen dokunuş yutulur
+    await b.locator('.row-main').tap();
+    await mp.locator('#bulk .bulk-n', { hasText: '2 seçildi' }).waitFor();
+    assert.ok(!await mp.locator('#reader').isVisible(), 'seçim kipinde dokunuş konuşmayı açmamalı');
+    assert.ok(await overflow() <= 0, 'seçim çubuğu yatay taşıyor');
+    assert.deepEqual(await small('#bulk'), [], 'seçim çubuğunda dokunma hedefi 44 px altında');
+    await mp.locator('#bulk [aria-label="Arşivle"]').tap();
+    await a.waitFor({ state: 'detached' }); await b.waitFor({ state: 'detached' });
+    await mp.locator('#toasts .toast-act').tap();
+    await a.waitFor(); await b.waitFor();
+    assert.ok(!await mp.locator('#bulk').isVisible());
+    // kod kopyalama düğmesi telefonda da rahat
+    await mp.locator('#tabs .tab', { hasText: 'Bildirim' }).tap();
+    await rowBySubject(mp, 'Doğrulama kodunuz').locator('.copy-b').waitFor();
+    assert.deepEqual(await small('#list .row-extra'), []);
+    // araç ekranları
+    for (const [name, sel] of [['Abonelikler', '#list .row'], ['Ekler', '#list .file-row'], ['Kurallar', '#list .empty'], ['Bugün', '#list .today-i']]) {
+      await mp.locator('.list-bar [aria-label="Klasörler"]').tap();
+      await mp.locator('#side .nav-i', { hasText: name }).tap();
+      await mp.locator(sel).first().waitFor();
+      assert.ok(await overflow() <= 0, `${name} yatay taşıyor`);
+      assert.deepEqual(await small('#list'), [], `${name}: dokunma hedefi 44 px altında`);
+    }
+    // yazma: araçlar tek düğmede, alt çubuk taşmaz
+    await mp.locator('.fab').tap();
+    await mp.locator('.compose .c-more').tap();
+    assert.equal(await mp.locator('.menu .mi').count(), 3);
+    await mp.locator('.menu .mi', { hasText: 'Yanıt gelmezse hatırlat' }).tap();
+    await mp.locator('.menu .mi', { hasText: '1 gün' }).tap();
+    await mp.locator('.compose .c-opts .chip').waitFor();
+    assert.ok(await overflow() <= 0, 'yazma penceresi yatay taşıyor');
+    assert.deepEqual(await small('.compose'), [], 'yazma penceresinde dokunma hedefi 44 px altında');
+    await mp.goBack();
+    await mp.locator('.compose').waitFor({ state: 'detached' });
+    // güvenlik uyarısı telefonda
+    await mp.goto(`${demo.origin}/#/inbox?tab=important`);
+    await rowBySubject(mp, 'olağan dışı işlem').locator('.row-main').tap();
+    await mp.locator('.warn-strip').waitFor();
+    assert.ok(await overflow() <= 0, 'uyarı şeridi yatay taşıyor');
+    assert.deepEqual(await small('#reader'), [], 'konuşmada dokunma hedefi 44 px altında');
+    globalThis.activePage = page;
     await m.close();
   });
 } finally {

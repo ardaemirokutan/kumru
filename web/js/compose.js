@@ -174,8 +174,9 @@ function renderFiles(c = C) {
 
 // ---- yazma araçları: hazır yanıt, "yanıt gelmezse hatırlat", metni dönüştür ----
 function insertTemplate(tp) {
-  const f = C.f, at = f.text.selectionStart ?? 0;
-  f.text.setRangeText(tp.text, at, f.text.selectionEnd ?? at, 'end');
+  // İmleç metin kutusuna hiç girmediyse şablon en başa (imzanın üstüne) konur.
+  const f = C.f, at = C.caret ? f.text.selectionStart : 0, end = C.caret ? f.text.selectionEnd : 0;
+  f.text.setRangeText(tp.text, at, end, 'end');
   if (tp.subject && !f.subject.value.trim()) f.subject.value = tp.subject;
   f.text.focus(); touch();
 }
@@ -274,6 +275,7 @@ function render() {
   const ccBtn = h('button', { type: 'button', class: 'linkb', hidden: showCc, onclick: () => { ccLine.hidden = bccLine.hidden = false; ccBtn.hidden = true; f.cc.focus(); } }, t('compose.ccbcc'));
   const toLine = rcpt('to', t('compose.to')); toLine.append(ccBtn);
   f.text = h('textarea', { class: 'c-text', 'aria-label': t('compose.body'), oninput: touch, placeholder: t('compose.body.ph') }); f.text.value = d.text || '';
+  f.text.addEventListener('focus', () => { c.caret = true; });
   f.files = h('div', { class: 'files c-files' });
   f.opts = h('div', { class: 'c-opts' });
   // Panodan görsel yapıştırma: görsel ek olarak yüklenir (metin yapıştırma olağan akışında kalır).
