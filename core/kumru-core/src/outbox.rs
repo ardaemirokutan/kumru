@@ -1,5 +1,5 @@
 // Gönderim kuyruğu (gönderimi geri al + zamanlanmış gönderim), taslaklar, yüklemeler, yanıt/ilet ön doldurma. Node karşılığı: src/outbox.js.
-// Demo'da gönderim yereldir: posta "Gönderilenler"e yazılır, ağa çıkılmaz. Gerçek SMTP aşama 2'de.
+// Demo'da gönderim yereldir: posta "Gönderilenler"e yazılır, ağa çıkılmaz. Demo dışında hesabın arka ucu SMTP ile gönderir.
 use crate::app::App;
 use crate::db::*;
 use crate::mail::ensure_role_folder;
@@ -8,6 +8,7 @@ use crate::store::{ingest, message_refs, Addr, NewAttachment, NewMessage};
 use crate::util::*;
 use rusqlite::{params, Connection};
 use serde_json::json;
+use std::sync::Arc;
 
 const EMAIL: &str = r#"^[^@\s<>"]+@[^@\s<>"]+\.[^@\s<>"]+$"#;
 
@@ -113,7 +114,6 @@ fn normalize(db: &Connection, p: &Obj) -> Res<Obj> {
 
 pub fn queue_send(app: &App, db: &Connection, p: &Obj) -> Res<J> {
     let data = normalize(db, p)?;
-    app.remote("Posta gönderimi (SMTP)")?;
     let undo_sec = gi(&crate::settings::get(app, db)?, "undo_send_seconds");
     let mut send_at = match g(p, "send_at") {
         J::Null => now_ms() + undo_sec * 1000,
@@ -236,50 +236,135 @@ fn lower(mut v: Vec<Addr>) -> Vec<Addr> {
     v
 }
 
-pub fn process_outbox(app: &App, db: &Connection, now: i64) -> Res<()> {
-    if !app.demo {
-        return Ok(()); // gerçek gönderim (SMTP) aşama 2'de; kuyruk kayıtlarına dokunulmaz
+/// Kuyruk kaydından ham postayı kurar (gerçek gönderim). -> (ham posta, zarf alıcıları, Message-ID)
+fn build_raw(db: &Connection, data: &Obj, now: i64) -> Res<(Vec<u8>, String, Vec<String>, String)> {
+    let acc = account(db, g(data, "account_id"))?;
+    let domain = gs(&acc, "email").split('@').nth(1).unwrap_or("localhost").to_string();
+    // Ek kaybolduysa posta eksik gitmesin: gönderimden önce dur.
+    let missing = || err(500, "attachment_missing", "attachment_missing");
+    let mut files = Vec::new();
+    for (table, key) in [("uploads", "attachments"), ("attachments", "forward_attachment_ids")] {
+        for id in id_array(g(data, key)) {
+            let a = row(db, &format!("SELECT filename, mime FROM {table} WHERE id = ?"), [id])?.ok_or_else(missing)?; // tablo adı sabit
+            let content = blob(db, &format!("SELECT content FROM {table} WHERE id = ?"), [id])?.unwrap_or_default();
+            files.push(crate::mime::File { filename: gs(&a, "filename").into(), mime: gs(&a, "mime").into(), content });
+        }
     }
-    for r in rows(db, "SELECT * FROM outbox WHERE status = 'queued' AND send_at <= ? ORDER BY send_at", [now])? {
+    let message_id = format!("<{}@{domain}>", uuid4());
+    let (to, cc, bcc) = (addrs_from(g(data, "to")), addrs_from(g(data, "cc")), addrs_from(g(data, "bcc")));
+    let references: Vec<String> = g(data, "references").as_array().map(|a| a.iter().filter_map(|r| r.as_str().map(String::from)).collect()).unwrap_or_default();
+    let raw = crate::mime::build(&crate::mime::Outgoing {
+        from: Addr { name: gs(&acc, "name").into(), email: gs(&acc, "email").into() }, to: &to, cc: &cc, subject: gs(data, "subject"), text: gs(data, "text"),
+        html: data.get("html").and_then(|v| v.as_str()), message_id: &message_id, in_reply_to: data.get("in_reply_to").and_then(|v| v.as_str()), references: &references, date_ms: now, files,
+    });
+    let mut rcpt: Vec<String> = Vec::new();
+    for a in to.iter().chain(&cc).chain(&bcc) {
+        if !rcpt.iter().any(|x| x.eq_ignore_ascii_case(&a.email)) {
+            rcpt.push(a.email.clone());
+        }
+    }
+    Ok((raw, gs(&acc, "email").to_string(), rcpt, message_id))
+}
+
+/// Tek kuyruk kaydını gönderir. Err: kayıt "failed" olur (posta GİTMEDİ). Ok: gitti (kısmi ret dahil).
+async fn send_one(app: &Arc<App>, r: &Obj, data: &Obj, now: i64) -> Res<()> {
+    let (id, account_id) = (gi(r, "id"), gi(r, "account_id"));
+    let backend = app.backend(account_id);
+    // İletilen ek henüz indirilmemişse (tembel ek) önce posta sunucusundan çekilir.
+    for att in id_array(g(data, "forward_attachment_ids")) {
+        if backend.is_some() && exists(&app.db(), "SELECT 1 FROM attachments WHERE id = ?", [att])? {
+            crate::extras::load_attachment(app, att).await?;
+        }
+    }
+    // (Gönderilenler kopyası, Message-ID, reddedilen alıcılar, ham posta)
+    let (mut copy, msgid, rejected, raw): (Option<NewMessage>, String, Vec<String>, Vec<u8>) = match &backend {
+        None => {
+            let m = build_message(&app.db(), data, now)?;
+            let msgid = m.msgid.clone().unwrap_or_default();
+            (Some(m), msgid, vec![], vec![])
+        }
+        Some(b) => {
+            let (raw, from, rcpt, msgid) = build_raw(&app.db(), data, now)?;
+            // Sunucu bazı alıcıları reddedip postayı yine de kabul edebilir (kısmi teslim).
+            let rejected = b.send(app, &raw, &from, rcpt).await.map_err(|e| err(502, &e.code, format!("{} {}", e.message, e.detail).trim().to_string()))?;
+            (None, msgid, rejected.into_iter().map(|x| x.to_lowercase()).collect(), raw)
+        }
+    };
+    {
+        let db = app.db();
+        for a in ["to", "cc", "bcc"].iter().flat_map(|k| addrs_from(g(data, k))) {
+            if !rejected.contains(&a.email.to_lowercase()) {
+                exec(&db, "INSERT INTO contacts (email, sent_to) VALUES (?, 1) ON CONFLICT(email) DO UPDATE SET sent_to = 1", [a.email.to_lowercase()])?;
+            }
+        }
+        // "Yanıt gelmezse hatırlat": gönderilen postanın Message-ID'siyle beklemeye alınır (mail.rs fire_reminders).
+        if let Some(days) = gio(data, "remind_days").filter(|d| *d > 0) {
+            exec(&db, "INSERT INTO reminders (account_id, msgid, subject, due_at, created_at) VALUES (?,?,?,?,?)", params![account_id, msgid, gs(data, "subject"), now + days * 86_400_000, now])?;
+        }
+        if let Some(rid) = gio(data, "reply_to_message_id") {
+            exec(&db, "UPDATE messages SET answered = 1, needs_reply = 0 WHERE id = ?", [rid])?;
+        }
+    }
+    // Posta gitti; Gönderilenler kopyası yazılamazsa kayıt "failed" olmamalı (yeniden deneme çift gönderir).
+    let copied: Res<()> = async {
+        let sent = ensure_role_folder(app, account_id, "sent").await?;
+        if let Some(b) = &backend {
+            // Gmail kendisi kaydeder (çift kopya olmasın): None. Diğerlerinde APPEND; uid sunucu bildirirse yazılır.
+            if let Some(uid) = b.append_sent(app, gs(&sent, "path"), &raw).await.map_err(crate::backend::Fail::http)? {
+                let seen = kumru_mail::Flags { seen: true, ..Default::default() };
+                copy = Some(crate::backend::new_message(kumru_mail::parse_message(&raw, false), account_id, 0, uid, seen));
+            }
+        }
+        if let Some(mut m) = copy.take() {
+            m.folder_id = gi(&sent, "id");
+            let db = app.db();
+            ingest(app, &db, &m)?;
+        }
+        Ok(())
+    }
+    .await;
+    if let Err(e) = copied {
+        app.log(&format!("Gönderilenler kopyası yazılamadı (hesap {account_id}): {}", e.code));
+    }
+    let db = app.db();
+    if rejected.is_empty() {
+        exec(&db, "DELETE FROM outbox WHERE id = ?", [id])?;
+        for up in id_array(g(data, "attachments")) {
+            if !upload_in_use(&db, up)? {
+                exec(&db, "DELETE FROM uploads WHERE id = ?", [up])?;
+            }
+        }
+        app.emit(&db, "outbox", json!({ "id": id, "status": "sent" }));
+    } else {
+        // Kayıt kuyrukta kalır ama alıcıları yalnız reddedilenlerdir: "yeniden dene" kabul edenlere ikinci kez göndermez.
+        let keep = |k: &str| J::Array(g(data, k).as_array().map(|l| l.iter().filter(|a| rejected.contains(&a["email"].as_str().unwrap_or("").to_lowercase())).cloned().collect()).unwrap_or_default());
+        let error = format!("rejected: {}", rejected.join(", "));
+        let error = cut(&error, 300);
+        let mut d = data.clone();
+        for k in ["to", "cc", "bcc"] {
+            d.insert(k.into(), keep(k));
+        }
+        exec(&db, "UPDATE outbox SET status = 'failed', error = ?, data = ? WHERE id = ?", params![error, J::Object(d).to_string(), id])?;
+        app.emit(&db, "outbox", json!({ "id": id, "status": "failed", "error": error, "rejected": rejected }));
+    }
+    app.emit(&db, "mail", json!({}));
+    Ok(())
+}
+
+pub async fn process_outbox(app: &Arc<App>, now: i64) -> Res<()> {
+    let _one = app.sending.lock().await;
+    let due = rows(&app.db(), "SELECT * FROM outbox WHERE status = 'queued' AND send_at <= ? ORDER BY send_at", [now])?;
+    for r in due {
         let id = gi(&r, "id");
-        if exec(db, "UPDATE outbox SET status = 'sending' WHERE id = ? AND status = 'queued'", [id])? != 1 {
+        if app.is_closed() || exec(&app.db(), "UPDATE outbox SET status = 'sending' WHERE id = ? AND status = 'queued'", [id])? != 1 {
             continue;
         }
         let data = parse_obj(gs(&r, "data"));
-        let sent = (|| -> Res<()> {
-            let mut msg = build_message(db, &data, now)?;
-            for a in ["to", "cc", "bcc"].iter().flat_map(|k| addrs_from(g(&data, k))) {
-                exec(db, "INSERT INTO contacts (email, sent_to) VALUES (?, 1) ON CONFLICT(email) DO UPDATE SET sent_to = 1", [a.email.to_lowercase()])?;
-            }
-            // "Yanıt gelmezse hatırlat": gönderilen postanın Message-ID'siyle beklemeye alınır (mail.rs fire_reminders).
-            if let Some(days) = gio(&data, "remind_days").filter(|d| *d > 0) {
-                exec(db, "INSERT INTO reminders (account_id, msgid, subject, due_at, created_at) VALUES (?,?,?,?,?)", params![gi(&r, "account_id"), msg.msgid, gs(&data, "subject"), now + days * 86_400_000, now])?;
-            }
-            if let Some(rid) = gio(&data, "reply_to_message_id") {
-                exec(db, "UPDATE messages SET answered = 1, needs_reply = 0 WHERE id = ?", [rid])?;
-            }
-            // Posta gitti; Gönderilenler kopyası yazılamazsa kayıt "failed" olmamalı (yeniden deneme çift gönderir).
-            let copy = ensure_role_folder(app, db, gi(&r, "account_id"), "sent").and_then(|f| {
-                msg.folder_id = gi(&f, "id");
-                ingest(app, db, &msg)
-            });
-            if let Err(e) = copy {
-                app.log(&format!("Gönderilenler kopyası yazılamadı (hesap {}): {}", gi(&r, "account_id"), e.code));
-            }
-            exec(db, "DELETE FROM outbox WHERE id = ?", [id])?;
-            for up in id_array(g(&data, "attachments")) {
-                if !upload_in_use(db, up)? {
-                    exec(db, "DELETE FROM uploads WHERE id = ?", [up])?;
-                }
-            }
-            app.emit(db, "outbox", json!({ "id": id, "status": "sent" }));
-            app.emit(db, "mail", json!({}));
-            Ok(())
-        })();
-        if let Err(e) = sent {
+        if let Err(e) = send_one(app, &r, &data, now).await {
             let msg = cut(&e.message, 300).to_string();
-            exec(db, "UPDATE outbox SET status = 'failed', error = ? WHERE id = ?", params![msg, id])?;
-            app.emit(db, "outbox", json!({ "id": id, "status": "failed", "error": msg }));
+            let db = app.db();
+            exec(&db, "UPDATE outbox SET status = 'failed', error = ? WHERE id = ?", params![msg, id])?;
+            app.emit(&db, "outbox", json!({ "id": id, "status": "failed", "error": msg }));
             app.log(&format!("gönderim başarısız (outbox {id}): {}", e.code));
         }
     }

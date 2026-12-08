@@ -144,15 +144,99 @@ pub async fn handle(app: &Arc<App>, rq: &Req<'_>) -> Res<Reply> {
         return Err(if path_matched { err(405, "method_not_allowed", "Bu yol için yöntem desteklenmiyor") } else { err(404, "not_found", "Böyle bir uç nokta yok") });
     };
     let id = || int_param(p.first().map(|s| s.as_str()).unwrap_or(""), "id");
-    if (rq.method, pat) == ("GET", "/api/attachments/:id") {
-        let (name, content) = extras::load_attachment(app, id()?).await?; // tembel ek ise önce indirilir
-        return Ok(download(&name, content));
-    }
-    let db = app.db();
-    sync_route(app, &db, rq, pat, &p).map(|r| match r {
-        Out::J(v) => Reply::Json(v),
-        Out::R(r) => r,
-    })
+    let p0 = p.first().map(|s| s.as_str()).unwrap_or("");
+    let json = || -> Res<Obj> {
+        if rq.body.is_empty() {
+            return Ok(Obj::new());
+        }
+        match serde_json::from_slice::<J>(rq.body) {
+            Ok(J::Object(o)) => Ok(o),
+            _ => Err(err(400, "bad_json", "Gövde geçerli bir JSON nesnesi değil")),
+        }
+    };
+    // Posta sunucusuyla konuşabilen uçlar: veritabanı kilidi await boyunca tutulmaz.
+    let v: J = match (rq.method, pat) {
+        ("GET", "/api/attachments/:id") => {
+            let (name, content) = extras::load_attachment(app, id()?).await?; // tembel ek ise önce indirilir
+            return Ok(download(&name, content));
+        }
+        ("GET", "/api/messages/:id/eml") => {
+            let (name, raw) = extras::eml_of(app, id()?).await?;
+            return Ok(download(&name, raw));
+        }
+        ("POST", "/api/accounts/test") => accounts::test_account(app, &json()?).await?,
+        ("POST", "/api/accounts") => json!({ "account": accounts::add_account(app, &json()?).await? }),
+        ("PATCH", "/api/accounts/:id") => json!({ "account": accounts::update_account(app, p0, &json()?).await? }),
+        ("DELETE", "/api/accounts/:id") => accounts::delete_account(app, p0).await?,
+        ("POST", "/api/accounts/:id/sync") => {
+            let aid = id()?;
+            if !exists(&app.db(), "SELECT 1 FROM accounts WHERE id = ?", [aid])? {
+                return Err(err(404, "not_found", "hesap yok"));
+            }
+            if let Some(b) = app.backend(aid) {
+                let app = app.clone();
+                tokio::spawn(async move {
+                    let _ = b.sync_all(&app).await; // sonuç SSE "sync" olayıyla gelir
+                });
+            }
+            json!({ "ok": true })
+        }
+        ("POST", "/api/folders/:id/older") => {
+            let f = row(&app.db(), "SELECT * FROM folders WHERE id = ?", [id()?])?.ok_or_else(|| err(404, "not_found", "klasör yok"))?;
+            let b = json()?;
+            let count = {
+                let db = app.db();
+                let c = g(&b, "count");
+                crate::search::page_size(if c.is_null() { None } else { Some(js_str(c)) }.as_deref(), gi(&settings::get(app, &db)?, "sync_limit"), 2000)
+            };
+            match app.backend(gi(&f, "account_id")) {
+                Some(be) => json!({ "loaded": be.load_older(app, &f, count as usize).await.map_err(crate::backend::Fail::http)? }),
+                None => json!({ "loaded": 0 }),
+            }
+        }
+        ("POST", "/api/actions") => mail::apply_action(app, &json()?, &LOUD).await?,
+        ("POST", "/api/undo") => mail::undo(app, &js_str(g(&json()?, "token"))).await?,
+        ("POST", "/api/threads/mute") => mail::mute_threads(app, &json()?).await?,
+        ("POST", "/api/rules") => {
+            let b = json()?;
+            let rule = checked_rule(g(&b, "rule"))?;
+            let (rid, ids) = {
+                let db = app.db();
+                let (_, _, ids) = rule_preview(&db, &rule)?;
+                let pos = int(&db, "SELECT MAX(position) p FROM rules", [])? + 1;
+                (insert(&db, "INSERT INTO rules (description, rule, created_at, position) VALUES (?,?,?,?)", params![cut(&js_str(g(&b, "description")), 300), J::Object(rule.clone()).to_string(), now_ms(), pos])?, ids)
+            };
+            // Kullanıcı önizlemeyi onayladı: kural saklanır ve (apply_existing: false denmediyse) var olan postalara da uygulanır.
+            let apply = g(&b, "apply_existing") != &J::Bool(false);
+            let undo_token = if apply { mail::apply_rule_to_existing(app, &rule, &ids).await? } else { None };
+            app.emit(&app.db(), "mail", json!({}));
+            json!({ "id": rid, "applied": if apply { ids.len() } else { 0 }, "undo_token": undo_token })
+        }
+        ("POST", "/api/subscriptions/archive") => {
+            let e = email_of(g(&json()?, "email"))?;
+            let ids: Vec<i64> = rows(&app.db(), "SELECT m.id FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.from_email = ? AND f.role = 'inbox' ORDER BY m.date DESC LIMIT ?", params![e, MAX_IDS as i64])?.iter().map(|r| gi(r, "id")).collect();
+            if ids.is_empty() {
+                json!({ "ok": true, "affected": 0, "undo_token": null })
+            } else {
+                mail::apply_action(app, json!({ "action": "archive", "message_ids": ids }).as_object().unwrap_or(&Obj::new()), &LOUD).await?
+            }
+        }
+        ("POST", "/api/demo/event") => {
+            // Yalnız --demo kipinde: arayüz testleri ve tanıtım için olay tetiği. Demo dışında uç yokmuş gibi 404 döner.
+            if !app.demo {
+                return Err(err(404, "not_found", "Böyle bir uç nokta yok"));
+            }
+            crate::demo::demo_event(app, &json()?).await?
+        }
+        _ => {
+            let db = app.db();
+            return sync_route(app, &db, rq, pat, &p).map(|r| match r {
+                Out::J(v) => Reply::Json(v),
+                Out::R(r) => r,
+            });
+        }
+    };
+    Ok(Reply::Json(v))
 }
 
 enum Out {
@@ -193,18 +277,8 @@ fn sync_route(app: &Arc<App>, db: &Connection, rq: &Req, pat: &str, p: &[String]
             s
         }
 
-        ("GET", "/api/accounts") => json!({ "accounts": accounts::list_accounts(db)? }),
-        ("POST", "/api/accounts/test") => accounts::test_account(app, &json()?)?,
-        ("POST", "/api/accounts") => json!({ "account": accounts::add_account(app, db, &json()?)? }),
-        ("PATCH", "/api/accounts/:id") => json!({ "account": accounts::update_account(app, db, p0, &json()?)? }),
-        ("DELETE", "/api/accounts/:id") => accounts::delete_account(app, db, p0)?,
-        ("POST", "/api/accounts/:id/sync") => {
-            if !exists(db, "SELECT 1 FROM accounts WHERE id = ?", [id()?])? {
-                return Err(err(404, "not_found", "hesap yok"));
-            }
-            app.remote("Posta sunucusuyla eşitleme")?;
-            ok()
-        }
+        ("GET", "/api/accounts") => json!({ "accounts": accounts::list_accounts(app, db)? }),
+
 
         ("GET", "/api/oauth/status") => {
             let (st, lb) = (settings::get(app, db)?, rq.loopback_base.is_some());
@@ -216,19 +290,9 @@ fn sync_route(app: &Arc<App>, db: &Connection, rq: &Req, pat: &str, p: &[String]
         (_, "/api/oauth/flows/:id") => return Err(err(404, "not_found", "Böyle bir giriş akışı yok ya da süresi çoktan doldu")),
 
         ("GET", "/api/folders") => store::list_folders(db)?,
-        ("POST", "/api/folders/:id/older") => {
-            if !exists(db, "SELECT 1 FROM folders WHERE id = ?", [id()?])? {
-                return Err(err(404, "not_found", "klasör yok"));
-            }
-            json()?;
-            app.remote("Eski postaları posta sunucusundan yükleme")?;
-            json!({ "loaded": 0 })
-        }
 
         ("GET", "/api/threads") => store::list_threads(app, db, &qmap())?,
         ("GET", "/api/threads/:id") => store::get_thread(app, db, id()?, q("images") == Some("1"), &rq.origin)?.ok_or_else(|| err(404, "not_found", "konuşma yok"))?,
-        ("POST", "/api/actions") => mail::apply_action(app, db, &json()?, &LOUD)?,
-        ("POST", "/api/undo") => mail::undo(app, db, &js_str(g(&json()?, "token")))?,
         ("POST", "/api/snooze") => mail::snooze(app, db, &json()?)?,
         ("POST", "/api/categorize") => {
             let b = json()?;
@@ -270,18 +334,6 @@ fn sync_route(app: &Arc<App>, db: &Connection, rq: &Req, pat: &str, p: &[String]
             let (count, samples, _) = rule_preview(db, &checked_rule(g(&json()?, "rule"))?)?;
             json!({ "count": count, "samples": samples })
         }
-        ("POST", "/api/rules") => {
-            let b = json()?;
-            let rule = checked_rule(g(&b, "rule"))?;
-            let (_, _, ids) = rule_preview(db, &rule)?;
-            let pos = int(db, "SELECT MAX(position) p FROM rules", [])? + 1;
-            let rid = insert(db, "INSERT INTO rules (description, rule, created_at, position) VALUES (?,?,?,?)", params![cut(&js_str(g(&b, "description")), 300), J::Object(rule.clone()).to_string(), now_ms(), pos])?;
-            // Kullanıcı önizlemeyi onayladı: kural saklanır ve (apply_existing: false denmediyse) var olan postalara da uygulanır.
-            let apply = g(&b, "apply_existing") != &J::Bool(false);
-            let undo_token = if apply { mail::apply_rule_to_existing(app, db, &rule, &ids)? } else { None };
-            app.emit(db, "mail", json!({}));
-            json!({ "id": rid, "applied": if apply { ids.len() } else { 0 }, "undo_token": undo_token })
-        }
         ("PATCH", "/api/rules/:id") => {
             let (rid, b) = (id()?, json()?);
             if !exists(db, "SELECT 1 FROM rules WHERE id = ?", [rid])? {
@@ -319,21 +371,7 @@ fn sync_route(app: &Arc<App>, db: &Connection, rq: &Req, pat: &str, p: &[String]
         ("DELETE", "/api/rules/:id") => del("rules")?,
 
         ("GET", "/api/subscriptions") => json!({ "subscriptions": extras::list_subscriptions(db)? }),
-        ("POST", "/api/subscriptions/archive") => {
-            let e = email_of(g(&json()?, "email"))?;
-            let ids: Vec<i64> = rows(db, "SELECT m.id FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.from_email = ? AND f.role = 'inbox' ORDER BY m.date DESC LIMIT ?", params![e, MAX_IDS as i64])?.iter().map(|r| gi(r, "id")).collect();
-            if ids.is_empty() {
-                json!({ "ok": true, "affected": 0, "undo_token": null })
-            } else {
-                mail::apply_action(app, db, json!({ "action": "archive", "message_ids": ids }).as_object().unwrap_or(&Obj::new()), &LOUD)?
-            }
-        }
         ("GET", "/api/attachments") => extras::list_attachments(db, &qmap())?,
-        ("GET", "/api/messages/:id/eml") => {
-            let (name, raw) = extras::eml_of(app, db, id()?)?;
-            return Ok(Out::R(download(&name, raw)));
-        }
-        ("POST", "/api/threads/mute") => mail::mute_threads(app, db, &json()?)?,
         ("POST", "/api/senders/block") => {
             let b = json()?;
             let blocked = g(&b, "blocked").as_bool().ok_or_else(|| bad("blocked true/false olmalı"))?;
@@ -353,13 +391,6 @@ fn sync_route(app: &Arc<App>, db: &Connection, rq: &Req, pat: &str, p: &[String]
             }
             app.emit(db, "mail", json!({ "thread_ids": nums }));
             ok()
-        }
-        // Yalnız --demo kipinde: arayüz testleri ve tanıtım için olay tetiği. Demo dışında uç yokmuş gibi 404 döner.
-        ("POST", "/api/demo/event") => {
-            if !app.demo {
-                return Err(err(404, "not_found", "Böyle bir uç nokta yok"));
-            }
-            crate::demo::demo_event(app, db, &json()?)?
         }
         ("GET", "/api/templates") => TEMPLATES.list(db)?,
         ("POST", "/api/templates") => TEMPLATES.create(app, db, &json()?)?,

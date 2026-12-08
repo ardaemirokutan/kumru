@@ -9,7 +9,7 @@ use rusqlite::types::Value as Sql;
 use rusqlite::{params_from_iter, Connection};
 use serde_json::json;
 use std::sync::atomic::Ordering;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 pub static SEED: LazyLock<J> = LazyLock::new(|| serde_json::from_str(include_str!("../data/seed.json")).expect("seed.json"));
 
@@ -50,23 +50,28 @@ pub fn seed(app: &App, db: &Connection, now: i64) -> Res<()> {
 }
 
 /// POST /api/demo/event (yalnız demo): arayüz testleri için olay üretir. type: 'new_mail' | 'reminder'.
-pub fn demo_event(app: &App, db: &Connection, body: &Obj) -> Res<J> {
+pub async fn demo_event(app: &Arc<App>, body: &Obj) -> Res<J> {
     match gs(body, "type") {
         "new_mail" => {
-            let f = row(db, "SELECT id, account_id FROM folders WHERE role = 'inbox' ORDER BY id LIMIT 1", [])?.ok_or_else(|| err(404, "not_found", "klasör yok"))?;
-            let (seq, now) = (app.demo_seq.fetch_add(1, Ordering::SeqCst) + 1, now_ms());
-            let id = ingest(app, db, &NewMessage {
-                account_id: gi(&f, "account_id"), folder_id: gi(&f, "id"), msgid: Some(format!("<demo-olay-{now}-{seq}@example.com>")),
-                subject: format!("Yeni posta (demo {seq})"), from: Addr { name: "Elif Kaya".into(), email: "elif@example.net".into() },
-                to: vec![Addr { name: "Deniz Yılmaz".into(), email: "deniz@example.com".into() }], date: now - 1000,
-                text: "Bu posta demo tetiğiyle şimdi geldi. Akşam müsait misin?".into(), ..Default::default()
-            })?;
-            crate::mail::on_new_inbox_message(app, db, id, true)?; // gerçek yeni postayla aynı yol: new_mail olayı buradan çıkar
-            let t = int(db, "SELECT thread_id FROM messages WHERE id = ?", [id])?;
-            app.emit(db, "mail", json!({ "thread_ids": [t] }));
+            let id = {
+                let db = app.db();
+                let f = row(&db, "SELECT id, account_id FROM folders WHERE role = 'inbox' ORDER BY id LIMIT 1", [])?.ok_or_else(|| err(404, "not_found", "klasör yok"))?;
+                let (seq, now) = (app.demo_seq.fetch_add(1, Ordering::SeqCst) + 1, now_ms());
+                ingest(app, &db, &NewMessage {
+                    account_id: gi(&f, "account_id"), folder_id: gi(&f, "id"), msgid: Some(format!("<demo-olay-{now}-{seq}@example.com>")),
+                    subject: format!("Yeni posta (demo {seq})"), from: Addr { name: "Elif Kaya".into(), email: "elif@example.net".into() },
+                    to: vec![Addr { name: "Deniz Yılmaz".into(), email: "deniz@example.com".into() }], date: now - 1000,
+                    text: "Bu posta demo tetiğiyle şimdi geldi. Akşam müsait misin?".into(), ..Default::default()
+                })?
+            };
+            crate::mail::on_new_inbox_message(app, id, true).await?; // gerçek yeni postayla aynı yol: new_mail olayı buradan çıkar
+            let db = app.db();
+            let t = int(&db, "SELECT thread_id FROM messages WHERE id = ?", [id])?;
+            app.emit(&db, "mail", json!({ "thread_ids": [t] }));
             Ok(json!({ "ok": true, "message_id": id, "thread_id": t }))
         }
         "reminder" => {
+            let db = &app.db();
             let t = match g(body, "thread_id") {
                 J::Null => row(db, "SELECT m.thread_id AS id FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'sent' ORDER BY m.date DESC LIMIT 1", [])?,
                 v => row(db, "SELECT id FROM threads WHERE id = ?", [jsql(&json!(js_num(v)))])?,

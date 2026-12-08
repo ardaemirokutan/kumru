@@ -1,6 +1,7 @@
 // Posta işlemleri: bayraklar, taşıma (arşiv/çöp/spam), geri alma, erteleme, screener, abonelikten çıkma. Node karşılığı: src/mail.js.
-// Demo'da her şey yereldir. Demo dışında sunucudaki postaya (uid'i olan) dokunan işlem aşama 2'deki IMAP arka ucunu ister: 501.
+// Demo'da her şey yereldir. Demo dışında sunucudaki postaya (uid'i olan) dokunan işlem önce hesabın IMAP arka ucuna uygulanır.
 use crate::app::{App, Prior};
+use crate::backend::Fail;
 use crate::classify::{rule_matches, RuleView};
 use crate::db::*;
 use crate::store::{my_emails, recipients, screen_for, user_rules};
@@ -9,7 +10,10 @@ use crate::util::*;
 use crate::{re, settings};
 use rusqlite::types::Value as Sql;
 use rusqlite::{params, params_from_iter, Connection};
+use kumru_mail::{transfer_for, Role, Transfer};
 use serde_json::json;
+use std::collections::HashMap;
+use std::sync::Arc;
 
 pub const ACTIONS: [&str; 10] = ["read", "unread", "star", "unstar", "archive", "trash", "spam", "not_spam", "inbox", "move"];
 /// Tek istekte işlenebilecek kimlik sayısı (toplu işlem sınırı).
@@ -20,15 +24,19 @@ pub fn folder_by_role(db: &Connection, account_id: i64, role: &str) -> Res<Optio
 }
 
 // Sunucuda bu roldeki klasör yoksa (yalın IMAP sunucuları) standart adla oluşturulur.
-pub fn ensure_role_folder(app: &App, db: &Connection, account_id: i64, role: &str) -> Res<Obj> {
-    if let Some(f) = folder_by_role(db, account_id, role)? {
+pub async fn ensure_role_folder(app: &Arc<App>, account_id: i64, role: &str) -> Res<Obj> {
+    if let Some(f) = folder_by_role(&app.db(), account_id, role)? {
         return Ok(f);
     }
     let name = match role { "archive" => "Archive", "sent" => "Sent", "trash" => "Trash", "spam" => "Junk", _ => return Err(err(409, "folder_missing", format!("Bu hesapta \"{role}\" klasörü yok"))) };
-    app.remote("Posta sunucusunda klasör oluşturma")?;
-    exec(db, "INSERT INTO folders (account_id, path, name, role) VALUES (?, ?, ?, ?)
-    ON CONFLICT(account_id, path) DO UPDATE SET role = excluded.role", params![account_id, name, name, role])?;
-    folder_by_role(db, account_id, role)?.ok_or_else(|| internal("klasör oluşturulamadı"))
+    let path = match app.backend(account_id) {
+        Some(b) => b.client(app).await.map_err(Fail::http)?.create_folder(name).await.map_err(|e| Fail::from(e).http())?,
+        None => name.to_string(),
+    };
+    let db = app.db();
+    exec(&db, "INSERT INTO folders (account_id, path, name, role) VALUES (?, ?, ?, ?)
+    ON CONFLICT(account_id, path) DO UPDATE SET role = excluded.role", params![account_id, path, name, role])?;
+    folder_by_role(&db, account_id, role)?.ok_or_else(|| internal("klasör oluşturulamadı"))
 }
 
 pub fn id_list(v: &J, name: &str) -> Res<Vec<i64>> {
@@ -75,32 +83,80 @@ fn thread_ids(msgs: &[Obj]) -> Vec<i64> {
     }
     t
 }
-/// Sunucudaki (uid'li) postaya dokunan iş: demo dışında IMAP ister.
-fn needs_backend(app: &App, msgs: &[&Obj]) -> Res<()> {
-    if msgs.iter().any(|m| !m["uid"].is_null()) { app.remote("Posta sunucusunda bayrak/taşıma") } else { Ok(()) }
-}
-
-fn set_flags(app: &App, db: &Connection, msgs: &[&Obj], seen: Option<bool>, flagged: Option<bool>) -> Res<()> {
-    needs_backend(app, msgs)?;
-    tx(db, || {
-        for m in msgs {
-            if let Some(v) = seen { exec(db, "UPDATE messages SET seen = ? WHERE id = ?", params![v, gi(m, "id")])?; }
-            if let Some(v) = flagged { exec(db, "UPDATE messages SET flagged = ? WHERE id = ?", params![v, gi(m, "id")])?; }
+/// Postaları klasörlerine göre öbekler (sıra korunur). -> (klasör kimliği, o klasördeki postalar)
+fn by_folder<'a>(msgs: &[&'a Obj]) -> Vec<(i64, Vec<&'a Obj>)> {
+    let mut out: Vec<(i64, Vec<&Obj>)> = Vec::new();
+    for m in msgs {
+        let f = gi(m, "folder_id");
+        match out.iter_mut().find(|g| g.0 == f) {
+            Some(g) => g.1.push(m),
+            None => out.push((f, vec![m])),
         }
-        Ok(())
-    })
+    }
+    out
+}
+fn uids_of(group: &[&Obj]) -> Vec<u32> {
+    group.iter().filter_map(|m| gio(m, "uid")).map(|u| u as u32).collect()
 }
 
-fn move_to(app: &App, db: &Connection, msgs: &[&Obj], dest_id: i64) -> Res<()> {
+// Her uzak değişiklik önce hesabın arka ucundan (IMAP) geçer, sonra yerel veritabanına yazılır. Bağlantı kilidi yerel yazım
+// bitene dek tutulur: araya giren eşitleme yarım durumu görmez. Demo'da arka uç yoktur (yalnız yerel).
+async fn set_flags(app: &Arc<App>, msgs: &[&Obj], seen: Option<bool>, flagged: Option<bool>) -> Res<()> {
+    for (folder_id, group) in by_folder(msgs) {
+        let uids = uids_of(&group);
+        let folder = row(&app.db(), "SELECT * FROM folders WHERE id = ?", [folder_id])?.unwrap_or_default();
+        let backend = app.backend(gi(&folder, "account_id")).filter(|_| !uids.is_empty());
+        let mut _held = None;
+        if let Some(b) = &backend {
+            let mut c = b.client(app).await.map_err(Fail::http)?;
+            c.set_flags(gs(&folder, "path"), &uids, seen, flagged).await.map_err(|e| Fail::from(e).http())?;
+            _held = Some(c);
+        }
+        let db = app.db();
+        tx(&db, || {
+            for m in &group {
+                if let Some(v) = seen { exec(&db, "UPDATE messages SET seen = ? WHERE id = ?", params![v, gi(m, "id")])?; }
+                if let Some(v) = flagged { exec(&db, "UPDATE messages SET flagged = ? WHERE id = ?", params![v, gi(m, "id")])?; }
+            }
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+async fn move_to(app: &Arc<App>, msgs: &[&Obj], dest: &Obj) -> Res<()> {
+    let dest_id = gi(dest, "id");
     let moving: Vec<&Obj> = msgs.iter().filter(|m| gi(m, "folder_id") != dest_id).copied().collect();
-    needs_backend(app, &moving)?;
-    tx(db, || {
-        for m in &moving {
-            // Demo'da sunucu yok: uid NULL kalır (Node'daki demo arka ucu boş eşleme döner).
-            exec(db, "UPDATE messages SET folder_id = ?, uid = NULL, snoozed_until = NULL, woke_at = NULL WHERE id = ?", [dest_id, gi(m, "id")])?;
+    for (folder_id, group) in by_folder(&moving) {
+        let uids = uids_of(&group);
+        let (folder, gmail) = {
+            let db = app.db();
+            let folder = row(&db, "SELECT * FROM folders WHERE id = ?", [folder_id])?.unwrap_or_default();
+            let gmail = int(&db, "SELECT is_gmail n FROM accounts WHERE id = ?", [gi(&folder, "account_id")])? != 0;
+            (folder, gmail)
+        };
+        let backend = app.backend(gi(&folder, "account_id")).filter(|_| !uids.is_empty());
+        // eski uid -> yeni uid; sunucu UIDPLUS vermezse boş (yeni uid sonraki eşitlemede Message-ID ile eşlenir).
+        let mut map: HashMap<u32, u32> = HashMap::new();
+        let mut _held = None;
+        if let Some(b) = &backend {
+            let mut c = b.client(app).await.map_err(Fail::http)?;
+            // Gmail "Tüm Postalar"dan başka hedefe taşımak etiket eklemektir: COPY (kumru-mail transfer_for).
+            let how = transfer_for(gmail, Role::parse(gs(&folder, "role")), Role::parse(gs(dest, "role")));
+            let r = if how == Transfer::Copy { c.copy_messages(gs(&folder, "path"), &uids, gs(dest, "path")).await } else { c.move_messages(gs(&folder, "path"), &uids, gs(dest, "path")).await };
+            map = r.map_err(|e| Fail::from(e).http())?;
+            _held = Some(c);
         }
-        Ok(())
-    })
+        let db = app.db();
+        tx(&db, || {
+            for m in &group {
+                let uid = gio(m, "uid").and_then(|u| map.get(&(u as u32)).copied());
+                exec(&db, "UPDATE messages SET folder_id = ?, uid = ?, snoozed_until = NULL, woke_at = NULL WHERE id = ?", params![dest_id, uid, gi(m, "id")])?;
+            }
+            Ok(())
+        })?;
+    }
+    Ok(())
 }
 
 fn remember(app: &App, prior: Vec<Prior>) -> String {
@@ -122,20 +178,20 @@ pub struct ActOpts {
 pub const LOUD: ActOpts = ActOpts { silent: false, no_undo: false };
 const QUIET: ActOpts = ActOpts { silent: true, no_undo: true };
 
-pub fn apply_action(app: &App, db: &Connection, body: &Obj, o: &ActOpts) -> Res<J> {
+pub async fn apply_action(app: &Arc<App>, body: &Obj, o: &ActOpts) -> Res<J> {
     let action = gs(body, "action");
     if !ACTIONS.contains(&action) {
         return Err(bad("geçersiz action"));
     }
-    let msgs = resolve_messages(db, g(body, "message_ids"), g(body, "thread_ids"))?;
+    let msgs = resolve_messages(&app.db(), g(body, "message_ids"), g(body, "thread_ids"))?;
     if msgs.is_empty() {
         return Err(bad("message_ids ya da thread_ids gerekli"));
     }
     let prior = prior_of(&msgs);
     let all: Vec<&Obj> = msgs.iter().collect();
     match action {
-        "read" | "unread" => set_flags(app, db, &all, Some(action == "read"), None)?,
-        "star" | "unstar" => set_flags(app, db, &all, None, Some(action == "star"))?,
+        "read" | "unread" => set_flags(app, &all, Some(action == "read"), None).await?,
+        "star" | "unstar" => set_flags(app, &all, None, Some(action == "star")).await?,
         _ => {
             let mut accounts: Vec<i64> = Vec::new();
             for m in &msgs {
@@ -147,29 +203,30 @@ pub fn apply_action(app: &App, db: &Connection, body: &Obj, o: &ActOpts) -> Res<
                 let group: Vec<&Obj> = msgs.iter().filter(|m| gi(m, "account_id") == acc).collect();
                 let role = |m: &&Obj| gs(m, "role").to_string();
                 let (target, subset): (Obj, Vec<&Obj>) = match action {
-                    "archive" => (ensure_role_folder(app, db, acc, "archive")?, group.iter().filter(|m| role(m) == "inbox").copied().collect()),
-                    "trash" => (ensure_role_folder(app, db, acc, "trash")?, group.iter().filter(|m| role(m) != "trash").copied().collect()),
-                    "spam" => (ensure_role_folder(app, db, acc, "spam")?, group.iter().filter(|m| !["sent", "drafts", "spam"].contains(&role(m).as_str())).copied().collect()),
-                    "not_spam" | "inbox" => (ensure_role_folder(app, db, acc, "inbox")?, group.iter().filter(|m| role(m) != "sent" && role(m) != "inbox").copied().collect()),
+                    "archive" => (ensure_role_folder(app, acc, "archive").await?, group.iter().filter(|m| role(m) == "inbox").copied().collect()),
+                    "trash" => (ensure_role_folder(app, acc, "trash").await?, group.iter().filter(|m| role(m) != "trash").copied().collect()),
+                    "spam" => (ensure_role_folder(app, acc, "spam").await?, group.iter().filter(|m| !["sent", "drafts", "spam"].contains(&role(m).as_str())).copied().collect()),
+                    "not_spam" | "inbox" => (ensure_role_folder(app, acc, "inbox").await?, group.iter().filter(|m| role(m) != "sent" && role(m) != "inbox").copied().collect()),
                     _ => {
                         let fid = safe_int(g(body, "folder_id"));
-                        let t = match fid { Some(f) => row(db, "SELECT * FROM folders WHERE id = ? AND account_id = ?", [f, acc])?, None => None };
+                        let t = match fid { Some(f) => row(&app.db(), "SELECT * FROM folders WHERE id = ? AND account_id = ?", [f, acc])?, None => None };
                         (t.ok_or_else(|| bad("folder_id bu hesaba ait değil"))?, group.clone())
                     }
                 };
-                move_to(app, db, &subset, gi(&target, "id"))?;
+                move_to(app, &subset, &target).await?;
             }
         }
     }
     let tids = thread_ids(&msgs);
+    let db = app.db();
     // Kullanıcı konuşmayı elden çıkardıysa "yanıt gelmedi" hatırlatması da kapanır.
     if ["archive", "trash", "spam"].contains(&action) {
         for t in &tids {
-            exec(db, "UPDATE threads SET reminded_at = NULL WHERE id = ?", [t])?;
+            exec(&db, "UPDATE threads SET reminded_at = NULL WHERE id = ?", [t])?;
         }
     }
     if !o.silent {
-        app.emit(db, "mail", json!({ "thread_ids": tids }));
+        app.emit(&db, "mail", json!({ "thread_ids": tids }));
     }
     Ok(json!({ "ok": true, "affected": msgs.len(), "undo_token": if o.no_undo { J::Null } else { json!(remember(app, prior)) } }))
 }
@@ -191,23 +248,27 @@ pub fn categorize(app: &App, db: &Connection, thread_ids_: &J, category: &str) -
 }
 
 /// Konuşmayı sessize al: gelen kutusundaki postaları arşivlenir, sonraki yanıtlar gelen kutusuna düşmeden arşivlenir.
-pub fn mute_threads(app: &App, db: &Connection, body: &Obj) -> Res<J> {
+pub async fn mute_threads(app: &Arc<App>, body: &Obj) -> Res<J> {
     let ids = id_list(g(body, "thread_ids"), "thread_ids")?;
     if ids.is_empty() {
         return Err(bad("thread_ids gerekli"));
     }
     let muted = match body.get("muted") { None => true, Some(J::Bool(b)) => *b, Some(_) => return Err(bad("muted true/false olmalı")) };
-    for t in &ids {
-        exec(db, "UPDATE threads SET muted = ? WHERE id = ?", params![muted, t])?;
-    }
+    let in_inbox = {
+        let db = app.db();
+        for t in &ids {
+            exec(&db, "UPDATE threads SET muted = ? WHERE id = ?", params![muted, t])?;
+        }
+        exists(&db, &format!("SELECT 1 FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'inbox' AND m.thread_id IN ({})", ph(ids.len())), params_from_iter(ids.iter()))?
+    };
     let mut undo = J::Null;
-    if muted && exists(db, &format!("SELECT 1 FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'inbox' AND m.thread_id IN ({})", ph(ids.len())), params_from_iter(ids.iter()))? {
+    if muted && in_inbox {
         let mut b = Obj::new();
         b.insert("action".into(), json!("archive"));
         b.insert("thread_ids".into(), json!(ids));
-        undo = apply_action(app, db, &b, &ActOpts { silent: true, no_undo: false })?["undo_token"].clone();
+        undo = apply_action(app, &b, &ActOpts { silent: true, no_undo: false }).await?["undo_token"].clone();
     }
-    app.emit(db, "mail", json!({ "thread_ids": ids }));
+    app.emit(&app.db(), "mail", json!({ "thread_ids": ids }));
     Ok(json!({ "ok": true, "undo_token": undo }))
 }
 
@@ -217,35 +278,41 @@ fn act(action: &str, id: i64) -> Obj {
 
 /// Gelen kutusuna yeni düşen posta: sessize alınmış konuşma arşivlenir, kullanıcı kurallarının eylemleri (arşivle/okundu/yıldız)
 /// uygulanır, kalan "Önemli" okunmamış posta için bildirim olayı yayılır.
-/// live: posta Kumru çalışırken yeni ulaştı. İlk eşitlemede inen eski postalara eylem uygulanmaz, bildirim çıkmaz.
-pub fn on_new_inbox_message(app: &App, db: &Connection, id: i64, live: bool) -> Res<()> {
-    let Some(m) = row(db, "SELECT m.*, t.muted FROM messages m JOIN threads t ON t.id = m.thread_id WHERE m.id = ?", [id])? else { return Ok(()) };
-    // Karşı taraf yanıt verdi: bekleyen/dolmuş hatırlatma kapanır.
-    if !my_emails(db)?.contains(gs(&m, "from_email")) {
-        exec(db, "UPDATE threads SET reminded_at = NULL WHERE id = ?", [gi(&m, "thread_id")])?;
-    }
-    if !live {
-        return Ok(());
-    }
-    let to = recipients(&m);
-    let view = RuleView { from_email: gs(&m, "from_email"), subject: gs(&m, "subject"), text: gs(&m, "text"), to: &to };
-    let (mut read, mut star, mut archive) = (false, false, false);
-    for r in user_rules(db)? {
-        if let Some(a) = g(&r, "actions").as_object().filter(|_| rule_matches(&r, &view)) {
-            read |= gb(a, "mark_read");
-            star |= gb(a, "star");
-            archive |= gb(a, "archive");
+/// live: posta Kumru çalışırken yeni ulaştı. İlk eşitlemede ve "daha eskileri getir"de inen postalara eylem uygulanmaz, bildirim çıkmaz.
+/// Eşitlemenin bağlantı kilidi tutulurken ÇAĞRILMAZ (eylemler aynı kilidi ister).
+pub async fn on_new_inbox_message(app: &Arc<App>, id: i64, live: bool) -> Res<()> {
+    let (m, read, star, archive) = {
+        let db = app.db();
+        let Some(m) = row(&db, "SELECT m.*, t.muted FROM messages m JOIN threads t ON t.id = m.thread_id WHERE m.id = ?", [id])? else { return Ok(()) };
+        // Karşı taraf yanıt verdi: bekleyen/dolmuş hatırlatma kapanır.
+        if !my_emails(&db)?.contains(gs(&m, "from_email")) {
+            exec(&db, "UPDATE threads SET reminded_at = NULL WHERE id = ?", [gi(&m, "thread_id")])?;
         }
-    }
-    archive |= gb(&m, "muted");
-    if read && !gb(&m, "seen") { apply_action(app, db, &act("read", id), &QUIET)?; }
-    if star && !gb(&m, "flagged") { apply_action(app, db, &act("star", id), &QUIET)?; }
-    if archive { apply_action(app, db, &act("archive", id), &QUIET)?; }
+        if !live {
+            return Ok(());
+        }
+        let to = recipients(&m);
+        let view = RuleView { from_email: gs(&m, "from_email"), subject: gs(&m, "subject"), text: gs(&m, "text"), to: &to };
+        let (mut read, mut star, mut archive) = (false, false, false);
+        for r in user_rules(&db)? {
+            if let Some(a) = g(&r, "actions").as_object().filter(|_| rule_matches(&r, &view)) {
+                read |= gb(a, "mark_read");
+                star |= gb(a, "star");
+                archive |= gb(a, "archive");
+            }
+        }
+        archive |= gb(&m, "muted");
+        (m, read, star, archive)
+    };
+    if read && !gb(&m, "seen") { apply_action(app, &act("read", id), &QUIET).await?; }
+    if star && !gb(&m, "flagged") { apply_action(app, &act("star", id), &QUIET).await?; }
+    if archive { apply_action(app, &act("archive", id), &QUIET).await?; }
+    let db = app.db();
     if read || star || archive {
-        app.emit(db, "mail", json!({ "thread_ids": [m["thread_id"]] }));
+        app.emit(&db, "mail", json!({ "thread_ids": [m["thread_id"]] }));
     }
-    if !archive && !read && !gb(&m, "seen") && !gb(&m, "screen") && gs(&m, "category") == "important" && gb(&settings::get(app, db)?, "notify") {
-        app.emit(db, "new_mail", json!({ "message_id": id, "thread_id": m["thread_id"], "account_id": m["account_id"], "from": { "name": m["from_name"], "email": m["from_email"] },
+    if !archive && !read && !gb(&m, "seen") && !gb(&m, "screen") && gs(&m, "category") == "important" && gb(&settings::get(app, &db)?, "notify") {
+        app.emit(&db, "new_mail", json!({ "message_id": id, "thread_id": m["thread_id"], "account_id": m["account_id"], "from": { "name": m["from_name"], "email": m["from_email"] },
             "subject": m["subject"], "snippet": m["snippet"], "date": m["date"], "category": m["category"] }));
     }
     Ok(())
@@ -253,22 +320,26 @@ pub fn on_new_inbox_message(app: &App, db: &Connection, id: i64, live: bool) -> 
 
 /// Kuralı var olan eşleşen postalara uygular (kullanıcı önizlemeyi onayladıktan sonra): kategori hepsine, eylemler gelen kutusundakilere.
 /// İşlemin tamamı (okundu + yıldız + arşiv) tek jetonla geri alınır.
-pub fn apply_rule_to_existing(app: &App, db: &Connection, rule: &Obj, ids: &[i64]) -> Res<Option<String>> {
+pub async fn apply_rule_to_existing(app: &Arc<App>, rule: &Obj, ids: &[i64]) -> Res<Option<String>> {
     if ids.is_empty() {
         return Ok(None);
     }
     let empty = Obj::new();
     let a = g(rule, "actions").as_object().unwrap_or(&empty);
-    let inbox: Vec<Obj> = rows_for(db, ids)?.into_iter().filter(|m| gs(m, "role") == "inbox").collect();
+    let inbox: Vec<Obj> = {
+        let db = app.db();
+        let inbox: Vec<Obj> = rows_for(&db, ids)?.into_iter().filter(|m| gs(m, "role") == "inbox").collect();
+        if let Some(cat) = rule.get("category").and_then(|c| c.as_str()).filter(|c| !c.is_empty()) {
+            tx(&db, || {
+                for id in ids {
+                    exec(&db, "UPDATE messages SET category = ?, category_source = 'user_rule' WHERE id = ?", params![cat, id])?;
+                }
+                Ok(())
+            })?;
+        }
+        inbox
+    };
     let prior = prior_of(&inbox); // ilk eylemden ÖNCEKİ durum: geri alma hepsini birden eski haline getirir
-    if let Some(cat) = rule.get("category").and_then(|c| c.as_str()).filter(|c| !c.is_empty()) {
-        tx(db, || {
-            for id in ids {
-                exec(db, "UPDATE messages SET category = ?, category_source = 'user_rule' WHERE id = ?", params![cat, id])?;
-            }
-            Ok(())
-        })?;
-    }
     let steps: Vec<&str> = [("mark_read", "read"), ("star", "star"), ("archive", "archive")].iter().filter(|(k, _)| gb(a, k)).map(|(_, s)| *s).collect();
     if steps.is_empty() || inbox.is_empty() {
         return Ok(None);
@@ -277,7 +348,7 @@ pub fn apply_rule_to_existing(app: &App, db: &Connection, rule: &Obj, ids: &[i64
         let mids: Vec<i64> = part.iter().map(|m| gi(m, "id")).collect();
         for action in &steps {
             let b = json!({ "action": action, "message_ids": mids }).as_object().cloned().unwrap_or_default();
-            apply_action(app, db, &b, &QUIET)?;
+            apply_action(app, &b, &QUIET).await?;
         }
     }
     Ok(Some(remember(app, prior)))
@@ -317,7 +388,7 @@ pub fn fire_reminders(app: &App, db: &Connection, now: i64) -> Res<usize> {
     Ok(n)
 }
 
-pub fn undo(app: &App, db: &Connection, token: &str) -> Res<J> {
+pub async fn undo(app: &Arc<App>, token: &str) -> Res<J> {
     let prior = {
         let mut u = app.undo.lock().expect("kilit");
         let i = u.iter().position(|e| e.0 == token).ok_or_else(|| err(404, "not_found", "Geri alınacak işlem bulunamadı ya da süresi doldu"))?;
@@ -325,8 +396,8 @@ pub fn undo(app: &App, db: &Connection, token: &str) -> Res<J> {
     };
     let ids: Vec<i64> = prior.iter().map(|p| p.id).collect();
     let was = |id: i64| prior.iter().find(|p| p.id == id);
-    // Taşımalar hedef klasöre göre, bayraklar değere göre topluca geri alınır.
-    let cur = rows_for(db, &ids)?;
+    // Taşımalar hedef klasöre göre, bayraklar değere göre topluca geri alınır (toplu işlemde posta başına ayrı IMAP komutu gitmesin).
+    let cur = rows_for(&app.db(), &ids)?;
     let mut dests: Vec<i64> = Vec::new();
     for m in &cur {
         if let Some(p) = was(gi(m, "id")).filter(|p| p.folder_id != gi(m, "folder_id")) {
@@ -336,38 +407,40 @@ pub fn undo(app: &App, db: &Connection, token: &str) -> Res<J> {
         }
     }
     for d in dests {
-        if exists(db, "SELECT 1 FROM folders WHERE id = ?", [d])? {
+        let dest = row(&app.db(), "SELECT * FROM folders WHERE id = ?", [d])?;
+        if let Some(dest) = dest {
             let group: Vec<&Obj> = cur.iter().filter(|m| was(gi(m, "id")).is_some_and(|p| p.folder_id == d && gi(m, "folder_id") != d)).collect();
-            move_to(app, db, &group, d)?;
+            move_to(app, &group, &dest).await?;
         }
     }
     for flag in ["seen", "flagged"] {
         for val in [0, 1] {
-            let cur = rows_for(db, &ids)?;
+            let cur = rows_for(&app.db(), &ids)?;
             let group: Vec<&Obj> = cur.iter().filter(|m| was(gi(m, "id")).is_some_and(|p| (if flag == "seen" { p.seen } else { p.flagged }) == val) && gi(m, flag) != val).collect();
             if !group.is_empty() {
-                set_flags(app, db, &group, (flag == "seen").then_some(val == 1), (flag == "flagged").then_some(val == 1))?;
+                set_flags(app, &group, (flag == "seen").then_some(val == 1), (flag == "flagged").then_some(val == 1)).await?;
             }
         }
     }
-    tx(db, || {
+    let db = app.db();
+    tx(&db, || {
         for p in &prior {
-            exec(db, "UPDATE messages SET snoozed_until = ? WHERE id = ?", params![p.snoozed_until, p.id])?;
+            exec(&db, "UPDATE messages SET snoozed_until = ? WHERE id = ?", params![p.snoozed_until, p.id])?;
             if !p.category.is_empty() {
-                exec(db, "UPDATE messages SET category = ?, category_source = ? WHERE id = ?", params![p.category, p.category_source, p.id])?;
+                exec(&db, "UPDATE messages SET category = ?, category_source = ? WHERE id = ?", params![p.category, p.category_source, p.id])?;
             }
         }
         Ok(())
     })?;
     let mut tids: Vec<i64> = Vec::new();
     for part in ids.chunks(500) {
-        for r in rows(db, &format!("SELECT thread_id FROM messages WHERE id IN ({})", ph(part.len())), params_from_iter(part.iter()))? {
+        for r in rows(&db, &format!("SELECT thread_id FROM messages WHERE id IN ({})", ph(part.len())), params_from_iter(part.iter()))? {
             if !tids.contains(&gi(&r, "thread_id")) {
                 tids.push(gi(&r, "thread_id"));
             }
         }
     }
-    app.emit(db, "mail", json!({ "thread_ids": tids }));
+    app.emit(&db, "mail", json!({ "thread_ids": tids }));
     Ok(json!({ "ok": true }))
 }
 

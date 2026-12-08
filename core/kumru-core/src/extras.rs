@@ -114,44 +114,61 @@ pub fn list_attachments(db: &Connection, q: &HashMap<String, String>) -> Res<J> 
     Ok(json!({ "attachments": out, "next_cursor": next }))
 }
 
-/// Ek içeriği. Uzak (tembel) ek ise önce indirilir; aynı ek için eşzamanlı istekler tek indirmeyi paylaşır.
-/// Demo'da indirme taklit edilir (8 adım, sahte gecikme); demo dışında posta sunucusu arka ucu aşama 2'de gelir.
+/// Uzak ekin içeriğini getirir: demo'da taklit (8 adım, sahte gecikme), demo dışında posta sunucusundan (BODY.PEEK).
+async fn fetch_remote(app: &Arc<App>, id: i64, a: &Obj) -> Result<Vec<u8>, String> {
+    let (part, size) = (gs(a, "part").to_string(), gi(a, "size"));
+    let progress = |app: &App, n: usize| app.emit(&app.db(), "attachment", json!({ "id": id, "state": "downloading", "received": n, "size": size }));
+    let Some(backend) = app.backend(gi(a, "account_id")) else {
+        let (mut content, mut last) = (Vec::new(), 0);
+        for chunk in crate::outbox::demo_part_chunks(&part) {
+            tokio::time::sleep(std::time::Duration::from_millis(app.opts.demo_delay_ms.unwrap_or(250))).await;
+            content.extend(chunk);
+            if now_ms() - last > 500 {
+                last = now_ms();
+                progress(app, content.len());
+            }
+        }
+        return Ok(content);
+    };
+    let mut c = backend.client(app).await.map_err(|e| e.code)?;
+    let app2 = app.clone();
+    c.fetch_part(gs(a, "path"), gi(a, "uid") as u32, &part, move |n| progress(&app2, n as usize)).await
+        .map_err(|e| if e.kind == kumru_mail::ErrorKind::NotFound { "attachment_gone".to_string() } else { "download_failed".to_string() })
+}
+
+/// Ek içeriği. Uzak (tembel) ek ise önce indirilir, saklanır; aynı ek için eşzamanlı istekler tek indirmeyi paylaşır.
+/// İlerleme "attachment" olayıyla yayılır.
 pub async fn load_attachment(app: &Arc<App>, id: i64) -> Res<(String, Vec<u8>)> {
     let wait = {
         let db = app.db();
-        let a = row(&db, "SELECT a.id, a.filename, a.size, a.content IS NOT NULL AS has, a.part FROM attachments a WHERE a.id = ?", [id])?.ok_or_else(|| err(404, "not_found", "ek yok"))?;
+        let a = row(&db, "SELECT a.id, a.filename, a.size, a.content IS NOT NULL AS has, a.part, m.uid, m.account_id, f.path FROM attachments a JOIN messages m ON m.id = a.message_id
+      JOIN folders f ON f.id = m.folder_id WHERE a.id = ?", [id])?.ok_or_else(|| err(404, "not_found", "ek yok"))?;
         if gb(&a, "has") || gs(&a, "part").is_empty() {
             return Ok((gs(&a, "filename").to_string(), blob(&db, "SELECT content FROM attachments WHERE id = ?", [id])?.unwrap_or_default()));
-        }
-        if !app.demo {
-            return Err(not_implemented("Uzak eki posta sunucusundan indirme"));
         }
         let mut loading = app.loading.lock().expect("kilit");
         match loading.get(&id) {
             Some(tx) => Some(tx.subscribe()),
             None => {
+                if a["uid"].is_null() && !app.demo {
+                    return Err(err(409, "attachment_unavailable", "Ek şu an indirilemiyor (posta taşınmış olabilir); eşitlemeden sonra yeniden deneyin"));
+                }
                 let (tx, rx) = tokio::sync::broadcast::channel(1);
                 loading.insert(id, tx);
                 app.emit(&db, "attachment", json!({ "id": id, "state": "downloading", "received": 0, "size": a["size"] }));
-                let (app, part, size) = (app.clone(), gs(&a, "part").to_string(), gi(&a, "size"));
+                let app = app.clone();
                 tokio::spawn(async move {
-                    let (mut content, mut last) = (Vec::new(), 0);
-                    for chunk in crate::outbox::demo_part_chunks(&part) {
-                        tokio::time::sleep(std::time::Duration::from_millis(app.opts.demo_delay_ms.unwrap_or(250))).await;
-                        content.extend(chunk);
-                        if now_ms() - last > 500 {
-                            last = now_ms();
-                            app.emit(&app.db(), "attachment", json!({ "id": id, "state": "downloading", "received": content.len(), "size": size }));
-                        }
-                    }
+                    let got = fetch_remote(&app, id, &a).await;
                     let db = app.db();
-                    let r = exec(&db, "UPDATE attachments SET content = ?, size = ? WHERE id = ?", params![content, content.len() as i64, id]).map(|_| ());
+                    let r = got.and_then(|content| {
+                        exec(&db, "UPDATE attachments SET content = ?, size = ? WHERE id = ?", params![content, content.len() as i64, id]).map(|_| content.len()).map_err(|_| "download_failed".to_string())
+                    });
                     match &r {
-                        Ok(()) => app.emit(&db, "attachment", json!({ "id": id, "state": "ready", "size": content.len() })),
-                        Err(_) => app.emit(&db, "attachment", json!({ "id": id, "state": "failed", "error": "download_failed" })),
+                        Ok(n) => app.emit(&db, "attachment", json!({ "id": id, "state": "ready", "size": n })),
+                        Err(code) => app.emit(&db, "attachment", json!({ "id": id, "state": "failed", "error": code })),
                     }
                     if let Some(tx) = app.loading.lock().expect("kilit").remove(&id) {
-                        let _ = tx.send(r.map_err(|_| err(502, "attachment_download_failed", "Ek posta sunucusundan indirilemedi")));
+                        let _ = tx.send(r.map(|_| ()).map_err(|_| err(502, "attachment_download_failed", "Ek posta sunucusundan indirilemedi")));
                     }
                 });
                 Some(rx)
@@ -167,8 +184,8 @@ pub async fn load_attachment(app: &Arc<App>, id: i64) -> Res<(String, Vec<u8>)> 
 }
 
 // ---- .eml ----
-// Ham kaynak yerelde saklanmaz: saklanan alanlardan yeniden kurulur (demo, henüz eşitlenmemiş gönderi). Sunucudaki özgün kaynak
-// (uid'li posta) IMAP arka ucuyla aşama 2'de gelir.
+// Ham kaynak yerelde saklanmaz. Sunucudaki posta (uid'li) için özgün kaynak IMAP'ten alınır; sunucuda olmayan posta (demo, henüz
+// eşitlenmemiş gönderi) saklanan alanlardan yeniden kurulur.
 fn hdr(s: &str) -> String {
     let s = s.replace(['\r', '\n'], " ");
     if s.is_ascii() { s } else { format!("=?UTF-8?B?{}?=", b64(s.as_bytes())) }
@@ -189,14 +206,26 @@ fn multipart(kind: &str, parts: &[String]) -> String {
     let b = format!("kumru-{}", hex(&random(12)));
     format!("Content-Type: multipart/{kind}; boundary=\"{b}\"\r\n\r\n{}--{b}--\r\n", parts.iter().map(|p| format!("--{b}\r\n{p}")).collect::<String>())
 }
-pub fn eml_of(app: &App, db: &Connection, id: i64) -> Res<(String, Vec<u8>)> {
-    let m = row(db, "SELECT * FROM messages WHERE id = ?", [id])?.ok_or_else(|| err(404, "not_found", "posta yok"))?;
-    let clean = re!(r#"[\\/:*?"<>|\x00-\x1f]+"#).replace_all(Some(gs(&m, "subject")).filter(|s| !s.is_empty()).unwrap_or("posta"), " ");
+fn eml_name(subject: &str) -> String {
+    let clean = re!(r#"[\\/:*?"<>|\x00-\x1f]+"#).replace_all(Some(subject).filter(|s| !s.is_empty()).unwrap_or("posta"), " ");
     let clean = re!(r"\s+").replace_all(&clean, " ");
-    let name = format!("{}.eml", Some(cut(clean.trim(), 80)).filter(|s| !s.is_empty()).unwrap_or("posta"));
-    if !m["uid"].is_null() {
-        app.remote("Postanın özgün kaynağını posta sunucusundan alma")?;
+    format!("{}.eml", Some(cut(clean.trim(), 80)).filter(|s| !s.is_empty()).unwrap_or("posta"))
+}
+pub async fn eml_of(app: &Arc<App>, id: i64) -> Res<(String, Vec<u8>)> {
+    let m = row(&app.db(), "SELECT m.id, m.subject, m.uid, m.account_id, f.path FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.id = ?", [id])?.ok_or_else(|| err(404, "not_found", "posta yok"))?;
+    if let (Some(uid), Some(b)) = (gio(&m, "uid"), app.backend(gi(&m, "account_id"))) {
+        let raw = match b.client(app).await {
+            Ok(mut c) => c.fetch_source(gs(&m, "path"), uid as u32).await.ok().flatten(),
+            Err(_) => None,
+        };
+        return Ok((eml_name(gs(&m, "subject")), raw.ok_or_else(|| err(502, "eml_unavailable", "Postanın kaynağı posta sunucusundan alınamadı"))?));
     }
+    let db = app.db();
+    rebuild_eml(&db, id)
+}
+fn rebuild_eml(db: &Connection, id: i64) -> Res<(String, Vec<u8>)> {
+    let m = row(db, "SELECT * FROM messages WHERE id = ?", [id])?.ok_or_else(|| err(404, "not_found", "posta yok"))?;
+    let name = eml_name(gs(&m, "subject"));
     let mut body = part("text/plain; charset=utf-8", "", gs(&m, "text").as_bytes());
     if !gs(&m, "html").is_empty() {
         body = multipart("alternative", &[body, part("text/html; charset=utf-8", "", gs(&m, "html").as_bytes())]);
