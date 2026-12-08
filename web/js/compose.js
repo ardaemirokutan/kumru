@@ -4,7 +4,7 @@ import { icon } from './icons.js';
 import { get, post, put, del, api, qs } from './api.js';
 import { t, errText } from './i18n.js';
 import { S, cmd, aiOn, account, fmtSize, fmtShort } from './store.js';
-import { toastErr, iconBtn, confirm } from './ui.js';
+import { toastErr, iconBtn, confirm, menu, dialog } from './ui.js';
 
 let C = null;   // açık pencere
 const MAX = 25 * 1024 * 1024;
@@ -48,7 +48,7 @@ cmd.openCompose = async ({ mode, message, draft, ai } = {}) => {
     }
   } catch (e) { toastErr(errText(e)); return; }
   if (C) return;   // beklerken başka bir pencere açıldı
-  C = { id: draft?.id || null, d, mode: mode || (d.reply_to_message_id ? 'reply' : d.forward_attachment_ids?.length ? 'forward' : 'new'), dirty: false, chain: Promise.resolve(true), timer: null, uploading: 0, sending: false, closing: false };
+  C = { remind: 0, id: draft?.id || null, d, mode: mode || (d.reply_to_message_id ? 'reply' : d.forward_attachment_ids?.length ? 'forward' : 'new'), dirty: false, chain: Promise.resolve(true), timer: null, uploading: 0, sending: false, closing: false };
   render();
   if (ai) runAI(ai);
 };
@@ -87,7 +87,7 @@ function teardown(c) {
   clearTimeout(c.timer);
   c.el.remove(); document.body.classList.remove('composing');
   if (C === c) C = null;
-  if (history.state?.kumruCompose) history.back();   // telefonda açılırken eklenen geçmiş kaydını geri al
+  if (history.state?.kumruCompose) history.back();   // açılırken eklenen geçmiş kaydını geri al
   c.prev?.isConnected && c.prev.focus();
 }
 // Kaydedip kapatır. Kayıt başarısızsa pencere açık kalır (metin kaybolmasın) ve false döner.
@@ -106,7 +106,7 @@ async function closeCompose() {
   } finally { c.closing = false; }
 }
 cmd.closeCompose = closeCompose;
-// Telefonda tarayıcı geri tuşu / kenardan kaydırma yazma penceresini kapatır.
+// Tarayıcı geri tuşu / kenardan kaydırma yazma penceresini kapatır (masaüstünde de).
 window.addEventListener('popstate', async () => {
   if (C && !history.state?.kumruCompose && !await closeCompose() && C) history.pushState({ kumruCompose: true }, '');
 });
@@ -134,7 +134,7 @@ async function send(sendAt) {
     clearTimeout(c.timer); c.dirty = false;
     await c.chain;
     let r;
-    try { r = await post('/api/send', { ...gather(true), draft_id: c.id || undefined, send_at: sendAt || undefined }); }
+    try { r = await post('/api/send', { ...gather(true), draft_id: c.id || undefined, send_at: sendAt || undefined, remind_days: c.remind || undefined }); }
     catch (e) {
       // Gönderilemedi: son düzenlemeler kaybolmasın diye taslak yeniden "kirli" sayılır ve kaydı zamanlanır.
       c.dirty = true; c.timer = setTimeout(save, 2000);
@@ -172,6 +172,73 @@ function renderFiles(c = C) {
       a.busy ? null : iconBtn('close', t('compose.removefile', { name: a.filename }), () => { d.files = d.files.filter((x) => x !== a); renderFiles(); touch(); }, 'sm'))));
 }
 
+// ---- yazma araçları: hazır yanıt, "yanıt gelmezse hatırlat", metni dönüştür ----
+function insertTemplate(tp) {
+  const f = C.f, at = f.text.selectionStart ?? 0;
+  f.text.setRangeText(tp.text, at, f.text.selectionEnd ?? at, 'end');
+  if (tp.subject && !f.subject.value.trim()) f.subject.value = tp.subject;
+  f.text.focus(); touch();
+}
+function templateMenu(anchor) {
+  menu(anchor, [
+    ...S.templates.map((tp) => ({ label: tp.name, icon: 'draft', fn: () => insertTemplate(tp) })),
+    S.templates.length ? { sep: true } : { node: () => h('p', { class: 'menu-note' }, t('tpl.none')) },
+    { label: t('tpl.manage'), icon: 'settings', fn: () => cmd.openSettings('templates') },
+  ], { title: t('tpl.insert') });
+}
+function renderOpts(c = C) {
+  clear(c.f.opts, c.remind ? h('span', { class: 'chip opt' }, icon('bell', 13), t('remind.on', { n: c.remind }),
+    iconBtn('close', t('remind.off'), () => { c.remind = 0; renderOpts(c); }, 'sm')) : null);
+}
+function remindMenu(anchor) {
+  const c = C;
+  menu(anchor, [[0, t('remind.none')], [1, t('remind.d1')], [3, t('remind.dn', { n: 3 })], [7, t('remind.dn', { n: 7 })], [14, t('remind.dn', { n: 14 })]]
+    .map(([n, label]) => ({ label, checked: c.remind === n, fn: () => { c.remind = n; renderOpts(c); } })), { title: t('remind.title') });
+}
+// Dönüştürülecek bölüm: seçim varsa seçim; yoksa alıntıdan (">" satırları ve üstündeki "... yazdı:" satırı) önceki kısım.
+function rewriteRange(ta) {
+  if (ta.selectionEnd > ta.selectionStart) return [ta.selectionStart, ta.selectionEnd];
+  const v = ta.value, q = v.search(/^>/m);
+  let end = q < 0 ? v.length : q;
+  const head = v.slice(0, end).replace(/\s+$/, '');
+  if (q >= 0 && head.endsWith(':')) end = head.lastIndexOf('\n') + 1;
+  return [0, v.slice(0, end).replace(/\s+$/, '').length];
+}
+const LANGS = ['tr', 'en', 'de', 'fr', 'es', 'it', 'ru', 'ar', 'nl', 'pt', 'ja', 'zh'];
+const langName = (code) => { try { return new Intl.DisplayNames([document.documentElement.lang], { type: 'language' }).of(code); } catch { return code; } };
+async function rewrite(mode, language) {
+  const c = C, ta = c.f.text, [a, b] = rewriteRange(ta), src = ta.value.slice(a, b);
+  if (!src.trim()) { c.f.err.textContent = t('rw.empty'); ta.focus(); return; }
+  c.f.err.textContent = '';
+  const out = h('div', { class: 'rw-out', 'aria-live': 'polite' }, h('i', { class: 'sk l2' }), h('i', { class: 'sk l3' }));
+  let result = null;
+  const d = dialog({ title: `${t('rw.title')}: ${mode === 'translate' ? langName(language) : t(`rw.${mode}`)}`, cls: 'rw', body: h('div', { class: 'stack' },
+    h('details', { class: 'fold' }, h('summary', {}, t('rw.before')), h('div', { class: 'rw-text muted' }, src)),
+    h('div', {}, h('h3', {}, t('rw.after')), out),
+    h('p', { class: 'field-h' }, t('rw.note'))), actions: [
+    { label: t('cancel'), fn: (x) => x.close() },
+    { label: t('rw.apply'), kind: 'primary', fn: (x) => {
+      if (result == null || C !== c) return;
+      x.close();
+      // Önizleme sırasında metin değiştiyse yanlış yere yazmamak için aynı bölüm aranır.
+      const at = ta.value.slice(a, b) === src ? a : ta.value.indexOf(src);
+      if (at < 0) { c.f.err.textContent = t('rw.moved'); return; }
+      ta.setRangeText(result, at, at + src.length, 'select'); ta.focus(); touch();
+    } }] });
+  const apply = $('.dlg-foot .btn.primary', d.el); apply.disabled = true;
+  try {
+    const r = await post('/api/ai/rewrite', { text: src, mode, ...(language ? { language } : {}) });
+    result = r.text; clear(out, h('div', { class: 'rw-text' }, r.text)); apply.disabled = false; apply.focus();
+  } catch (e) { clear(out, h('p', { class: 'form-err' }, errText(e))); }
+}
+function rewriteMenu(anchor) {
+  menu(anchor, [
+    ...['shorten', 'formal', 'friendly', 'fix'].map((m) => ({ label: t(`rw.${m}`), icon: 'wand', fn: () => rewrite(m) })),
+    { sep: true },
+    { label: t('rw.translate'), icon: 'globe', fn: () => menu(anchor, LANGS.map((l) => ({ label: langName(l), fn: () => rewrite('translate', l) })), { title: t('rw.translate') }) },
+  ], { title: t('rw.title') });
+}
+
 // AI taslağı: yalnız düzenleme kutusuna düşer, hiçbir şey gönderilmez.
 async function runAI(req) {
   const c = C, f = c.f;
@@ -192,7 +259,15 @@ function render() {
   c.prev = document.activeElement;
   const line = (label, input) => h('label', { class: 'c-line' }, h('span', { class: 'c-l' }, label), input);
   const inp = (key, type = 'text', extra = {}) => (f[key] = h('input', { type, class: 'c-inp', value: d[key] || '', oninput: touch, autocomplete: 'off', spellcheck: false, ...extra }));
-  if (S.accounts.length > 1) f.from = h('select', { class: 'c-inp', onchange: touch }, S.accounts.map((a) => h('option', { value: a.id, selected: a.id === d.account_id }, a.name ? `${a.name} <${a.email}>` : a.email)));
+  // Gönderen hesap değişince imza da o hesabınkiyle değişir (kullanıcı imzayı elle bozmadıysa).
+  let sigAcc = account(d.account_id);
+  const swapSig = () => {
+    const next = account(Number(f.from.value)), old = sigAcc?.signature, v = f.text.value;
+    if (next && old && next.signature !== old && v.includes(`\n\n${old}`)) { const i = v.indexOf(`\n\n${old}`); f.text.value = `${v.slice(0, i)}${next.signature ? `\n\n${next.signature}` : ''}${v.slice(i + old.length + 2)}`; }
+    else if (next?.signature && !old && !v.trim()) f.text.value = `\n\n${next.signature}`;
+    sigAcc = next; touch();
+  };
+  if (S.accounts.length > 1) f.from = h('select', { class: 'c-inp', onchange: swapSig }, S.accounts.map((a) => h('option', { value: a.id, selected: a.id === d.account_id }, a.name ? `${a.name} <${a.email}>` : a.email)));
   const rcpt = (key, label) => h('div', { class: 'c-line' }, h('label', { class: 'c-l', for: `c-${key}` }, label), suggest(inp(key, 'text', { id: `c-${key}`, inputMode: 'email' })));
   const ccLine = rcpt('cc', t('compose.cc')), bccLine = rcpt('bcc', t('compose.bcc'));
   const showCc = !!(d.cc || d.bcc); ccLine.hidden = bccLine.hidden = !showCc;
@@ -200,6 +275,23 @@ function render() {
   const toLine = rcpt('to', t('compose.to')); toLine.append(ccBtn);
   f.text = h('textarea', { class: 'c-text', 'aria-label': t('compose.body'), oninput: touch, placeholder: t('compose.body.ph') }); f.text.value = d.text || '';
   f.files = h('div', { class: 'files c-files' });
+  f.opts = h('div', { class: 'c-opts' });
+  // Panodan görsel yapıştırma: görsel ek olarak yüklenir (metin yapıştırma olağan akışında kalır).
+  f.text.addEventListener('paste', (e) => {
+    const imgs = [...(e.clipboardData?.files || [])].filter((x) => x.type.startsWith('image/'));
+    if (!imgs.length) return;
+    e.preventDefault();
+    upload(imgs.map((x, i) => (x.name && x.name !== 'image.png' ? x : new File([x], `pano-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}${i ? `-${i + 1}` : ''}.${(x.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: x.type }))));
+  });
+  const tools = [
+    { icon: 'draft', label: t('tpl.insert'), fn: (e) => templateMenu(e.currentTarget) },
+    { icon: 'bell', label: t('remind.title'), fn: (e) => remindMenu(e.currentTarget) },
+    aiOn('rewrite') ? { icon: 'wand', label: t('rw.title'), fn: (e) => rewriteMenu(e.currentTarget) } : null,
+  ].filter(Boolean);
+  // Dar ekranda araçlar tek "Diğer" düğmesinde toplanır: alt çubuk taşmasın.
+  const toolBtns = S.narrow
+    ? iconBtn('more', t('compose.tools'), (e) => { const a = e.currentTarget; menu(a, tools.map((x) => ({ label: x.label, icon: x.icon, fn: () => x.fn({ currentTarget: a }) })), { title: t('compose.tools') }); }, 'c-more')
+    : tools.map((x) => iconBtn(x.icon, x.label, x.fn, `c-tool-${x.icon}`));
   f.err = h('p', { class: 'form-err', role: 'alert' });
   f.status = h('span', { class: 'c-status', role: 'status' });
   const pick = h('input', { type: 'file', multiple: true, hidden: true, onchange: () => { upload([...pick.files]); pick.value = ''; } });
@@ -213,20 +305,20 @@ function render() {
   c.el = h('section', { class: 'compose', role: 'dialog', 'aria-label': t(`compose.title.${c.mode}`) },
     h('header', { class: 'c-head' }, h('h2', {}, t(`compose.title.${c.mode}`)), f.status, iconBtn('close', t('compose.close'), () => closeCompose())),
     h('div', { class: 'c-fields' }, f.from ? line(t('compose.from'), f.from) : null, toLine, ccLine, bccLine, line(t('compose.subject'), inp('subject', 'text', { id: 'c-subject' }))),
-    f.aiRow, f.text, f.files, f.err,
+    f.aiRow, f.text, f.files, f.opts, f.err,
     h('footer', { class: 'c-foot' }, f.sendBtn,
       h('button', { type: 'button', class: 'btn', 'aria-label': t('send.later'), title: t('send.later'), onclick: (e) => cmd.timeMenu(e.currentTarget, t('send.later'), (at) => send(at)) }, icon('clock', 18), h('span', { class: 'hide-narrow' }, t('send.later'))),
-      iconBtn('attach', t('compose.attach'), () => pick.click()), pick,
+      iconBtn('attach', t('compose.attach'), () => pick.click()), pick, toolBtns,
       h('span', { class: 'grow' }), iconBtn('trash', t('compose.discard'), discard)));
   c.el.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); send(); }
     else if (e.key === 'Escape' && !e.defaultPrevented) { e.stopPropagation(); closeCompose(); }
   });
   c.el.addEventListener('dragover', (e) => { e.preventDefault(); c.el.classList.add('drop'); });
-  c.el.addEventListener('dragleave', () => c.el.classList.remove('drop'));
+  c.el.addEventListener('dragleave', (e) => { if (!c.el.contains(e.relatedTarget)) c.el.classList.remove('drop'); });
   c.el.addEventListener('drop', (e) => { e.preventDefault(); c.el.classList.remove('drop'); if (e.dataTransfer?.files.length) upload([...e.dataTransfer.files]); });
   $('#layer').before(c.el);
-  if (S.narrow) history.pushState({ kumruCompose: true }, '');
+  history.pushState({ kumruCompose: true }, '');
   document.body.classList.add('composing');
   renderFiles();
   if (c.mode === 'reply') { f.text.focus(); f.text.setSelectionRange(0, 0); f.text.scrollTop = 0; } else f.to.focus();

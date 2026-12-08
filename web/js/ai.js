@@ -1,7 +1,7 @@
 // AI özellikleri. Model çıktısı yalnız textContent ile basılır; her uygulama kullanıcının ayrı tıklamasıdır.
 import { h, add, clear, $ } from './dom.js';
 import { icon } from './icons.js';
-import { post } from './api.js';
+import { post, patch } from './api.js';
 import { t, errText } from './i18n.js';
 import { S, cmd, CATS, aiOn, fmtShort, nameOf } from './store.js';
 import { toast, toastErr, dialog, field } from './ui.js';
@@ -57,25 +57,37 @@ cmd.openAsk = () => {
   } }, q, h('button', { class: 'btn primary', type: 'submit' }, t('ask.go'))), out) });
 };
 
-// ---- kural: düz dille (AI) ya da elle; her zaman önizleme + onay ----
-const ruleText = (r) => [
-  r.match.from ? t('rule.m.from', { v: r.match.from }) : null, r.match.from_domain ? t('rule.m.domain', { v: r.match.from_domain }) : null,
-  r.match.subject_contains ? t('rule.m.subject', { v: r.match.subject_contains }) : null, r.match.body_contains ? t('rule.m.body', { v: r.match.body_contains }) : null,
-].filter(Boolean).join(` ${t('and')} `) + ` → ${t(`cat.${r.category}`)}`;
+// ---- kural: düz dille (AI) ya da elle; her zaman önizleme + onay. Aynı pencere düzenleme için de kullanılır. ----
+const ACTS = ['archive', 'mark_read', 'star'];
+const ruleText = (r) => {
+  const m = r.match || {};
+  const conds = [
+    m.from ? t('rule.m.from', { v: m.from }) : null, m.from_domain ? t('rule.m.domain', { v: m.from_domain }) : null, m.to ? t('rule.m.to', { v: m.to }) : null,
+    m.subject_contains ? t('rule.m.subject', { v: m.subject_contains }) : null, m.body_contains ? t('rule.m.body', { v: m.body_contains }) : null,
+  ].filter(Boolean).join(` ${t('and')} `);
+  const outs = [r.category ? t(`cat.${r.category}`) : null, ...ACTS.filter((a) => r.actions?.[a]).map((a) => t(`rule.a.${a}`))].filter(Boolean).join(', ');
+  return `${conds} → ${outs}`;
+};
 cmd.ruleText = ruleText;
-cmd.openRule = (onSaved) => {
+cmd.openRule = (onSaved, editing) => {
   let cur = null;   // { rule, description }
+  const er = editing || { match: {}, category: 'invoice' };
   const nl = h('input', { type: 'text', class: 'inp', placeholder: t('rule.nl.ph'), 'aria-label': t('rule.nl') });
-  const m = { from: h('input', { type: 'text', class: 'inp', placeholder: 'ad@example.com' }), from_domain: h('input', { type: 'text', class: 'inp', placeholder: 'example.com' }),
-    subject_contains: h('input', { type: 'text', class: 'inp' }), body_contains: h('input', { type: 'text', class: 'inp' }) };
-  const cat = h('select', { class: 'inp' }, CATS.map((c) => h('option', { value: c, selected: c === 'invoice' }, t(`cat.${c}`))));
+  const mk = (k, ph) => { const el = h('input', { type: 'text', class: 'inp', placeholder: ph || '', value: er.match[k] || '', oninput: () => stale() }); return el; };
+  const m = { from: mk('from', 'ad@example.com'), from_domain: mk('from_domain', 'example.com'), to: mk('to', 'liste@example.org'), subject_contains: mk('subject_contains'), body_contains: mk('body_contains') };
+  const cat = h('select', { class: 'inp', onchange: () => stale() }, h('option', { value: '', selected: !er.category }, t('rule.nocat')), CATS.map((c) => h('option', { value: c, selected: c === er.category }, t(`cat.${c}`))));
+  const acts = Object.fromEntries(ACTS.map((a) => [a, h('input', { type: 'checkbox', checked: !!er.actions?.[a], onchange: () => stale() })]));
+  const desc = h('input', { type: 'text', class: 'inp', maxLength: 200, value: editing?.description || '', placeholder: t('rule.desc.ph') });
+  const existing = h('input', { type: 'checkbox', checked: true });
   const out = h('div', { class: 'rule-out', 'aria-live': 'polite' });
+  // Alanlar değişince eski önizleme geçersiz: kaydetmeden önce yeniden önizlenir.
+  const stale = () => { if (cur) { cur = null; saveBtn.disabled = true; clear(out, h('p', { class: 'field-h' }, t('rule.stale'))); } };
   const show = (rule, description, preview) => {
     cur = { rule, description };
     clear(out, h('div', { class: 'rule-card' }, h('b', {}, ruleText(rule)),
       h('p', {}, t('rule.affects', { n: preview.count })),
       h('ul', { class: 'rule-samples' }, preview.samples.slice(0, 5).map((s) => h('li', {}, h('b', {}, nameOf(s.from)), ' ', s.subject))),
-      h('p', { class: 'field-h' }, t('rule.note'))));
+      h('p', { class: 'field-h' }, t(rule.actions && Object.keys(rule.actions).length ? 'rule.note.act' : 'rule.note'))));
     saveBtn.disabled = false;
   };
   const fail = (e) => { cur = null; saveBtn.disabled = true; clear(out, h('p', { class: 'form-err' }, e.code === 'bad_rule' ? t('err.bad_rule') : errText(e))); };
@@ -84,24 +96,45 @@ cmd.openRule = (onSaved) => {
     clear(out, h('i', { class: 'sk l2' }));
     try { const r = await post('/api/ai/rule', { text: nl.value.trim() }); show(r.rule, r.description, r.preview); } catch (x) { fail(x); }
   };
+  const build = () => {
+    const match = {}; for (const [k, el] of Object.entries(m)) if (el.value.trim()) match[k] = el.value.trim();
+    const actions = {}; for (const a of ACTS) if (acts[a].checked) actions[a] = true;
+    const rule = { match }; if (cat.value) rule.category = cat.value; if (Object.keys(actions).length) rule.actions = actions;
+    return rule;
+  };
   const manual = async (e) => {
     e.preventDefault();
-    const match = {}; for (const [k, el] of Object.entries(m)) if (el.value.trim()) match[k] = el.value.trim();
-    const rule = { match, category: cat.value };
-    try { show(rule, ruleText(rule), await post('/api/rules/preview', { rule })); } catch (x) { fail(x); }
+    const rule = build();
+    if (!rule.category && !rule.actions) { fail({ message: t('rule.need') }); return; }
+    try { show(rule, desc.value.trim() || ruleText(rule), await post('/api/rules/preview', { rule })); } catch (x) { fail(x); }
   };
-  const d = dialog({ title: t('rule.new'), cls: 'rule', body: h('div', { class: 'stack' },
-    aiOn('rules') ? h('form', { class: 'stack', onsubmit: fromAI }, field(t('rule.nl'), h('div', { class: 'inline' }, nl, h('button', { class: 'btn', type: 'submit' }, t('rule.preview'))), t('rule.nl.hint'))) : null,
-    h('details', { class: 'fold', open: !aiOn('rules') }, h('summary', {}, t('rule.manual')),
-      h('form', { class: 'stack', onsubmit: manual }, h('div', { class: 'grid2' }, field(t('rule.f.from'), m.from), field(t('rule.f.domain'), m.from_domain), field(t('rule.f.subject'), m.subject_contains), field(t('rule.f.body'), m.body_contains)),
-        h('div', { class: 'inline' }, field(t('rule.f.cat'), cat), h('button', { class: 'btn', type: 'submit' }, t('rule.preview'))))),
-    out), actions: [
+  const d = dialog({ title: t(editing ? 'rule.edit' : 'rule.new'), cls: 'rule', body: h('div', { class: 'stack' },
+    aiOn('rules') && !editing ? h('form', { class: 'stack', onsubmit: fromAI }, field(t('rule.nl'), h('div', { class: 'inline' }, nl, h('button', { class: 'btn', type: 'submit' }, t('rule.preview'))), t('rule.nl.hint'))) : null,
+    h('details', { class: 'fold', open: !aiOn('rules') || !!editing }, h('summary', {}, t('rule.manual')),
+      h('form', { class: 'stack', onsubmit: manual },
+        h('h3', {}, t('rule.if')),
+        h('div', { class: 'grid2' }, field(t('rule.f.from'), m.from), field(t('rule.f.domain'), m.from_domain), field(t('rule.f.to'), m.to), field(t('rule.f.subject'), m.subject_contains), field(t('rule.f.body'), m.body_contains)),
+        h('h3', {}, t('rule.then')),
+        h('div', { class: 'grid2' }, field(t('rule.f.cat'), cat), h('fieldset', { class: 'checks' }, h('legend', { class: 'field-l' }, t('rule.f.acts')), ACTS.map((a) => h('label', { class: 'check' }, acts[a], t(`rule.a.${a}`))))),
+        field(t('rule.desc'), desc),
+        h('div', { class: 'inline' }, h('button', { class: 'btn', type: 'submit' }, t('rule.preview'))))),
+    out,
+    editing ? null : h('label', { class: 'check' }, existing, t('rule.existing'))), actions: [
     { label: t('cancel'), fn: (x) => x.close() },
     { label: t('rule.save'), kind: 'primary', fn: async (x) => {
       if (!cur) return;
-      try { const r = await post('/api/rules', cur); x.close(); toast({ text: t('rule.saved', { n: r.applied }) }); cmd.softReload(); onSaved?.(); } catch (e) { fail(e); }
+      try {
+        if (editing) { await patch(`/api/rules/${editing.id}`, { description: cur.description, rule: cur.rule }); x.close(); toast({ text: t('saved'), duration: 3000 }); }
+        else {
+          const r = await post('/api/rules', { ...cur, apply_existing: existing.checked }); x.close();
+          if (r.undo_token) { S.lastUndo = r.undo_token; toast({ text: t('rule.saved', { n: r.applied }), duration: 8000, action: { label: t('undo'), fn: () => cmd.undo(r.undo_token) } }); }
+          else toast({ text: t('rule.saved', { n: r.applied }) });
+        }
+        cmd.softReload(); onSaved?.();
+      } catch (e) { fail(e); }
     } }] });
   const saveBtn = $('.dlg-foot .btn.primary', d.el); saveBtn.disabled = true;
+  if (editing) manual({ preventDefault() {} });   // düzenlemede önizleme hazır gelsin
 };
 cmd.classifyNow = async () => {
   if (!S.ai.configured) return;

@@ -522,6 +522,180 @@ try {
     await p2.close();
   });
 
+  // ---- v0.2 ----
+  const nav = async (hash, p = page) => { await p.evaluate((x) => { location.hash = x; }, hash); };
+  const toastText = (text, p = page) => p.locator('#toasts .toast', { hasText: text });
+  const quietly = async (fn) => { quiet = true; try { await fn(); } finally { quiet = false; } };
+  // Sunucu olayını taklit etmek için: sayfanın EventSource nesnesi yakalanır, olay ona gönderilir.
+  const withEvents = async () => {
+    const p = await ctx.newPage();
+    watch(p, 'olay');
+    await p.addInitScript(() => { const ES = window.EventSource; window.EventSource = class extends ES { constructor(...a) { super(...a); window.__es = this; } }; });
+    await p.goto(demo.origin);
+    await p.waitForSelector('#list .row');
+    await p.waitForFunction(() => window.__es?.readyState === 1);
+    const emit = (name, data) => p.evaluate(([n, d]) => window.__es.dispatchEvent(new MessageEvent(n, { data: JSON.stringify(d) })), [name, data]);
+    return { p, emit };
+  };
+
+  await step('hesap durumu: kimlik hatası ve bağlantı yok anlaşılır metinle; düzelince kaybolur', async () => {
+    const { p, emit } = await withEvents();
+    await emit('sync', { account_id: 1, state: 'error', status: { state: 'auth_error', error: { code: 'auth_failed', message: 'x' }, last_sync: Date.now() - 3600e3 } });
+    const notice = p.locator('#notice .notice.err');
+    await notice.waitFor();
+    assert.match(await notice.innerText(), /deniz@example\.com: Şifre kabul edilmedi/);
+    assert.match(await notice.innerText(), /yeni bir uygulama şifresi/);
+    assert.match(await p.locator('#status').innerText(), /Şifre kabul edilmedi/);
+    await p.locator('#side .acc-mark.err').waitFor();
+    await notice.locator('.btn', { hasText: 'Ne yapmalıyım?' }).click();
+    const st = p.locator('.set-pane .acc', { hasText: 'deniz@example.com' }).first().locator('.acc-st.err');
+    await st.waitFor();
+    assert.ok(await st.locator('ol li').count() >= 1, 'sağlayıcı adımları');
+    assert.match(await st.innerText(), /Son eşitleme/);
+    await p.keyboard.press('Escape');
+    await emit('sync', { account_id: 1, state: 'error', status: { state: 'offline', error: { code: 'timeout', message: 'x' }, last_sync: null } });
+    await p.locator('#notice .notice.warn', { hasText: 'kendiliğinden yeniden bağlanır' }).waitFor();
+    await emit('sync', { account_id: 1, state: 'idle', status: { state: 'connected', error: null, last_sync: Date.now() } });
+    await p.locator('#notice .notice').waitFor({ state: 'detached' });
+    assert.match(await p.locator('#status').innerText(), /Güncel/);
+    await p.close();
+  });
+
+  await step('ilk eşitleme: boş kutu yerine iskelet + "postalar getiriliyor"', async () => {
+    const { p, emit } = await withEvents();
+    await p.route(/\/api\/threads\?/, (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{"threads":[],"next_cursor":null}' }));
+    for (const id of [1, 2]) await emit('sync', { account_id: id, state: 'syncing', status: { state: 'syncing', error: null, last_sync: null } });
+    await nav('#/inbox?tab=other', p);
+    await p.locator('#list .sync-note', { hasText: 'Postalar getiriliyor' }).waitFor();
+    assert.ok(await p.locator('#list .skel-row').count() > 3, 'iskelet satırları');
+    assert.equal(await p.locator('#list .empty').count(), 0, 'eşitleme sürerken "tertemiz" denmemeli');
+    for (const id of [1, 2]) await emit('sync', { account_id: id, state: 'idle', status: { state: 'connected', error: null, last_sync: Date.now() } });
+    await p.locator('#list .empty', { hasText: 'tertemiz' }).waitFor();
+    await p.close();
+  });
+
+  await step('büyük ek (uzak): dokununca indirilir, hata gösterir, yeniden deneme çalışır', async () => {
+    await page.route(/\/api\/threads\/43(\?|$)/, async (r) => {
+      const res = await r.fetch(), d = await res.json();
+      for (const m of d.messages) for (const a of m.attachments) a.state = 'remote';
+      await r.fulfill({ response: res, json: d });
+    });
+    await nav('#/all?t=43');
+    const chip = page.locator('.msg.open .file.remote');
+    await chip.waitFor();
+    assert.match(await chip.innerText(), /sunucuda/);
+    await page.route(/\/api\/attachments\/10$/, (r) => r.fulfill({ status: 502, contentType: 'application/json', body: '{"error":{"code":"attachment_download_failed","message":"sınama"}}' }));
+    await quietly(async () => { await chip.click(); await page.locator('.msg.open .file.remote.bad', { hasText: 'indirilemedi' }).waitFor(); });
+    await page.unroute(/\/api\/attachments\/10$/);
+    const [dl] = await Promise.all([page.waitForEvent('download'), chip.click()]);
+    assert.equal(dl.suggestedFilename(), 'fatura-48213.pdf');
+    await page.locator('.msg.open a.file', { hasText: 'fatura-48213.pdf' }).waitFor();
+    await page.unroute(/\/api\/threads\/43(\?|$)/);
+    await nav('#/inbox?tab=important');
+  });
+
+  await step('çoklu seçim: onay kutusu, Shift ile aralık, x, tümünü seç; toplu arşiv + tek geri al', async () => {
+    await rowBySubject(page, 'Q4 raporu').waitFor();
+    const rows = page.locator('#list .row');
+    const total = await rows.count();
+    await rows.nth(1).hover();
+    await rows.nth(1).locator('.row-check').click();
+    await page.locator('#bulk .bulk-n', { hasText: '1 seçildi' }).waitFor();
+    await rows.nth(3).hover();
+    await rows.nth(3).locator('.row-check').click({ modifiers: ['Shift'] });
+    await page.locator('#bulk .bulk-n', { hasText: '3 seçildi' }).waitFor();
+    assert.equal(await page.locator('#list .row.picked').count(), 3);
+    await page.locator('#bulk .linkb', { hasText: 'Görünenlerin tümünü seç' }).click();
+    await page.locator('#bulk .bulk-n', { hasText: `${total} seçildi` }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('#bulk').waitFor({ state: 'hidden' });
+    assert.equal(await page.locator('#list .row.picked').count(), 0);
+    // x: klavyeyle seç; e: seçilileri arşivle
+    const a = rowBySubject(page, 'Bayram planı'), b = rowBySubject(page, 'Intro call');
+    await a.hover(); await a.locator('.row-check').click();
+    await b.hover(); await b.locator('.row-check').click();
+    await page.locator('#bulk .bulk-n', { hasText: '2 seçildi' }).waitFor();
+    await page.locator('#bulk [aria-label="Arşivle"]').click();
+    await a.waitFor({ state: 'detached' }); await b.waitFor({ state: 'detached' });
+    await toastText('2 konuşma: Arşivlendi').waitFor();
+    await page.locator('#bulk').waitFor({ state: 'hidden' });
+    await toastAction(page).click();
+    await a.waitFor(); await b.waitFor();
+    await page.locator('#list').focus();
+    await page.keyboard.press('x');
+    await page.locator('#bulk .bulk-n', { hasText: '1 seçildi' }).waitFor();
+    await page.keyboard.press('x');
+    await page.locator('#bulk').waitFor({ state: 'hidden' });
+  });
+
+  await step('toplu işlem: okundu/okunmadı, sekme değiştir + geri al, ertele; 1000 sınırı anlaşılır', async () => {
+    const a = rowBySubject(page, 'Bayram planı'), b = rowBySubject(page, 'Intro call');
+    const pick = async () => { await a.hover(); await a.locator('.row-check').click(); await b.hover(); await b.locator('.row-check').click(); await page.locator('#bulk .bulk-n', { hasText: '2 seçildi' }).waitFor(); };
+    await pick();
+    await page.locator('#bulk [aria-label="Okunmadı yap"]').click();
+    await page.locator('#list .row.unread', { has: page.locator('.row-sub', { hasText: 'Bayram planı' }) }).waitFor();
+    await toastText('2 konuşma: Okunmadı yapıldı').waitFor();
+    await pick();
+    await page.locator('#bulk [aria-label="Okundu yap"]').click();
+    await page.locator('#list .row:not(.unread)', { has: page.locator('.row-sub', { hasText: 'Bayram planı' }) }).waitFor();
+    await pick();
+    await page.locator('#bulk [aria-label="Sekmeyi değiştir"]').click();
+    await page.locator('.menu .mi', { hasText: 'Diğer' }).click();
+    await a.waitFor({ state: 'detached' }); await b.waitFor({ state: 'detached' });
+    await toastAction(page).click();
+    await a.waitFor(); await b.waitFor();
+    await pick();
+    await page.locator('#bulk [aria-label="Ertele"]').click();
+    await page.locator('.menu .mi', { hasText: 'Yarın sabah' }).click();
+    await a.waitFor({ state: 'detached' }); await b.waitFor({ state: 'detached' });
+    await toastAction(page).click();
+    await a.waitFor(); await b.waitFor();
+    await pick();
+    await page.route(/\/api\/actions$/, (r) => r.fulfill({ status: 400, contentType: 'application/json', body: '{"error":{"code":"too_many_ids","message":"sınama"}}' }));
+    await quietly(async () => { await page.locator('#bulk [aria-label="Sil"]').click(); await toastText('en çok 1000 konuşma').waitFor(); });
+    await page.unroute(/\/api\/actions$/);
+    await a.waitFor(); await b.waitFor();
+  });
+
+  await step('doğrulama kodu: listede ve konuşmada tek dokunuşla panoya', async () => {
+    await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: demo.origin });
+    await page.locator('#tabs .tab', { hasText: 'Bildirim' }).click();
+    const row = rowBySubject(page, 'Doğrulama kodunuz');
+    await row.waitFor();
+    assert.equal((await row.locator('.otp-code').innerText()).trim(), '482913');
+    await row.locator('.copy-b').click();
+    await row.locator('.copy-b.done', { hasText: 'Kopyalandı' }).waitFor();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), '482913');
+    await page.evaluate(() => navigator.clipboard.writeText('x'));
+    await row.locator('.row-main').click();
+    await page.locator('.otp-card .copy-b').click();
+    await page.locator('.otp-card .copy-b.done').waitFor();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), '482913');
+    await page.locator('#tabs .tab', { hasText: 'Önemli' }).click();
+  });
+
+  await step('güvenlik uyarısı: şerit nedeni sade dille söyler; göndereni engelle + geri al', async () => {
+    const row = rowBySubject(page, 'olağan dışı işlem');
+    await row.locator('.row-main').click();
+    const strip = page.locator('.warn-strip');
+    await strip.waitFor();
+    assert.match(await strip.innerText(), /Paypal/i);
+    assert.match(await strip.innerText(), /odeme-dogrulama\.example\.net/);
+    assert.match(await strip.innerText(), /bağlantılara tıklamayın/i);
+    assert.equal(await strip.getAttribute('role'), 'alert');
+    await strip.locator('.btn', { hasText: 'Bu göndericiyi engelle' }).click();
+    await page.locator('.dlg.small .btn.danger').click();
+    await toastText('engellendi').waitFor();
+    await row.waitFor({ state: 'detached' });
+    await toastAction(page).click();
+    await row.waitFor();
+    // uyarısı olmayan postada "güvenli" rozeti de şerit de yok
+    await rowBySubject(page, 'Q4 raporu').locator('.row-main').click();
+    await page.locator('.t-subject', { hasText: 'Q4 raporu' }).waitFor();
+    assert.equal(await page.locator('.warn-strip').count(), 0);
+    await page.keyboard.press('Escape');
+  });
+
   await step('PWA: manifest, simgeler, çevrimdışı kabuk; API yanıtı önbelleğe girmez', async () => {
     const man = await page.evaluate(async () => (await fetch('/manifest.webmanifest')).json());
     assert.equal(man.display, 'standalone');

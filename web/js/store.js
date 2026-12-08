@@ -7,12 +7,22 @@ export const S = {
   route: { box: 'inbox', tab: 'important' }, threads: [], cursor: null, loading: false, listError: null,
   drafts: [], outbox: [], screener: { senders: [], blocked: [] },
   thread: null, lastUndo: null, narrow: false, sse: 'off', sync: {},
+  sel: new Set(), selTouch: false, searches: [], templates: [],
 };
 // Modüller birbirini içe aktarmadan çağırabilsin diye: cmd.openCompose(...) vb.
-export const cmd = {};
+export const cmd = { tools: {} };   // tools: liste sütununda açılan araç ekranları (tools.js kaydeder)
 export const CATS = ['important', 'other', 'newsletter', 'notification', 'invoice'];
 export const aiOn = (f) => !!(S.ai.configured && S.ai.features[f]);
 export const account = (id) => S.accounts.find((a) => a.id === id);
+// Hesap durumu (API.md §4): düzey + ne oldu + ne yapmalı.
+const ST_LEVEL = { connecting: 'sync', syncing: 'sync', connected: 'ok', auth_error: 'err', offline: 'warn', error: 'err' };
+export function accStatus(a) {
+  const st = a?.status || {}, state = st.state || 'connected', code = st.error?.code;
+  const fixKey = state === 'auth_error' ? 'auth_error' : state === 'offline' ? 'offline' : code === 'over_quota' || code === 'too_many_connections' ? code : state === 'error' ? 'error' : null;
+  return { state, level: ST_LEVEL[state] || 'ok', text: t(`acc.st.${state}`, null, state), fix: fixKey ? t(`acc.fix.${fixKey}`) : '', detail: state === 'error' && !fixKey?.includes('_') ? st.error?.message || '' : '', last: st.last_sync || null };
+}
+// İlk eşitleme sürüyor mu (liste boşken "postalar getiriliyor" göstermek için)?
+export const firstSync = (accId) => S.accounts.some((a) => (!accId || a.id === accId) && ['connecting', 'syncing'].includes(a.status?.state) && !a.status.last_sync);
 export const myEmails = () => new Set(S.accounts.map((a) => a.email.toLowerCase()));
 
 const fmt = (o) => new Intl.DateTimeFormat(lang(), o);
@@ -23,6 +33,8 @@ export function fmtShort(ms) {
   return fmt({ day: 'numeric', month: 'short', year: 'numeric' }).format(d);
 }
 export const fmtFull = (ms) => fmt({ weekday: 'short', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(ms));
+export const fmtDay = (ymd) => { const [y, m, d] = String(ymd).split('-').map(Number); return fmt({ weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(y, m - 1, d)); };
+export const fmtTime = (ms) => fmt({ hour: '2-digit', minute: '2-digit' }).format(new Date(ms));
 export const fmtWhen = (ms) => fmt({ weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(ms));
 export function fmtSize(n) {
   if (n < 1024) return `${n} B`;

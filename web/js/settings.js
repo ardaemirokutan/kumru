@@ -3,7 +3,7 @@ import { h, add, clear, $ } from './dom.js';
 import { icon } from './icons.js';
 import { get, post, patch, del } from './api.js';
 import { t, lang, errText } from './i18n.js';
-import { S, cmd, fmtShort } from './store.js';
+import { S, cmd, accStatus, fmtWhen } from './store.js';
 import { toast, toastErr, dialog, confirm, field, toggle } from './ui.js';
 
 async function save(p) {
@@ -17,8 +17,19 @@ async function save(p) {
 const seg = (label, value, opts, on) => h('fieldset', { class: 'seg' }, h('legend', {}, label),
   opts.map(([v, l]) => h('label', {}, h('input', { type: 'radio', name: label, value: v, checked: v === value, onchange: () => on(v) }), h('span', {}, l))));
 
-const TABS = ['general', 'accounts', 'inbox', 'ai', 'about'];
-const TAB_ICON = { general: 'settings', accounts: 'user', inbox: 'inbox', ai: 'summary', about: 'info' };
+const TABS = ['general', 'accounts', 'inbox', 'templates', 'ai', 'about'];
+const TAB_ICON = { general: 'settings', accounts: 'user', inbox: 'inbox', templates: 'draft', ai: 'summary', about: 'info' };
+let provHelp = null;   // sağlayıcı yardım adımları (kimlik hatasında hesap satırında gösterilir)
+// Bildirim: sunucu ayarı (notify) + bu tarayıcının izni ayrı ayrı gösterilir.
+function notifyBlock(refresh) {
+  const st = cmd.notifyState();
+  return h('section', { class: 'stack tight' },
+    toggle(t('set.notify'), S.settings.notify, async (v) => { if (await save({ notify: v })) { if (v && cmd.notifyState() === 'default') await cmd.notifyRequest(); refresh(); cmd.renderNotice(); } }, t('set.notify.h')),
+    !S.settings.notify ? null
+      : st === 'granted' ? h('p', { class: 'note' }, icon('check', 16), t('notify.granted'))
+        : st === 'default' ? h('p', { class: 'note' }, icon('bell', 16), h('span', { class: 'note-t' }, t('notify.default')), h('button', { type: 'button', class: 'btn sm', onclick: async () => { await cmd.notifyRequest(); refresh(); } }, t('notify.ask.yes')))
+          : h('p', { class: 'note warn' }, icon('info', 16), t(st === 'denied' ? 'notify.denied' : 'notify.unsupported')));
+}
 let dlg = null;
 let redraw = null;   // açık ayar bölmesini sunucudaki değerlerle yeniden çizer
 cmd.openSettings = (tab = 'general') => {
@@ -45,14 +56,25 @@ const PANES = {
       seg(t('set.language'), s.language, [['auto', t('set.auto')], ['tr', 'Türkçe'], ['en', 'English']], async (v) => { if (await save({ language: v })) reopen(); }),
       field(t('set.undo'), h('select', { class: 'inp narrow', onchange: (e) => save({ undo_send_seconds: Number(e.target.value) }) },
         [0, 5, 10, 20, 30, 60].map((n) => h('option', { value: n, selected: n === s.undo_send_seconds }, n ? t('set.seconds', { n }) : t('set.off')))), t('set.undo.h')),
+      notifyBlock(reopen),
+      field(t('set.lazy'), h('select', { class: 'inp narrow', onchange: (e) => save({ attachment_lazy_bytes: Number(e.target.value) }) },
+        [...new Set([0, 1048576, 5242880, 26214400, s.attachment_lazy_bytes])].sort((a, b) => a - b).map((n) => h('option', { value: n, selected: n === s.attachment_lazy_bytes }, n ? t('set.lazy.over', { n: Math.round(n / 104857.6) / 10 }) : t('set.lazy.all')))), t('set.lazy.h')),
       field(t('set.synclimit'), h('input', { type: 'number', class: 'inp narrow', min: 10, max: 5000, value: s.sync_limit, onchange: (e) => save({ sync_limit: Math.min(5000, Math.max(10, Number(e.target.value) || 500)) }) }), t('set.synclimit.h')));
   },
-  accounts: (refresh) => h('div', { class: 'stack' },
+  accounts: async (refresh) => {
+    if (!provHelp && S.accounts.some((a) => a.status?.state === 'auth_error')) { try { provHelp = (await get('/api/providers')).providers; } catch { /* adımlar olmadan da metin yeterli */ } }
+    return h('div', { class: 'stack' },
     S.accounts.map((a) => {
       const name = h('input', { type: 'text', class: 'inp', value: a.name || '' });
       const sig = h('textarea', { class: 'inp', rows: 3 }); sig.value = a.signature || '';
+      const st = accStatus(a), help = st.state === 'auth_error' ? provHelp?.find((p) => p.id === a.provider) : null, steps = help?.help?.[lang()] || help?.help?.tr || [];
       return h('section', { class: 'acc' },
         h('header', {}, cmd.avatar(a), h('div', {}, h('b', {}, a.email), h('span', { class: 'field-h' }, `${a.imap?.host || ''} · ${a.provider}`))),
+        h('div', { class: `acc-st ${st.level}`, role: 'status' }, st.level === 'sync' || st.level === 'ok' ? h('i', { class: `dot ${st.level}` }) : icon('alert', 18),
+          h('div', {}, h('b', {}, st.text), st.fix || st.detail ? h('span', {}, st.fix || st.detail) : null,
+            st.last ? h('span', { class: 'field-h' }, t('acc.last', { when: fmtWhen(st.last) })) : null,
+            steps.length ? h('ol', {}, steps.map((x) => h('li', {}, x))) : null,
+            help?.help_url ? h('a', { href: help.help_url, target: '_blank', rel: 'noopener noreferrer' }, t('wiz.help.link')) : null)),
         field(t('acc.name'), name), field(t('acc.signature'), sig, t('acc.signature.h')),
         h('div', { class: 'inline' },
           h('button', { type: 'button', class: 'btn primary sm', onclick: async () => { try { await patch(`/api/accounts/${a.id}`, { name: name.value, signature: sig.value }); await cmd.loadMeta(); toast({ text: t('saved'), duration: 2500 }); } catch (e) { toastErr(errText(e)); } } }, t('save')),
@@ -63,17 +85,22 @@ const PANES = {
             try { await del(`/api/accounts/${a.id}`); await cmd.loadMeta(); cmd.goBox('inbox', { account: null }); refresh(); } catch (e) { toastErr(errText(e)); }
           } }, t('acc.remove'))));
     }),
-    h('button', { type: 'button', class: 'btn', onclick: () => { dlg?.close(); cmd.openWizard({}); } }, icon('plus', 18), t('acc.add'))),
+    h('button', { type: 'button', class: 'btn', onclick: () => { dlg?.close(); cmd.openWizard({}); } }, icon('plus', 18), t('acc.add')));
+  },
+  templates: (refresh) => cmd.templatesPane(refresh),
   inbox: async (refresh) => {
-    const [sc, ru] = await Promise.all([get('/api/screener'), get('/api/rules')]);
+    const [sc, ru, rem] = await Promise.all([get('/api/screener'), get('/api/rules'), get('/api/reminders').catch(() => ({ reminders: [] }))]);
     return h('div', { class: 'stack' },
       toggle(t('set.screener'), S.settings.screener, (v) => save({ screener: v, screener_asked: true }), t('set.screener.h')),
       sc.blocked.length ? h('section', {}, h('h3', {}, t('set.blocked')), h('ul', { class: 'plain' }, sc.blocked.map((e) => h('li', {}, h('span', {}, e),
         h('button', { type: 'button', class: 'btn sm', onclick: async () => { try { await post('/api/screener', { email: e, decision: 'accept' }); refresh(); } catch (x) { toastErr(errText(x)); } } }, t('set.unblock')))))) : null,
+      rem.reminders.length ? h('section', {}, h('h3', {}, t('set.reminders')), h('ul', { class: 'plain' }, rem.reminders.map((x) => h('li', {}, h('span', {}, h('b', {}, x.subject || t('nosubject')), h('span', { class: 'field-h' }, t('set.reminders.due', { when: fmtWhen(x.due_at) }))),
+        h('button', { type: 'button', class: 'btn sm', 'aria-label': `${t('remind.cancel')}: ${x.subject || ''}`, onclick: async () => { try { await del(`/api/reminders/${x.id}`); refresh(); } catch (e) { toastErr(errText(e)); } } }, t('remind.cancel')))))) : null,
       h('section', {}, h('h3', {}, t('set.rules')), h('p', { class: 'field-h' }, t('set.rules.h')),
         ru.rules.length ? h('ul', { class: 'plain' }, ru.rules.map((r) => h('li', {}, h('span', {}, h('b', {}, r.description || cmd.ruleText(r)), h('span', { class: 'field-h' }, cmd.ruleText(r))),
           h('button', { type: 'button', class: 'btn sm', 'aria-label': `${t('delete')}: ${r.description}`, onclick: async () => { try { await del(`/api/rules/${r.id}`); refresh(); } catch (x) { toastErr(errText(x)); } } }, t('delete'))))) : h('p', { class: 'field-h' }, t('set.rules.none')),
-        h('button', { type: 'button', class: 'btn', onclick: () => cmd.openRule(refresh) }, icon('plus', 18), t('rule.new'))));
+        h('div', { class: 'inline' }, h('button', { type: 'button', class: 'btn', onclick: () => cmd.openRule(refresh) }, icon('plus', 18), t('rule.new')),
+          h('button', { type: 'button', class: 'btn', onclick: () => { dlg?.close(); cmd.goBox('rules'); } }, icon('rule', 18), t('rules.manage')))));
   },
   ai: (refresh) => {
     const s = S.settings;
@@ -94,7 +121,7 @@ const PANES = {
     const body = () => ({ provider: prov.value || null, model: model.value.trim(), base_url: base.value.trim(), ...(key.value ? { api_key: key.value } : {}) });
     const say = (ok, text) => { res.className = `ai-res ${ok ? 'ok' : 'bad'}`; res.textContent = text; };
     const feats = S.ai.configured ? h('section', {}, h('h3', {}, t('ai.features')),
-      ['summary', 'draft', 'ask', 'rules', 'classify'].map((f) => toggle(t(`ai.f.${f}`), !!s.ai_features[f], (v) => save({ ai_features: { [f]: v } }), t(`ai.f.${f}.h`))),
+      ['summary', 'draft', 'ask', 'today', 'rewrite', 'translate', 'rules', 'classify'].map((f) => toggle(t(`ai.f.${f}`), !!s.ai_features[f], (v) => save({ ai_features: { [f]: v } }), t(`ai.f.${f}.h`))),
       h('h3', {}, t('ai.privacy')),
       S.ai.local ? h('p', { class: 'note' }, icon('shield', 16), t('ai.local')) : toggle(t('ai.mask'), s.ai_mask, (v) => save({ ai_mask: v }), t('ai.mask.h')),
       h('button', { type: 'button', class: 'btn sm', onclick: () => cmd.classifyNow() }, t('ai.classify.now'))) : h('p', { class: 'note' }, icon('info', 16), t('ai.off.note'));
@@ -148,6 +175,7 @@ cmd.openWizard = async ({ first } = {}) => {
     const err = h('div', { class: 'wiz-err', role: 'alert' });
     const go = h('button', { type: 'submit', class: 'btn primary' }, t('wiz.connect'));
     const help = p.help?.[L] || p.help?.tr || [];
+    const gmail = p.id === 'gmail';
     const problem = (label, r) => (r && !r.ok ? h('div', { class: 'note bad' }, icon('alert', 16), h('div', {},
       h('b', {}, `${label}: ${t(`conn.${r.code}`, null, r.message)}`), h('p', {}, t(`conn.${r.code}.fix`, null, '')),
       r.detail ? h('details', {}, h('summary', {}, t('wiz.detail')), h('code', {}, r.detail)) : null)) : null);
@@ -175,7 +203,10 @@ cmd.openWizard = async ({ first } = {}) => {
         err,
         h('div', { class: 'inline' }, h('button', { type: 'button', class: 'btn', onclick: pickProvider }, t('back')), go)),
       h('aside', { class: 'wiz-help' }, h('h3', {}, t(other ? 'wiz.help.other' : 'wiz.help', { name: p.name })),
+        gmail ? h('p', { class: 'note warn' }, icon('shield', 16), h('span', {}, t('wiz.gmail.2fa'))) : null,
         h('ol', {}, help.map((s) => h('li', {}, s))),
+        gmail ? h('a', { class: 'btn sm', href: 'https://myaccount.google.com/apppasswords', target: '_blank', rel: 'noopener noreferrer' }, t('wiz.gmail.open')) : null,
+        gmail ? h('p', { class: 'field-h' }, t('wiz.gmail.tip')) : null,
         p.help_url ? h('a', { href: p.help_url, target: '_blank', rel: 'noopener noreferrer' }, t('wiz.help.link')) : null,
         h('p', { class: 'field-h' }, t('wiz.help.safe')))));
     f.email.focus();
@@ -187,6 +218,7 @@ cmd.openWizard = async ({ first } = {}) => {
   };
   const done = () => {
     clear(body, steps(2), h('div', { class: 'empty' }, icon('check', 36), h('h2', {}, t('wiz.done.t')), h('p', {}, t('wiz.done.d')),
+      h('div', { class: 'sync-note', role: 'status' }, h('i', { class: 'dot sync' }), h('div', {}, h('b', {}, t('sync.first.t')), h('span', {}, t('sync.first.d')))),
       h('button', { type: 'button', class: 'btn primary', onclick: () => { d.close(); cmd.goBox('inbox'); cmd.loadList(); } }, t('wiz.done.go'))));
   };
   pickProvider();

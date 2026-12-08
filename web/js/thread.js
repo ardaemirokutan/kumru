@@ -3,15 +3,15 @@ import { h, add, clear, $ } from './dom.js';
 import { icon } from './icons.js';
 import { get, post } from './api.js';
 import { t, errText } from './i18n.js';
-import { S, cmd, aiOn, myEmails, fmtFull, fmtShort, fmtWhen, fmtSize, nameOf } from './store.js';
+import { S, cmd, aiOn, myEmails, fmtFull, fmtShort, fmtWhen, fmtSize, fmtDay, fmtTime, nameOf } from './store.js';
 import { toast, toastErr, iconBtn, menu } from './ui.js';
 
 const reader = () => $('#reader');
-const msgSig = (d) => JSON.stringify(d.messages.map((m) => [m.id, m.folder_role, m.images_shown, m.screen, m.sender_status, m.answered]));
+const msgSig = (d) => JSON.stringify([d.thread.muted, d.thread.reminded, d.messages.map((m) => [m.id, m.folder_role, m.images_shown, m.screen, m.sender_status, m.answered, m.attachments.map((a) => a.state)])]);
 
 cmd.openThread = async (id) => {
   if (S.thread?.id === id) return;
-  S.thread = { id, data: null, open: new Set(), images: false, tall: new Set(), summary: null };
+  S.thread = { id, data: null, open: new Set(), images: false, tall: new Set(), summary: null, tr: new Map() };
   renderThread();
   await fetchThread();
   const th = S.thread?.data?.thread;
@@ -53,6 +53,7 @@ function actions(th) {
     { icon: 'move', label: t('act.move'), fn: (e) => cmd.moveMenu(e?.currentTarget || $('.t-bar'), th) },
     { icon: 'tag', label: t('cat.move'), fn: (e) => cmd.categoryMenu(e?.currentTarget || $('.t-bar'), th) },
     roles.includes('spam') ? { icon: 'shield', label: t('act.not_spam'), fn: () => cmd.act('not_spam', ids) } : { icon: 'spam', label: t('act.spam'), key: '!', fn: () => cmd.act('spam', ids) },
+    th.muted ? { icon: 'bell', label: t('act.unmute'), key: 'm', fn: () => cmd.mute(ids, false) } : { icon: 'bellOff', label: t('act.mute'), key: 'm', fn: () => cmd.mute(ids, true) },
   ].filter(Boolean);
 }
 cmd.threadActions = () => (S.thread?.data ? actions(S.thread.data.thread) : []);
@@ -70,6 +71,7 @@ function chips(th) {
   return h('div', { class: 't-chips' },
     h('button', { type: 'button', class: 'chip btnlike', onclick: (e) => cmd.categoryMenu(e.currentTarget, th), 'aria-label': `${t('cat.move')}: ${t(`cat.${th.category}`)}` }, icon('tag', 13), t(`cat.${th.category || 'other'}`), icon('down', 12)),
     th.needs_reply ? h('span', { class: 'chip reply' }, t('row.needs_reply')) : null,
+    th.muted ? h('span', { class: 'chip' }, icon('bellOff', 13), t('row.muted')) : null,
     th.snoozed_until ? h('span', { class: 'chip' }, icon('clock', 13), t('thread.snoozed', { when: fmtWhen(th.snoozed_until) })) : null,
     th.flagged ? h('span', { class: 'chip starred' }, icon('star', 13), t('box.starred')) : null,
     aiOn('summary') ? h('button', { type: 'button', class: 'chip btnlike accent', id: 'sum-btn', onclick: () => cmd.summarize() }, icon('summary', 13), t('ai.summarize')) : null);
@@ -148,6 +150,104 @@ function imageBar(m) {
       } catch (e) { toastErr(errText(e)); }
     } }, t('img.always')));
 }
+// ---- güvenlik uyarısı, doğrulama kodu, takvim daveti (hepsi yerelde algılanır, AI gerektirmez) ----
+function warnStrip(m) {
+  const w = m.warning;
+  return h('section', { class: `warn-strip ${w.level === 'danger' ? 'danger' : ''}`, role: 'alert' }, icon('alert', 22),
+    h('div', { class: 'warn-t' },
+      h('b', {}, t(w.level === 'danger' ? 'warn.title.danger' : 'warn.title')),
+      h('ul', {}, w.reasons.map((k) => h('li', {}, t(`warn.${k}`, { claimed: w.claimed ? w.claimed[0].toLocaleUpperCase() + w.claimed.slice(1) : '', email: m.from.email }, k)))),
+      h('p', {}, t('warn.advice')),
+      h('div', { class: 'inline' },
+        m.sender_status === 'blocked' ? h('span', { class: 'chip' }, icon('block', 13), t('block.already')) : h('button', { type: 'button', class: 'btn sm', onclick: () => cmd.blockSender(m.from, true, m.sender_status) }, icon('block', 16), t('block.ok')),
+        (S.thread?.data?.thread.folder_roles || []).includes('spam') ? null : h('button', { type: 'button', class: 'btn sm', onclick: () => cmd.act('spam', [S.thread.id]) }, icon('spam', 16), t('act.spam')))));
+}
+function otpCard(m) {
+  return h('div', { class: 'otp-card' }, h('span', { class: 'otp-l' }, t('otp.label')), h('span', { class: 'otp-code big' }, m.otp), cmd.copyBtn(m.otp, 'primary'));
+}
+function calCard(c) {
+  const day = (p) => (p.utc && !p.all_day ? fmtDay(new Date(p.epoch).toLocaleDateString('sv')) : fmtDay(p.date));
+  const time = (p) => (p.all_day ? '' : p.utc ? fmtTime(p.epoch) : p.time);
+  const s = c.start, e = c.end;
+  let when = s.all_day ? `${day(s)} · ${t('cal.allday')}` : `${day(s)} · ${time(s)}`;
+  if (e && !s.all_day) when += day(e) === day(s) ? ` - ${time(e)}` : ` - ${day(e)} ${time(e)}`;
+  else if (e && s.all_day && e.date !== s.date) when = `${day(s)} - ${day(e)}`;
+  if (!s.utc && !s.all_day && s.tzid) when += ` (${s.tzid})`;
+  const line = (ic, text) => (text ? h('div', { class: 'cal-l' }, icon(ic, 16), h('span', {}, text)) : null);
+  return h('section', { class: `cal-card ${c.cancelled ? 'off' : ''}`, 'aria-label': t('cal.title') },
+    h('div', { class: 'cal-date', 'aria-hidden': 'true' }, h('b', {}, String(Number((s.utc && !s.all_day ? new Date(s.epoch).toLocaleDateString('sv') : s.date).slice(8)))), h('span', {}, new Intl.DateTimeFormat(document.documentElement.lang, { month: 'short' }).format(s.utc && !s.all_day ? new Date(s.epoch) : new Date(`${s.date}T12:00`)))),
+    h('div', { class: 'cal-t' },
+      h('span', { class: 'cal-k' }, t(c.cancelled ? 'cal.cancelled' : 'cal.title')),
+      h('b', { class: 'cal-s' }, c.summary || t('nosubject')),
+      line('clock', when), line('folder', c.location),
+      line('user', c.organizer ? t('cal.organizer', { who: nameOf(c.organizer) }) + (c.attendees ? ` · ${t('cal.attendees', { n: c.attendees })}` : '') : ''),
+      h('span', { class: 'field-h' }, t('cal.note'))));
+}
+
+// ---- ekler: büyük ekler (state: remote) istenince posta sunucusundan indirilir (API.md §7) ----
+const watchers = new Map();   // ek id -> ilerleme dinleyicisi
+cmd.attachmentEvent = (d) => watchers.get(d.id)?.(d);
+// İndirir ve tarayıcıya kaydettirir; ilerleme on({p}) ile bildirilir. Hata fırlatır (code alanıyla).
+cmd.download = async (a, on) => {
+  watchers.set(a.id, (d) => { if (d.state === 'downloading' && d.size) on?.({ p: Math.min(99, Math.round((d.received / d.size) * 100)) }); });
+  try {
+    // shortcut: ek belleğe alınıp kaydedilir; yüzlerce MB'lık eklerde akışla kaydetmeye (File System Access) geçilmeli.
+    const res = await fetch(a.url, { credentials: 'same-origin' });
+    if (!res.ok) { let code = 'attachment_download_failed'; try { code = (await res.json()).error.code; } catch { /* gövde yok */ } throw Object.assign(new Error(code), { code }); }
+    const blob = await res.blob(), u = URL.createObjectURL(blob);
+    const link = h('a', { href: u, download: a.filename, hidden: true });
+    document.body.append(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(u), 60000);
+    a.state = 'ready'; a.size = blob.size;
+  } catch (e) { if (!e.code) e.code = 'offline'; throw e; }
+  finally { watchers.delete(a.id); }
+};
+function fileChip(a) {
+  const ic = icon(/^image\//.test(a.mime) ? 'image' : a.mime === 'text/calendar' ? 'calendar' : 'attach', 18);
+  if (a.state !== 'remote') return h('a', { class: 'file', href: a.url, download: a.filename }, ic, h('span', { class: 'file-n' }, a.filename), h('span', { class: 'file-s' }, fmtSize(a.size)), icon('download', 16));
+  const size = h('span', { class: 'file-s', role: 'status' }, `${fmtSize(a.size)} · ${t('file.remote')}`), bar = h('i', { class: 'file-bar' });
+  const b = h('button', { type: 'button', class: 'file remote', title: t('file.remote.h'), onclick: async () => {
+    b.classList.remove('bad'); b.classList.add('busy'); size.textContent = t('file.downloading', { p: 0 }); bar.style.width = '4%';
+    try { await cmd.download(a, ({ p }) => { size.textContent = t('file.downloading', { p }); bar.style.width = `${p}%`; }); b.replaceWith(fileChip(a)); }
+    catch (e) { b.classList.remove('busy'); b.classList.add('bad'); bar.style.width = '0'; size.textContent = `${errText(e)} ${t('file.retry')}`; }
+  } }, ic, h('span', { class: 'file-n' }, a.filename), size, icon('download', 16), bar);
+  return b;
+}
+cmd.fileChip = fileChip;
+
+// ---- yazdır: sade baskı görünümü (düz metin); e-posta HTML'i sandbox dışına hiç çıkmaz ----
+function printMessage(m) {
+  const th = S.thread.data.thread;
+  const el = h('div', { id: 'print' },
+    h('h1', {}, th.subject || t('nosubject')),
+    h('p', {}, h('b', {}, `${nameOf(m.from)} <${m.from.email}>`)),
+    h('p', {}, t('thread.to', { who: [...m.to, ...m.cc].map((a) => a.name ? `${a.name} <${a.email}>` : a.email).join(', ') || '-' })),
+    h('p', {}, fmtFull(m.date)),
+    h('hr', {}),
+    h('div', { class: 'print-body' }, m.text || ''),
+    m.attachments.some((a) => !a.inline) ? h('p', {}, `${t('attachments')}: ${m.attachments.filter((a) => !a.inline).map((a) => a.filename).join(', ')}`) : null);
+  document.body.append(el);
+  const done = () => { el.remove(); window.removeEventListener('afterprint', done); };
+  window.addEventListener('afterprint', done);
+  window.print();
+}
+// ---- postayı çevir (AI; çıktı düz metin) ----
+async function translate(m) {
+  const st = S.thread;
+  st.tr.set(m.id, { loading: true }); st.open.add(m.id); renderThread();
+  try { st.tr.set(m.id, await post('/api/ai/translate', { message_id: m.id })); } catch (e) { st.tr.set(m.id, { error: e }); }
+  if (S.thread === st) renderThread();
+}
+function trBox(m) {
+  const st = S.thread, x = st.tr.get(m.id); if (!x) return null;
+  const close = h('button', { type: 'button', class: 'linkb', onclick: () => { st.tr.delete(m.id); renderThread(); } }, t('close'));
+  if (x.loading) return h('section', { class: 'sum tr', 'aria-busy': 'true' }, h('h2', {}, t('tr.title')), h('i', { class: 'sk l2' }), h('i', { class: 'sk l3' }));
+  if (x.error) return h('section', { class: 'sum tr' }, h('h2', {}, t('tr.title')), h('p', { class: 'form-err' }, errText(x.error)), h('div', { class: 'inline' }, h('button', { type: 'button', class: 'linkb', onclick: () => translate(m) }, t('retry')), close));
+  return h('section', { class: 'sum tr', 'aria-label': t('tr.title') }, h('header', {}, h('h2', {}, t('tr.title')), close),
+    h('div', { class: 'tr-text' }, x.text),
+    x.truncated ? h('p', { class: 'field-h' }, t('tr.truncated')) : null, h('p', { class: 'field-h' }, t('ai.note')));
+}
+
 function reply(mode, m) {
   const ms = S.thread?.data?.messages; if (!ms?.length) return;
   cmd.openCompose({ mode, message: m || ms[ms.length - 1] });
@@ -170,8 +270,13 @@ function message(m, isLast) {
         { label: t('act.reply'), icon: 'reply', fn: () => reply('reply', m) },
         { label: t('act.reply_all'), icon: 'replyAll', fn: () => reply('reply_all', m) },
         { label: t('act.forward'), icon: 'forward', fn: () => reply('forward', m) },
-        m.list_unsubscribe ? { sep: true } : null,
+        aiOn('translate') ? { label: t('tr.do'), icon: 'globe', fn: () => translate(m) } : null,
+        { sep: true },
+        { label: t('msg.print'), icon: 'print', fn: () => printMessage(m) },
+        m.eml_url ? { label: t('msg.eml'), icon: 'download', fn: () => { const a = h('a', { href: m.eml_url, download: '', hidden: true }); document.body.append(a); a.click(); a.remove(); } } : null,
         m.list_unsubscribe ? { label: t('unsub.title'), icon: 'eyeOff', fn: () => cmd.unsubscribe(m) } : null,
+        me ? null : { sep: true },
+        me ? null : m.sender_status === 'blocked' ? { label: t('block.undo'), icon: 'check', fn: () => cmd.blockSender(m.from, false) } : { label: t('block.ok'), icon: 'block', danger: true, fn: () => cmd.blockSender(m.from, true, m.sender_status) },
       ]), 'sm')) : null);
   const el = h('article', { class: `msg ${open ? 'open' : ''}`, dataset: { id: m.id }, 'aria-label': t('thread.msgFrom', { who: nameOf(m.from) }) }, head);
   if (!open) return el;
@@ -180,10 +285,14 @@ function message(m, isLast) {
       h('button', { type: 'button', class: 'btn sm primary', onclick: () => cmd.screen(m.from, 'accept') }, t('screener.accept')),
       h('button', { type: 'button', class: 'btn sm', onclick: () => cmd.screen(m.from, 'block') }, t('screener.block'))) : null,
     m.list_unsubscribe ? h('div', { class: 'msg-list' }, t('unsub.listmail'), ' ', h('button', { type: 'button', class: 'linkb', onclick: () => cmd.unsubscribe(m) }, t('unsub.title'))) : null,
+    m.sender_status === 'blocked' && !m.warning ? h('div', { class: 'note' }, icon('block', 16), h('span', { class: 'note-t' }, t('block.note')),
+      h('button', { type: 'button', class: 'btn sm', onclick: () => cmd.blockSender(m.from, false) }, t('block.undo'))) : null,
+    m.otp ? otpCard(m) : null,
+    m.calendar ? calCard(m.calendar) : null,
     imageBar(m),
+    trBox(m),
     h('div', { class: 'msg-body' }, m.html_view ? htmlFrame(m) : plainText(m.text)),
-    files.length ? h('div', { class: 'files', 'aria-label': t('attachments') }, files.map((a) => h('a', { class: 'file', href: a.url, download: a.filename },
-      icon(/^image\//.test(a.mime) ? 'image' : 'attach', 18), h('span', { class: 'file-n' }, a.filename), h('span', { class: 'file-s' }, fmtSize(a.size)), icon('download', 16)))) : null);
+    files.length ? h('div', { class: 'files', 'aria-label': t('attachments') }, files.map(fileChip)) : null);
   return el;
 }
 
@@ -214,6 +323,9 @@ export function renderThread() {
       h('div', { class: 't-in' },
         h('h1', { class: 't-subject' }, th.subject || t('nosubject')),
         chips(th),
+        th.reminded ? h('div', { class: 'note warn remind-note' }, icon('bell', 16), h('span', { class: 'note-t' }, t('remind.due')),
+          h('button', { type: 'button', class: 'btn sm', onclick: async () => { try { await post('/api/threads/remind/dismiss', { thread_ids: [th.id] }); cmd.softReload(); cmd.threadChanged(); } catch (e) { toastErr(errText(e)); } } }, t('ok'))) : null,
+        ms.filter((m) => m.warning).slice(0, 1).map(warnStrip),
         h('div', { id: 'summary' }),
         ms.map((m, i) => message(m, i === ms.length - 1)),
         last ? h('div', { class: 'reply-bar' },
@@ -225,3 +337,4 @@ export function renderThread() {
   cmd.renderSummary?.();
 }
 cmd.renderThread = renderThread;
+cmd.translateLast = () => { const ms = S.thread?.data?.messages; if (ms?.length) translate(ms[ms.length - 1]); };

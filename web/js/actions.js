@@ -1,9 +1,23 @@
 // Eylemler: iyimser güncelleme + her yıkıcı işlemde "Geri al".
 import { h } from './dom.js';
+import { icon } from './icons.js';
 import { post, del } from './api.js';
 import { t, errText } from './i18n.js';
 import { S, cmd, CATS, timeOptions, localInput, fmtWhen, account } from './store.js';
 import { toast, toastErr, menu, confirm } from './ui.js';
+
+// Toplu istek: kimlikler 1000'lik dilimlerle gider (API.md §8), geri alma belirteçleri tek "Geri al"da birleşir.
+const CHUNK = 1000;
+async function bulk(path, ids, body = {}) {
+  const tokens = [];
+  const all = () => (tokens.length > 1 ? () => Promise.all(tokens.map((tk) => post('/api/undo', { token: tk }))) : tokens[0] || null);
+  for (let i = 0; i < ids.length; i += CHUNK) {
+    try { const r = await post(path, { ...body, thread_ids: ids.slice(i, i + CHUNK) }); if (r.undo_token) tokens.push(r.undo_token); }
+    catch (e) { e.partialUndo = all(); throw e; }   // yarıda kesilirse yapılan kısım yine geri alınabilsin
+  }
+  return all();
+}
+const fail = (e) => { if (e.partialUndo) S.lastUndo = e.partialUndo; toastErr(errText(e)); };
 
 const REMOVES = { archive: ['inbox'], trash: null, spam: null, not_spam: ['spam'], inbox: ['archive', 'trash', 'spam', 'snoozed'], move: null };
 // Bu eylem konuşmayı şu anki listeden çıkarır mı?
@@ -30,6 +44,7 @@ function dropFromList(ids) {
 let inflight = Promise.resolve();   // z'ye erken basılırsa süren işlemin bitmesi beklenir
 let lastToast = null;
 function undoToast(text, token) {
+  if (!token) { toast({ text, duration: 4000 }); return; }
   S.lastUndo = token;
   lastToast = toast({ text, action: { label: t('undo'), fn: () => undo(token) }, duration: 8000 });
 }
@@ -54,23 +69,23 @@ export async function act(action, ids, extra = {}) {
     cmd.renderRows();
   } else if (removesFromView(action)) dropFromList(ids);
   try {
-    const req = post('/api/actions', { action, thread_ids: ids, ...extra });
+    const req = bulk('/api/actions', ids, { action, ...extra });
     inflight = req.catch(() => {});
-    const r = await req;
-    if (!quiet) undoToast(t(`done.${action}`, { n: ids.length }), r.undo_token);
+    const token = await req;
+    const many = ids.length > 1;
+    if (!quiet || many) undoToast(many ? t('done.n', { n: ids.length, what: t(`done.${action}`) }) : t(`done.${action}`), token);
     cmd.refreshCounts();
     if (!quiet) cmd.softReload();
-  } catch (e) { toastErr(errText(e)); cmd.loadList({ silent: true }); cmd.threadChanged(); }
+  } catch (e) { fail(e); cmd.loadList({ silent: true }); cmd.threadChanged(); }
 }
 export async function snooze(ids, until) {
   if (S.route.box === 'inbox' || (until === null && S.route.box === 'snoozed')) dropFromList(ids);
   try {
-    const req = post('/api/snooze', { thread_ids: ids, until });
+    const req = bulk('/api/snooze', ids, { until });
     inflight = req.catch(() => {});
-    const r = await req;
-    undoToast(until ? t('done.snooze', { when: fmtWhen(until) }) : t('done.unsnooze'), r.undo_token);
+    undoToast(until ? t('done.snooze', { when: fmtWhen(until) }) : t('done.unsnooze'), await req);
     cmd.softReload();
-  } catch (e) { toastErr(errText(e)); cmd.loadList({ silent: true }); }
+  } catch (e) { fail(e); cmd.loadList({ silent: true }); }
 }
 // Hazır zamanlar + tarih seçici; erteleme ve "sonra gönder" ortak kullanır.
 export function timeMenu(anchor, title, pick, extra = []) {
@@ -86,22 +101,67 @@ export function timeMenu(anchor, title, pick, extra = []) {
   ], { title });
 }
 cmd.timeMenu = timeMenu;
-cmd.snoozeMenu = (anchor, ids) => {
+// Aşağıdaki menüler tek konuşmayla da seçili konuşmalarla da çalışır; after: seçim kipini kapatmak için.
+const many = (x) => (Array.isArray(x) ? x : [x]);
+cmd.snoozeMenu = (anchor, ids, after) => {
   const th = S.threads.find((x) => x.id === ids[0]) || S.thread?.data?.thread;
-  timeMenu(anchor, t('snooze.title'), (at) => snooze(ids, at), th?.snoozed_until ? [{ sep: true }, { label: t('snooze.remove'), icon: 'inbox', fn: () => snooze(ids, null) }] : []);
+  timeMenu(anchor, t('snooze.title'), (at) => { after?.(); snooze(ids, at); }, th?.snoozed_until ? [{ sep: true }, { label: t('snooze.remove'), icon: 'inbox', fn: () => { after?.(); snooze(ids, null); } }] : []);
 };
-cmd.categoryMenu = (anchor, th) => menu(anchor, CATS.map((c) => ({ label: t(`cat.${c}`), checked: th.category === c, fn: async () => {
-  const old = th.category;
+cmd.categoryMenu = (anchor, ths, after) => {
+  const list = many(ths), ids = list.map((x) => x.id);
+  menu(anchor, CATS.map((c) => ({ label: t(`cat.${c}`), checked: list.length === 1 ? list[0].category === c : false, fn: async () => {
+    after?.();
+    try {
+      undoToast(t('done.categorize', { cat: t(`cat.${c}`) }), await bulk('/api/categorize', ids, { category: c }));
+      cmd.softReload(); cmd.threadChanged(); cmd.refreshCounts();
+    } catch (e) { fail(e); }
+  } })), { title: t('cat.move') });
+};
+cmd.moveMenu = (anchor, ths, after) => {
+  const list = many(ths), acc = list[0]?.account_id;
+  // Klasör bir hesaba aittir: farklı hesaplardan seçim tek klasöre taşınamaz.
+  if (list.some((x) => x.account_id !== acc)) { toast({ text: t('move.mixed') }); return; }
+  const fs = S.folders.filter((f) => f.account_id === acc && !['drafts', 'sent'].includes(f.role));
+  menu(anchor, fs.map((f) => ({ label: f.role ? t(`box.${f.role}`) : f.name, icon: 'folder', fn: () => { after?.(); act('move', list.map((x) => x.id), { folder_id: f.id }); } })), { title: t('act.move') });
+};
+// Sessize al: konuşma arşivlenir, sonradan gelenler gelen kutusuna düşmez (API.md §17.3).
+cmd.mute = async (ids, muted) => {
   try {
-    await post('/api/categorize', { thread_ids: [th.id], category: c });
-    S.lastUndo = () => post('/api/categorize', { thread_ids: [th.id], category: old });
-    toast({ text: t('done.categorize', { cat: t(`cat.${c}`) }), action: { label: t('undo'), fn: () => undo() } });
-    cmd.softReload(); cmd.threadChanged();
+    const token = await bulk('/api/threads/mute', ids, { muted });
+    if (muted) undoToast(t('done.mute'), token || (() => post('/api/threads/mute', { thread_ids: ids, muted: false })));
+    else toast({ text: t('done.unmute'), duration: 4000 });
+    cmd.softReload(); cmd.threadChanged(); cmd.refreshCounts();
+  } catch (e) { fail(e); }
+};
+// Gönderen engelle / engeli kaldır (API.md §17.3).
+cmd.blockSender = async (from, blocked = true, prev = null) => {
+  const who = from.name || from.email;
+  if (blocked && !await confirm({ title: t('block.title'), text: t('block.q', { who, email: from.email }), ok: t('block.ok'), danger: true })) return;
+  try {
+    await post('/api/senders/block', { email: from.email, blocked });
+    // Geri al: engeli kaldırmak, screener açıkken göndereni "onay bekleyen"e düşürür; önceden kabul edilmişse yeniden kabul edilir.
+    if (blocked) undoToast(t('block.done', { who }), () => (prev === 'accepted' ? post('/api/screener', { email: from.email, decision: 'accept' }) : post('/api/senders/block', { email: from.email, blocked: false })));
+    else toast({ text: t('block.undone', { who }), duration: 4000 });
+    cmd.softReload(); cmd.threadChanged(); cmd.refreshCounts();
   } catch (e) { toastErr(errText(e)); }
-} })), { title: t('cat.move') });
-cmd.moveMenu = (anchor, th) => {
-  const fs = S.folders.filter((f) => f.account_id === th.account_id && !['drafts', 'sent'].includes(f.role));
-  menu(anchor, fs.map((f) => ({ label: f.role ? t(`box.${f.role}`) : f.name, icon: 'folder', fn: () => act('move', [th.id], { folder_id: f.id }) })), { title: t('act.move') });
+};
+// "Kodu kopyala": yalnız kullanıcı dokununca panoya yazar; düğme kısa süre "Kopyalandı" der.
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* güvenli bağlam yoksa eski yol */ }
+  const ta = h('textarea', { class: 'offscreen', readOnly: true }); ta.value = text;
+  document.body.append(ta); ta.select();
+  let ok = false; try { ok = document.execCommand('copy'); } catch { /* pano kapalı */ }
+  ta.remove(); return ok;
+}
+cmd.copyBtn = (code, cls = 'sm') => {
+  const label = h('span', {}, t('otp.copy'));
+  const b = h('button', { type: 'button', class: `btn ${cls} copy-b`, 'aria-live': 'polite', onclick: async () => {
+    const ok = await copyText(code);
+    b.classList.toggle('done', ok); label.textContent = t(ok ? 'otp.copied' : 'otp.failed');
+    b.firstChild.replaceWith(icon(ok ? 'check' : 'copy', 16));
+    setTimeout(() => { if (!b.isConnected) return; b.classList.remove('done'); label.textContent = t('otp.copy'); b.firstChild.replaceWith(icon('copy', 16)); }, 2200);
+  } }, icon('copy', 16), label);
+  return b;
 };
 
 // ---- screener ----
@@ -159,7 +219,7 @@ cmd.unsubscribe = async (m) => {
     return;
   }
   const method = u.one_click ? 'one_click' : 'mailto';
-  if (!await confirm({ title: t('unsub.title'), text: u.one_click ? t('unsub.oneclick', { who }) : t('unsub.mailto', { who, to: u.mailto.to, from: account(m.account_id)?.email || '' }), ok: t('unsub.ok') })) return;
+  if (!await confirm({ title: t('unsub.title'), text: u.one_click ? t('unsub.oneclick', { who }) : account(m.account_id) ? t('unsub.mailto', { who, to: u.mailto.to, from: account(m.account_id).email }) : t('unsub.mailto.any', { who, to: u.mailto.to }), ok: t('unsub.ok') })) return false;
   try {
     const r = await post('/api/unsubscribe', { message_id: m.id, method });
     if (r.method === 'mailto') cmd.sendToast({ id: r.outbox_id, send_at: r.send_at });
