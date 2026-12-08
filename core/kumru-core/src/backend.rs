@@ -122,7 +122,7 @@ impl Backend {
     }
 
     pub fn status(&self) -> J {
-        self.status.lock().expect("kilit").clone()
+        self.status.guard().clone()
     }
     fn state(&self) -> String {
         self.status()["state"].as_str().unwrap_or("").to_string()
@@ -131,7 +131,7 @@ impl Backend {
     fn set_status(&self, app: &App, state: &str, error: Option<(&str, &str)>) {
         let err = error.map(|(code, message)| json!({ "code": code, "message": message }));
         let status = {
-            let mut s = self.status.lock().expect("kilit");
+            let mut s = self.status.guard();
             let last = if state == "connected" { json!(now_ms()) } else { s["last_sync"].clone() };
             *s = json!({ "state": state, "error": err, "last_sync": last });
             s.clone()
@@ -189,7 +189,7 @@ impl Backend {
             return; // testler: döngü (IDLE, yoklama) kurulmaz; eşitleme elle çağrılır
         }
         let (me, app) = (self.clone(), app.clone());
-        let old = self.task.lock().expect("kilit").replace(tokio::spawn(async move { me.run(app).await }));
+        let old = self.task.guard().replace(tokio::spawn(async move { me.run(app).await }));
         if let Some(t) = old {
             t.abort();
         }
@@ -198,7 +198,7 @@ impl Backend {
     /// Durdurur: görev (ve IDLE bağlantısı) kesilir, süren eşitleme/eylem beklenir, bağlantı kibarca kapatılır.
     pub async fn stop(&self) {
         self.stopped.store(true, Ordering::SeqCst);
-        let task = self.task.lock().expect("kilit").take();
+        let task = self.task.guard().take();
         if let Some(t) = task {
             t.abort();
             let _ = t.await;
@@ -211,7 +211,7 @@ impl Backend {
 
     /// Klasörü sıradaki turda eşitlet (bağlantı kilidi beklenmez).
     pub fn poke(&self, path: &str) {
-        let mut p = self.poked.lock().expect("kilit");
+        let mut p = self.poked.guard();
         if !p.iter().any(|x| x == path) {
             p.push(path.to_string());
         }
@@ -304,7 +304,7 @@ impl Backend {
                     todo = Some(None);
                 }
                 Ev::Poke => {
-                    let paths: Vec<String> = std::mem::take(&mut *self.poked.lock().expect("kilit"));
+                    let paths: Vec<String> = std::mem::take(&mut *self.poked.guard());
                     for p in paths {
                         if let Err(e) = self.sync_path(&app, &p).await {
                             app.log(&format!("eşitleme hatası (hesap {}): {}", self.account_id, e.code));
@@ -463,7 +463,7 @@ impl Backend {
                 fresh
             };
             live = !first_sync;
-            fetched = self.fetch_into(app, &mut c, &folder, &fresh, gmail, &mut arrived, &mut added).await;
+            fetched = self.fetch_into(app, &mut c, &folder, &fresh, &mut arrived, &mut added).await;
         }
         // Sonraki parti hata verse de yerele yazılmış postaların varış işleri (kurallar, sessize alma, bildirim) çalışır:
         // yeniden denemede o uid'ler artık yerelde olduğu için bir daha "yeni" sayılmaz.
@@ -486,7 +486,8 @@ impl Backend {
 
     /// Postaları indirip depoya yazar; yeni inen gelen kutusu postalarının kimliklerini `arrived`'a ekler.
     /// `added`: gerçekten eklenen posta sayısı. Hata dönse bile o ana dek yazılanlar `arrived`/`added`'da kalır.
-    async fn fetch_into(&self, app: &Arc<App>, c: &mut Client<'_>, folder: &Obj, uids: &[u32], gmail: bool, arrived: &mut Vec<i64>, added: &mut usize) -> Result<(), Fail> {
+    async fn fetch_into(&self, app: &Arc<App>, c: &mut Client<'_>, folder: &Obj, uids: &[u32], arrived: &mut Vec<i64>, added: &mut usize) -> Result<(), Fail> {
+        let gmail = self.is_gmail(app);
         let threshold = gi(&crate::settings::get(app, &app.db())?, "attachment_lazy_bytes").max(0) as u64;
         let (folder_id, path) = (gi(folder, "id"), gs(folder, "path"));
         // Gmail "Tüm Postalar": başka klasörde (aynı Gmail kimliğiyle) yerel kopyası olan posta burada tutulmaz (sync_folder ile aynı kural;
@@ -523,7 +524,6 @@ impl Backend {
         if min <= 1 {
             return Ok(0);
         }
-        let gmail = self.is_gmail(app);
         let (mut arrived, mut added) = (Vec::new(), 0);
         let r = async {
             let mut c = self.client(app).await?;
@@ -532,7 +532,7 @@ impl Backend {
             for _ in 0..10 {
                 let take = c.uids_below(gs(folder, "path"), below, count - added).await?;
                 let Some(&lowest) = take.first() else { break };
-                self.fetch_into(app, &mut c, folder, &take, gmail, &mut arrived, &mut added).await?;
+                self.fetch_into(app, &mut c, folder, &take, &mut arrived, &mut added).await?;
                 if added >= count {
                     break;
                 }

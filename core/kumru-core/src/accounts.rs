@@ -58,7 +58,7 @@ pub fn resolve_config(body: &Obj) -> Res<Obj> {
 
 // status: hesap satırında gösterilecek bağlantı durumu (bkz. backend.rs set_status); demo'da hep "connected".
 pub fn view(app: &App, a: &Obj) -> J {
-    let status = app.backends.lock().expect("kilit").get(&gi(a, "id")).map(|b| b.status()).filter(|_| !app.demo).unwrap_or_else(|| json!({ "state": "connected", "error": null, "last_sync": null }));
+    let status = app.backends.guard().get(&gi(a, "id")).map(|b| b.status()).filter(|_| !app.demo).unwrap_or_else(|| json!({ "state": "connected", "error": null, "last_sync": null }));
     json!({
         "auth": Some(gs(a, "auth")).filter(|s| !s.is_empty()).unwrap_or("password"), "status": status,
         "id": a["id"], "name": a["name"], "email": a["email"], "provider": a["provider"], "username": a["username"], "signature": a["signature"], "is_gmail": gb(a, "is_gmail"),
@@ -235,7 +235,7 @@ pub async fn update_account(app: &Arc<App>, id: &str, b: &Obj) -> Res<J> {
 }
 
 pub async fn restart_backend(app: &Arc<App>, id: i64) {
-    let old = app.backends.lock().expect("kilit").remove(&id);
+    let old = app.backends.guard().remove(&id);
     if let Some(b) = old {
         b.stop().await;
     }
@@ -246,7 +246,7 @@ pub async fn restart_backend(app: &Arc<App>, id: i64) {
 
 pub async fn delete_account(app: &Arc<App>, id: &str) -> Res<J> {
     let aid = by_id(&app.db(), safe_int_f(str_num(id)).unwrap_or(-1))?.map(|a| gi(&a, "id")).ok_or_else(|| err(404, "not_found", "hesap yok"))?;
-    let old = app.backends.lock().expect("kilit").remove(&aid);
+    let old = app.backends.guard().remove(&aid);
     if let Some(b) = old {
         b.stop().await;
     }

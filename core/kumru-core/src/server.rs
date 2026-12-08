@@ -157,7 +157,7 @@ impl State {
         format!("{COOKIE}={exp}.{}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}{secure}", self.sign(&exp), SESSION_MS / 1000)
     }
     fn use_key(&self, k: &J) -> bool {
-        let mut l = self.launch.lock().expect("kilit");
+        let mut l = self.launch.guard();
         let Some(k) = k.as_str() else { return false };
         if !self.loopback || l.0 || now_ms() > l.1 || !ct_eq(k.as_bytes(), self.launch_key.as_bytes()) {
             return false;
@@ -342,13 +342,13 @@ async fn handle_inner(st: &Arc<State>, remote: SocketAddr, req: Request<Incoming
     }
     if p == "/api/login" && method == "POST" {
         let too_many = || err(429, "too_many_attempts", "Çok fazla hatalı deneme. Bir dakika sonra yeniden deneyin.");
-        if now_ms() < st.fails.lock().expect("kilit").1 {
+        if now_ms() < st.fails.guard().1 {
             return Err(too_many());
         }
         let b = json_of(&read(req).await?)?;
         // Deneme, (yavaş) parola doğrulamasından ÖNCE kilit altında sayılır: eşzamanlı istekler sınırı aşamaz.
         {
-            let mut f = st.fails.lock().expect("kilit");
+            let mut f = st.fails.guard();
             if now_ms() < f.1 {
                 return Err(too_many());
             }
@@ -362,7 +362,7 @@ async fn handle_inner(st: &Arc<State>, remote: SocketAddr, req: Request<Incoming
         if !good {
             return Err(err(401, "bad_credentials", "Parola ya da anahtar hatalı"));
         }
-        *st.fails.lock().expect("kilit") = (0, 0);
+        *st.fails.guard() = (0, 0);
         return Ok(send_json(&json!({ "ok": true }), &[("set-cookie", &st.session_cookie(https, false))]));
     }
     if p == "/api/logout" && method == "POST" {

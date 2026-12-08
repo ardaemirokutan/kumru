@@ -102,8 +102,17 @@ impl App {
     }
 
     /// Veritabanı kilidi. Tek kullanıcılı yerel uygulama: istekler sırayla işlenir; kilit await boyunca TUTULMAZ.
+    /// Panikte zehirlenirse toparlanır; panik bir işlemin ortasında olduysa o işlem geri alınır (yoksa sonraki `tx` çağrıları
+    /// açık kalan işleme katılır ve hiç işlenmez: veri kaybı).
     pub fn db(&self) -> MutexGuard<'_, Connection> {
-        self.db.lock().unwrap_or_else(|e| e.into_inner())
+        self.db.lock().unwrap_or_else(|e| {
+            let g = e.into_inner();
+            if !g.is_autocommit() {
+                let _ = g.execute_batch("ROLLBACK");
+            }
+            self.db.clear_poison();
+            g
+        })
     }
 
     /// Günlük: yalnız kısa durum satırı; şifre, anahtar, posta gövdesi yazılmaz.
@@ -122,7 +131,7 @@ impl App {
         let _ = self.bus.send(Arc::new((kind.to_string(), data.to_string())));
         if ["mail", "snooze", "reminder", "accounts"].contains(&kind) {
             if let Ok(n) = crate::store::unread_count(db) {
-                let mut last = self.last_unread.lock().expect("kilit");
+                let mut last = self.last_unread.guard();
                 if *last != Some(n) {
                     *last = Some(n);
                     let _ = self.bus.send(Arc::new(("unread".into(), serde_json::json!({ "count": n }).to_string())));
@@ -161,7 +170,7 @@ impl App {
         if self.demo {
             return None;
         }
-        Some(self.backends.lock().expect("kilit").entry(account_id).or_insert_with(|| Backend::new(account_id)).clone())
+        Some(self.backends.guard().entry(account_id).or_insert_with(|| Backend::new(account_id)).clone())
     }
     pub fn now(&self) -> i64 {
         self.opts.now.as_ref().map(|f| f()).unwrap_or_else(now_ms)
@@ -224,7 +233,7 @@ impl App {
     pub async fn shutdown(&self) {
         self.closed.store(true, Ordering::SeqCst);
         drop(self.sending.lock().await);
-        let all: Vec<Arc<Backend>> = self.backends.lock().expect("kilit").drain().map(|(_, b)| b).collect();
+        let all: Vec<Arc<Backend>> = self.backends.guard().drain().map(|(_, b)| b).collect();
         for b in all {
             b.stop().await;
         }

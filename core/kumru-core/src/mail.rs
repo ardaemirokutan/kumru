@@ -161,7 +161,7 @@ async fn move_to(app: &Arc<App>, msgs: &[&Obj], dest: &Obj) -> Res<()> {
 
 fn remember(app: &App, prior: Vec<Prior>) -> String {
     let token = b64url(&random(9));
-    let mut u = app.undo.lock().expect("kilit");
+    let mut u = app.undo.guard();
     u.push((token.clone(), now_ms(), prior));
     while u.first().is_some_and(|e| now_ms() - e.1 > 30 * 60 * 1000) || u.len() > 100 {
         u.remove(0);
@@ -390,7 +390,7 @@ pub fn fire_reminders(app: &App, db: &Connection, now: i64) -> Res<usize> {
 
 pub async fn undo(app: &Arc<App>, token: &str) -> Res<J> {
     let prior = {
-        let mut u = app.undo.lock().expect("kilit");
+        let mut u = app.undo.guard();
         let i = u.iter().position(|e| e.0 == token).ok_or_else(|| err(404, "not_found", "Geri alınacak işlem bulunamadı ya da süresi doldu"))?;
         u.remove(i).2
     };

@@ -146,7 +146,7 @@ pub async fn load_attachment(app: &Arc<App>, id: i64) -> Res<(String, Vec<u8>)> 
         if gb(&a, "has") || gs(&a, "part").is_empty() {
             return Ok((gs(&a, "filename").to_string(), blob(&db, "SELECT content FROM attachments WHERE id = ?", [id])?.unwrap_or_default()));
         }
-        let mut loading = app.loading.lock().expect("kilit");
+        let mut loading = app.loading.guard();
         match loading.get(&id) {
             Some(tx) => Some(tx.subscribe()),
             None => {
@@ -167,7 +167,7 @@ pub async fn load_attachment(app: &Arc<App>, id: i64) -> Res<(String, Vec<u8>)> 
                         Ok(n) => app.emit(&db, "attachment", json!({ "id": id, "state": "ready", "size": n })),
                         Err(code) => app.emit(&db, "attachment", json!({ "id": id, "state": "failed", "error": code })),
                     }
-                    if let Some(tx) = app.loading.lock().expect("kilit").remove(&id) {
+                    if let Some(tx) = app.loading.guard().remove(&id) {
                         let _ = tx.send(r.map(|_| ()).map_err(|_| err(502, "attachment_download_failed", "Ek posta sunucusundan indirilemedi")));
                     }
                 });

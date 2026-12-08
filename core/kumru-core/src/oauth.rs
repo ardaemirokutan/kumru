@@ -235,7 +235,7 @@ pub async fn access_token(app: &Arc<App>, account_id: i64, force: bool) -> Res<S
         return r;
     }
     let gen = app.oauth.lock().generation.get(&account_id).copied().unwrap_or(0);
-    let gate = app.oauth.refreshing.lock().expect("kilit").entry(account_id).or_default().clone();
+    let gate = app.oauth.refreshing.guard().entry(account_id).or_default().clone();
     let _one = gate.lock().await;
     // Beklerken başka bir çağrı yeniledi (ya da reddedildi): onun sonucu paylaşılır.
     let moved = app.oauth.lock().generation.get(&account_id).copied().unwrap_or(0) != gen;

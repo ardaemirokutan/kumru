@@ -32,6 +32,18 @@
   `test/web/smoke.mjs` başka bir ajanın commit edilmemiş değişikliğini taşıyordu; motora bağlanamadı.
 - C derleyen bağımlılıklar (Cargo.lock'ta `cc` kullananlar): `ring`, `libsqlite3-sys` (bundled), `iana-time-zone-haiku` (yalnız Haiku).
 
+### Codex (Astra) incelemesi, 2026-12-08: 6 bulgu + kilit zehirlenmesi, HEPSİ GERÇEK (önce kırmızı test, sonra düzeltme)
+- P1 `fetch_into`: sonraki parti hata verince önceki partilerin varış işleri atlanıyordu -> hata dönse de `after_arrival` çalışır.
+- P2 kimlik hatasında yoklama 15 dk beklemeyi deliyordu (1,4 sn'de 14 giriş) -> yeniden deneme beklenirken yoklama yok.
+- P2 IDLE kimlik reddi: gözcü aynı OAuth anahtarını tekrar deniyordu -> sonraki gözcü zorla yenilenmiş anahtarla.
+- P2 Gmail Tüm Postalar "daha eskileri getir" kopya ekliyordu -> `fetch_into` Gmail kimliği denetimi; yalnız eklenenler sayılır,
+  kopyaların ardındaki sayfaya inilir (en çok 10 sayfa). Kalan: kopyalar indirildikten sonra atlanır (önce X-GM-MSGID sorulmaz).
+- P2 MIME uzun ASCII konu/ad 998 bayt sınırını aşıyordu -> boşluktan katlama, gerekirse kodlu sözcük. Kalan: çok uzun ASCII ek adı.
+- P2 MIME görünen addaki `"` ve `\` siliniyordu -> quoted-pair (nodemailer ile aynı; Node mailparser aynen okuyor).
+- Kilit zehirlenmesi: `util::Lock::guard` (into_inner); veritabanında ayrıca panikte yarım kalan işlem geri alınır (yoksa sonraki
+  yazımlar açık işleme katılıp kayboluyordu: testte gösterildi). Testler `tests/backend.rs` (4), `tests/poison.rs` (2), mime (2).
+- `no_backends`: artık yalnız döngüyü kurmaz; `start` durdurulmuş işaretini kaldırır (testler eşitlemeyi elle çağırır).
+
 ### Aşama 2 kararları
 - Kilit kuralı: veritabanı kilidi (std Mutex) hiçbir `await` boyunca tutulmaz (derleyici zorlar: koruyucu `Send` değil). Hesap başına
   eylem/eşitleme bağlantısı tokio kilidi arkasında; eylem, sunucu komutu + yerel yazım bitene dek bu kilidi tutar. Kural eylemleri

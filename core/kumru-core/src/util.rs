@@ -25,6 +25,17 @@ pub fn err(status: u16, code: &str, message: impl Into<String>) -> HttpError {
 pub fn bad(message: impl Into<String>) -> HttpError {
     err(400, "bad_request", message)
 }
+/// Zehirlenmeyi toparlayan kilit. Panik katmanı süreci ayakta tuttuğu için, panik anında tutulan kilit sonraki her isteği
+/// düşürmemeli. Güvenli: bu kilitlerin korduğu değerler (arka uç/geri alma/indirme haritaları, kuyruk listeleri, ayar önbelleği, durum,
+/// giriş sayaçları) her kilit içinde tek adımda yazılır; panik yarım bir değişiklik bırakamaz. Veritabanı bağlantısı ayrı (App::db).
+pub trait Lock<T> {
+    fn guard(&self) -> std::sync::MutexGuard<'_, T>;
+}
+impl<T> Lock<T> for std::sync::Mutex<T> {
+    fn guard(&self) -> std::sync::MutexGuard<'_, T> {
+        self.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
 pub fn internal(detail: impl Into<String>) -> HttpError {
     HttpError { status: 500, code: "internal".into(), message: "Beklenmeyen sunucu hatası".into(), extra: None, detail: Some(detail.into()) }
 }

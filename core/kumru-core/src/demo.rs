@@ -45,7 +45,7 @@ pub fn seed(app: &App, db: &Connection, now: i64) -> Res<()> {
         exec(db, "INSERT INTO messages_fts (rowid, subject, sender, body) SELECT id, subject, from_name || ' ' || from_email, substr(text, 1, 100000) FROM messages", [])?;
         Ok(())
     })?;
-    *app.settings_cache.lock().expect("kilit") = None;
+    *app.settings_cache.guard() = None;
     Ok(())
 }
 
