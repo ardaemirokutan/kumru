@@ -9,6 +9,8 @@ description = "Kumru e-posta motoru: HTTP + SSE sunucusu, yerel posta deposu"
 # Linux/Windows/masaüstü: SQLite kaynak koddan gömülür (FTS5 açık). iOS'ta bu kapatılıp sistem kitaplığına bağlanılabilir.
 default = ["bundled-sqlite"]
 bundled-sqlite = ["rusqlite/bundled"]
+# GreenMail uçtan uca testi (Docker ister): core/greenmail-test.sh
+greenmail = []
 
 [dependencies]
 kumru-mail = { path = "../kumru-mail" }

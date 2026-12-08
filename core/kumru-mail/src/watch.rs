@@ -13,7 +13,7 @@ use crate::imap::ImapClient;
 /// Gözcü olayı.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WatchEvent {
-    /// Bağlandı (ilk kez ya da kopmadan sonra): arada kaçan değişiklikler için klasörü eşitleyin.
+    /// Bağlandı ve klasör seçildi (ilk kez ya da kopmadan sonra): arada kaçan değişiklikler için klasörü eşitleyin.
     Connected,
     /// Sunucu klasörde değişiklik bildirdi (EXISTS/EXPUNGE/FETCH) ya da IDLE'sız sunucuda yoklama zamanı geldi: eşitleyin.
     Changed,
@@ -85,10 +85,17 @@ async fn run(cfg: AccountConfig, folder: String, tx: mpsc::Sender<WatchEvent>) {
     loop {
         let err = match ImapClient::connect(&cfg).await {
             Ok(mut c) => {
-                if tx.send(WatchEvent::Connected).await.is_err() {
-                    return;
-                }
-                let e = watch(&mut c, &cfg, &folder, &tx, &mut backoff).await;
+                // Klasör ÖNCE seçilir, "Connected" sonra bildirilir: çağıranın bu olayla yaptığı eşitleme seçimden önceki her şeyi
+                // kapsar, seçimden sonraki değişiklikleri sunucu IDLE'da bildirir (arada kaçan posta kalmaz).
+                let e = match c.select_for_watch(&folder).await {
+                    Err(e) => Some(e),
+                    Ok(()) => {
+                        if tx.send(WatchEvent::Connected).await.is_err() {
+                            return;
+                        }
+                        watch(&mut c, &cfg, &folder, &tx, &mut backoff).await
+                    }
+                };
                 c.logout().await;
                 match e {
                     Some(e) => e,

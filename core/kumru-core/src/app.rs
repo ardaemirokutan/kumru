@@ -21,6 +21,8 @@ pub struct AppOptions {
     pub poll_ms: Option<u64>,
     /// Başarısız eşitlemeden sonra bekleme (varsayılan: 5 sn'den 5 dk'ya katlanarak; kimlik hatasında 15 dk). Testler için.
     pub retry_ms: Option<u64>,
+    /// IDLE yenileme aralığı (varsayılan 9 dk). GreenMail bayrak değişikliğini yalnız IDLE yenilenirken bildirir: test kısaltır.
+    pub idle_ms: Option<u64>,
 }
 
 /// Geri alma kaydı: işlemden önceki posta durumu.

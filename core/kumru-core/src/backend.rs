@@ -159,7 +159,11 @@ impl Backend {
         } else {
             Auth::Password(crate::secret::decrypt(&app.key, gs(&a, "secret_enc")).map_err(|_| Fail::new("unknown", "Kayıtlı şifre çözülemedi."))?)
         };
-        account_config(&a, auth)
+        let mut cfg = account_config(&a, auth)?;
+        if let Some(ms) = app.opts.idle_ms {
+            cfg.timeouts.idle = Duration::from_millis(ms);
+        }
+        Ok(cfg)
     }
 
     /// Eylem/eşitleme bağlantısını kilitler; kopuksa yeniden kurar.

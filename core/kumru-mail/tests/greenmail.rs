@@ -37,7 +37,9 @@ fn mail(subject: &str, text: &str, attachment: Option<(&str, &[u8])>) -> Vec<u8>
             let enc = base64::engine::general_purpose::STANDARD.encode(data);
             let lines: Vec<&str> = enc.as_bytes().chunks(76).map(|c| std::str::from_utf8(c).unwrap()).collect();
             format!(
-                "{head}Content-Type: multipart/mixed; boundary=\"SINIR\"\r\n\r\n--SINIR\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n{body_b64}\r\n--SINIR\r\nContent-Type: application/octet-stream\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename=\"{name}\"\r\n\r\n{}\r\n--SINIR--\r\n",
+                "{head}Content-Type: multipart/mixed; boundary=\"SINIR\"\r\n\r\n--SINIR\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n{body_b64}\r\n--SINIR\r\nContent-Type: application/octet-stream\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename*=UTF-8''{}\r\n\r\n{}\r\n--SINIR--\r\n",
+                // RFC 2231: ad yedi bitlik gider (GreenMail 8BITMIME ilan etmiyor; smtp::send sekiz bitlik içeriği reddeder).
+                name.bytes().map(|b| if b.is_ascii_alphanumeric() || b == b'.' { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>(),
                 lines.join("\r\n")
             )
             .into_bytes()

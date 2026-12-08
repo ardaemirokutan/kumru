@@ -809,6 +809,13 @@ impl ImapClient {
         }
     }
 
+    /// Gözcü için klasörü seçer (IDLE'dan önce; bkz. watch.rs).
+    pub(crate) async fn select_for_watch(&mut self, path: &str) -> Result<()> {
+        let r = within(self.timeouts.command, "IDLE seçimi", self.ensure_selected(path)).await;
+        self.note(&r);
+        r
+    }
+
     /// IDLE: seçili klasörde değişiklik bildirimi bekler. `Ok(true)` = sunucu yeni veri bildirdi, `Ok(false)` = süre doldu.
     pub(crate) async fn idle_wait(&mut self, path: &str, dur: Duration) -> Result<bool> {
         let t = self.timeouts.command;
@@ -816,6 +823,7 @@ impl ImapClient {
         self.note(&r);
         r?;
         let session = self.session.take().ok_or_else(|| MailError::new(ErrorKind::Network, "bağlantı kapalı"))?;
+        while session.unsolicited_responses.try_recv().is_ok() {} // önceki komutlardan kalanlar bu turun bildirimi değil
         let mut h = session.idle();
         let res = async {
             within(t, "IDLE", async { h.init().await.map_err(|e| from_imap(e, ErrorKind::Protocol)) }).await?;
@@ -830,8 +838,14 @@ impl ImapClient {
                 let changed = matches!(resp, async_imap::extensions::idle::IdleResponse::NewData(_));
                 match within(t, "DONE", async { h.done().await.map_err(|e| from_imap(e, ErrorKind::Network)) }).await {
                     Ok(s) => {
+                        // Bazı sunucular (GreenMail) bayrak değişikliğini IDLE sürerken değil DONE yanıtıyla birlikte bildirir;
+                        // kitaplık bunları bu kanala koyar. Bildirim varsa klasör değişmiştir.
+                        let mut late = false;
+                        while s.unsolicited_responses.try_recv().is_ok() {
+                            late = true;
+                        }
                         self.session = Some(s);
-                        Ok(changed)
+                        Ok(changed || late)
                     }
                     Err(e) => Err(e),
                 }
