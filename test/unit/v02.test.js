@@ -185,18 +185,22 @@ test('elle kurallar: CRUD, sıra, etkin/kapalı, önizleme, mevcutlara uygulama 
   // Yeni gelen posta: kategori ingest sırasında, eylemler onNewInboxMessage ile (sunucuda da).
   backend.calls.length = 0;
   const fresh = await add({ from: 'Depo <bildirim@depo.example.com>', subject: 'ACİL yeni bildirim', date: new Date(Date.now() + 1000) });
-  await onNewInboxMessage(app, fresh);
+  await onNewInboxMessage(app, fresh, { live: true });
   assert.deepEqual([msg(fresh).role, msg(fresh).seen, msg(fresh).flagged, msg(fresh).category], ['archive', 1, 1, 'notification']);
   assert.deepEqual(backend.calls.map((c) => c[0]), ['setFlags', 'setFlags', 'move']);
-  // Kuraldan ÖNCE gelmiş posta (ilk eşitlemede inen eski posta) kendiliğinden arşivlenmez.
+  // İlk eşitlemede / "daha eskileri getir"de inen posta (live değil) kendiliğinden arşivlenmez.
   const before = await add({ from: 'Depo <bildirim@depo.example.com>', subject: 'Çok eski', date: new Date(Date.now() - 86400e3) });
-  await onNewInboxMessage(app, before);
+  await onNewInboxMessage(app, before, { live: false });
   assert.equal(msg(before).role, 'inbox');
+  // Canlı gelen postada Date başlığı kuraldan eski olsa da (gönderenin saati geri, saniye yuvarlaması) kural uygulanır.
+  const skew = await add({ from: 'Depo <bildirim@depo.example.com>', subject: 'Saati geri', date: new Date(Date.now() - 3600e3) });
+  await onNewInboxMessage(app, skew, { live: true });
+  assert.equal(msg(skew).role, 'archive');
   // Kapalı kural uygulanmaz; düzenleme doğrulanır.
   const off = (await s.req('PATCH', `/api/rules/${made.id}`, { enabled: false, description: 'kapalı' })).json.rule;
   assert.deepEqual([off.enabled, off.description], [false, 'kapalı']);
   const again = await add({ from: 'Depo <bildirim@depo.example.com>', subject: 'kapalıyken', date: new Date(Date.now() + 2000) });
-  await onNewInboxMessage(app, again);
+  await onNewInboxMessage(app, again, { live: true });
   assert.equal(msg(again).role, 'inbox');
   for (const bad of [{ match: { from: 'a@example.com' } }, { match: {}, category: 'invoice' }, { match: { from: 'a@example.com' }, actions: { delete: true } }, { match: { from: 'a@example.com' }, category: 'x' }, { match: { from: 'a@example.com' }, actions: { archive: 'yes' } }]) {
     assert.equal((await s.post('/api/rules', { rule: bad })).json.error.code, 'bad_rule', JSON.stringify(bad));
@@ -267,7 +271,7 @@ test('konuşmayı sessize al ve gönderen engelle', async () => {
   const reply = await add({ from: 'Başka <baska@example.net>', subject: 'Re: Uzun tartışma', inReplyTo: '<t1@example.net>', references: '<t1@example.net>' });
   const events = [];
   app.on((e) => { if (e.type === 'new_mail') events.push(e.data); });
-  await onNewInboxMessage(app, reply, { notify: true });
+  await onNewInboxMessage(app, reply, { live: true });
   assert.equal(msg(reply).role, 'archive', 'sessize alınan konuşmanın yeni postası gelen kutusuna düşmez');
   assert.equal(events.length, 0, 'bildirim de yok');
   await s.post('/api/threads/mute', { thread_ids: [tid], muted: false });
@@ -292,18 +296,18 @@ test('SSE: yeni önemli posta için new_mail (bildirim alanlarıyla), okunmamı�
   const events = [];
   app.on((e) => { if (e.type === 'new_mail' || e.type === 'unread') events.push(e); });
   const imp = await add({ from: 'Elif Kaya <elif@example.net>', subject: 'Yarın?', text: 'Yarın buluşalım mı?' });
-  await onNewInboxMessage(app, imp, { notify: true });
+  await onNewInboxMessage(app, imp, { live: true });
   const news = await add({ from: 'Bülten <b@liste.example.com>', subject: 'Haftalık', headers: UNSUB });
-  await onNewInboxMessage(app, news, { notify: true });
+  await onNewInboxMessage(app, news, { live: true });
   const read = await add({ from: 'Can <can@example.net>', subject: 'Okunmuş', flags: ['\\Seen'] });
-  await onNewInboxMessage(app, read, { notify: true });
+  await onNewInboxMessage(app, read, { live: true });
   const firstSync = await add({ from: 'Can <can@example.net>', subject: 'İlk eşitleme' });
-  await onNewInboxMessage(app, firstSync, { notify: false });
+  await onNewInboxMessage(app, firstSync, { live: false });
   const nm = events.filter((e) => e.type === 'new_mail').map((e) => e.data);
   assert.deepEqual(nm, [{ message_id: imp, thread_id: msg(imp).thread_id, account_id: msg(imp).account_id, from: { name: 'Elif Kaya', email: 'elif@example.net' }, subject: 'Yarın?', snippet: 'Yarın buluşalım mı?', date: msg(imp).date, category: 'important' }]);
   app.settings.patch({ notify: false });
   const quiet = await add({ from: 'Elif Kaya <elif@example.net>', subject: 'Sessiz' });
-  await onNewInboxMessage(app, quiet, { notify: true });
+  await onNewInboxMessage(app, quiet, { live: true });
   assert.equal(events.filter((e) => e.type === 'new_mail').length, 1, 'ayardan kapatılınca olay yok');
   app.emit('mail', {});
   assert.deepEqual(events.filter((e) => e.type === 'unread').map((e) => e.data), [{ count: 4 }]);
@@ -372,6 +376,86 @@ test('yeni uçlar da oturum ve Origin ister', async () => {
     assert.equal((await fetch(s.base + p, { method: 'POST', headers: { origin: s.base, 'content-type': 'application/json' }, body: '{}' })).status, 401, p);
   }
   await s.close();
+});
+
+// ---- Codex (Astra) incelemesi bulguları ----
+test('sahtecilik: kullanıcının kendi adresini taklit eden GELEN posta kimlik hatasında uyarı alır', async () => {
+  const { app, add, msg } = await makeApp();
+  const AR = 'Authentication-Results';
+  const spoof = await add({ from: 'Ben <ben@example.com>', subject: 'Kendimden', headers: { [AR]: 'mx.example.com; spf=fail smtp.mailfrom=kotu.example.net; dmarc=fail header.from=example.com' } });
+  const real = await add({ from: 'Ben <ben@example.com>', subject: 'Kendime not', headers: { [AR]: 'mx.example.com; dmarc=pass header.from=example.com' } });
+  const sent = await add({ from: 'PayPal <ben@example.com>', subject: 'Giden', folder: 'sent', headers: { [AR]: 'mx.example.com; dmarc=fail' } });
+  const warn = (id) => getThread(app, msg(id).thread_id).messages.find((m) => m.id === id).warning;
+  assert.deepEqual(warn(spoof), { level: 'danger', reasons: ['dmarc_fail'] });
+  assert.equal(warn(real), null);
+  assert.equal(warn(sent), null, 'Gönderilenler istisnası');
+  await app.close();
+});
+
+test('abonelikler: çıkış hedefi spam/çöp/engelli postadan alınmaz', async () => {
+  const { app, add } = await makeApp();
+  const good = await add({ from: 'Haber <bulten@liste.example.com>', subject: 'Gerçek', headers: UNSUB, date: new Date(Date.now() - 9000) });
+  const evil = { 'List-Unsubscribe': '<https://kotu.example.net/tuzak>', 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' };
+  await add({ from: 'Haber <bulten@liste.example.com>', subject: 'Sahte (spam)', headers: evil, folder: 'spam', date: new Date(Date.now() - 1000) });
+  await add({ from: 'Haber <bulten@liste.example.com>', subject: 'Sahte (çöp)', headers: evil, folder: 'trash', date: new Date(Date.now() - 500) });
+  const s = await serve(app);
+  const [sub] = (await s.get('/api/subscriptions')).json.subscriptions;
+  assert.deepEqual([sub.unsubscribe.message_id, sub.unsubscribe.url], [good, 'https://liste.example.com/cik?u=1']);
+  await s.close();
+});
+
+test('kural: okundu + arşiv tek jetonla tümüyle geri alınır; 1000\'den çok eşleşmenin hepsi işlenir', async () => {
+  const { app, add, msg } = await makeApp();
+  const ids = [];
+  for (let i = 0; i < 3; i++) ids.push(await add({ from: 'Depo <b@depo.example.com>', subject: `D${i}` }));
+  const s = await serve(app);
+  const made = (await s.post('/api/rules', { rule: { match: { from_domain: 'depo.example.com' }, actions: { archive: true, mark_read: true, star: true } } })).json;
+  assert.ok(ids.every((i) => msg(i).role === 'archive' && msg(i).seen === 1 && msg(i).flagged === 1));
+  assert.equal((await s.post('/api/undo', { token: made.undo_token })).status, 200);
+  assert.deepEqual(ids.map((i) => [msg(i).role, msg(i).seen, msg(i).flagged]), ids.map(() => ['inbox', 0, 0]), 'okunmamış ve yıldızsız durum da geri gelir');
+  await s.req('DELETE', `/api/rules/${made.id}`);
+  // 1000 sınırını aşan eşleşme
+  const folder = app.db.prepare("SELECT id, account_id FROM folders WHERE role = 'inbox'").get();
+  app.db.exec('BEGIN');
+  for (let i = 0; i < MAX_IDS + 5; i++) {
+    const t = Number(app.db.prepare('INSERT INTO threads (account_id) VALUES (?)').run(folder.account_id).lastInsertRowid);
+    app.db.prepare("INSERT INTO messages (account_id, folder_id, uid, thread_id, subject, from_email, date) VALUES (?,?,?,?,?,?,?)").run(folder.account_id, folder.id, 5000 + i, t, 'toplu', 'x@cok.example.org', 1000 + i);
+  }
+  app.db.exec('COMMIT');
+  const rule = { match: { from_domain: 'cok.example.org' }, actions: { archive: true } };
+  assert.equal((await s.post('/api/rules/preview', { rule })).json.count, MAX_IDS + 5);
+  const big = (await s.post('/api/rules', { rule })).json;
+  assert.equal(big.applied, MAX_IDS + 5);
+  const left = () => app.db.prepare("SELECT COUNT(*) n FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.from_email = 'x@cok.example.org' AND f.role = 'inbox'").get().n;
+  assert.equal(left(), 0, 'eşleşenlerin hepsi arşivlendi');
+  await s.post('/api/undo', { token: big.undo_token });
+  assert.equal(left(), MAX_IDS + 5);
+  await s.close();
+});
+
+test('sayfalama: kesirli ya da saçma limit sınırı delmez', async () => {
+  const { app, add } = await makeApp();
+  for (let i = 0; i < 4; i++) await add({ subject: `E${i}`, attachments: [{ filename: `f${i}.pdf`, content: 'x' }] });
+  const s = await serve(app);
+  for (const [q, n] of [['limit=1.5', 1], ['limit=2.9', 2], ['limit=0.5', 1], ['limit=-3', 1], ['limit=abc', 4], ['limit=1e9', 4]]) {
+    const a = await s.get(`/api/attachments?${q}`);
+    assert.deepEqual([a.status, a.json.attachments.length], [200, n], `attachments ${q}`);
+    const t = await s.get(`/api/threads?box=inbox&${q}`);
+    assert.deepEqual([t.status, t.json.threads.length], [200, n], `threads ${q}`);
+  }
+  assert.equal((await s.get('/api/contacts?limit=1.5')).status, 200);
+  await s.close();
+});
+
+test('.ics: iç içe VALARM etkinliği bozmaz; UTC saniyesi korunur', () => {
+  const ev = parseIcs(['BEGIN:VCALENDAR', 'BEGIN:VEVENT', 'SUMMARY:Asıl başlık', 'DTSTART:20261224T090030Z', 'ATTENDEE:mailto:a@example.com',
+    'BEGIN:VALARM', 'SUMMARY:Alarm metni', 'ATTENDEE:mailto:x@example.com', 'ATTENDEE:mailto:y@example.com', 'LOCATION:alarm yeri', 'END:VALARM',
+    'LOCATION:Oda 1', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n'));
+  assert.deepEqual([ev.summary, ev.attendees, ev.location], ['Asıl başlık', 1, 'Oda 1']);
+  assert.equal(ev.start.epoch, Date.UTC(2026, 11, 24, 9, 0, 30));
+  // VTIMEZONE içindeki DTSTART etkinliğin başlangıcı sayılmaz
+  const tz = parseIcs('BEGIN:VCALENDAR\nBEGIN:VTIMEZONE\nBEGIN:STANDARD\nDTSTART:19701025T040000\nEND:STANDARD\nEND:VTIMEZONE\nBEGIN:VEVENT\nDTSTART:20270105T100000Z\nEND:VEVENT\nEND:VCALENDAR');
+  assert.equal(tz.start.date, '2027-01-05');
 });
 
 // ---- C: AI ----

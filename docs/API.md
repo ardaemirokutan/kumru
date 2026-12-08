@@ -213,7 +213,7 @@ Her hesap nesnesi ayrıca `status` taşır; hesap satırında gösterin, `sync` 
 | `account_id` | Yoksa **birleşik** (tüm hesaplar) |
 | `tab` | Yalnız `box=inbox` iken kategori süzgeci (`important` ...). Yoksa tüm sekmeler |
 | `q` | Arama (aşağıda). Her kutuyla birleşir; "her yerde ara" için `box=all` |
-| `limit` | 1-200, varsayılan 50 |
+| `limit` | 1-200, varsayılan 50 (kesirli değer aşağı yuvarlanır) |
 | `cursor` | Önceki yanıtın `next_cursor` değeri |
 
 Yanıt:
@@ -314,7 +314,7 @@ AI gerektirmez. `warning` doluysa konuşmada postanın üstünde açık bir uyar
 | `brand_mismatch` | Görünen ad bilinen bir kurumla başlıyor (`claimed`), adres o kurumun alan adından değil |
 | `name_address_mismatch` | Görünen adın içinde başka bir alan adına ait e-posta adresi yazıyor |
 
-Sınırlar: yalnız postadaki **en üstteki** `Authentication-Results` başlığına güvenilir (onu alıcı posta sunucusu ekler; gönderenin eklediği sahte başlık altta kalır ve okunmaz). Sağlayıcı bu başlığı hiç eklemiyorsa kimlik denetimi uyarısı üretilemez. `softfail`, `neutral`, `none` uyarı değildir. Marka denetimi küçük bir yerleşik listeyle ve kayıtlı alan adına (son iki etiket; `com.tr`, `co.uk` gibi eklerde üç) bakarak yapılır. Uyarı yoksa "güvenli" rozeti **göstermeyin**: uyarının olmaması postanın güvenli olduğunu kanıtlamaz. Kullanıcının kendi gönderdiği postalarda `warning` hep `null`.
+Kullanıcının kendi adresinden geliyormuş gibi görünen **gelen** postada da kimlik denetimi yapılır (`dmarc_fail` vb.); yalnız Gönderilenler/Taslaklar'daki postalarda `warning` hep `null`'dır. Sınırlar: yalnız postadaki **en üstteki** `Authentication-Results` başlığına güvenilir (onu alıcı posta sunucusu ekler; gönderenin eklediği sahte başlık altta kalır ve okunmaz). Sağlayıcı bu başlığı hiç eklemiyorsa kimlik denetimi uyarısı üretilemez. `softfail`, `neutral`, `none` uyarı değildir. Marka denetimi küçük bir yerleşik listeyle ve kayıtlı alan adına (son iki etiket; `com.tr`, `co.uk` gibi eklerde üç) bakarak yapılır. Uyarı yoksa "güvenli" rozeti **göstermeyin**: uyarının olmaması postanın güvenli olduğunu kanıtlamaz.
 
 #### Takvim daveti (`calendar`, v0.2)
 ```json
@@ -617,13 +617,13 @@ Kural nesnesi (v0.2'de genişledi):
 - `match` içinde en az bir koşul olmalı; verilen koşulların hepsi tutmalıdır. `from_domain` alt alan adlarını da kapsar. `to` (v0.2): alıcı (Kime/Bilgi) adreslerinden birinde geçen metin.
 - `category` (isteğe bağlı) ve/veya `actions` (v0.2; isteğe bağlı: `archive` = arşivle, `mark_read` = okundu yap, `star` = yıldızla). İkisinden en az biri gerekir; yalnız eylemli kuralda `category` hiç gönderilmez.
 - Kurallar `position` sırasıyla değerlendirilir: **kategoriyi ilk eşleşen kural** verir; **eylemler eşleşen bütün kurallardan** toplanır.
-- Eylemler posta sunucusunda da uygulanır ve yalnız **kural oluşturulduktan sonra gelen** gelen kutusu postalarına kendiliğinden işler (ilk eşitlemede inen eski postalar kendiliğinden arşivlenmez). Var olan postalara uygulama, kullanıcı önizlemeyi onaylayınca `POST /api/rules` ile olur.
+- Eylemler posta sunucusunda da uygulanır ve yalnız Kumru çalışırken gelen kutusuna **yeni ulaşan** postalara kendiliğinden işler (ilk eşitlemede ve "daha eskileri getir" ile inen eski postalar kendiliğinden arşivlenmez). Var olan postalara uygulama, kullanıcı önizlemeyi onaylayınca `POST /api/rules` ile olur.
 - Düz dille kural (`POST /api/ai/rule`) yalnız kategori kuralı önerir ve onaylanınca aynı listeye düşer; arşivle/okundu/yıldız eylemlerini yalnız kullanıcı elle kurar.
 - Kural metinleri (`description`, koşullar) kullanıcı verisidir; arayüz `textContent` ile basmalıdır.
 
 - `GET /api/rules` → `{"rules": [{"id": 1, "description": "...", "created_at": 1796671690683, "position": 1, "enabled": true, "match": {...}, "category": "invoice", "actions": {"archive": true}}]}` (`position` sırasıyla; `actions` yalnız açık eylemleri içerir, yoksa alan hiç gelmez)
 - `POST /api/rules/preview` - İstek: `{"rule": {...}}` → `{"count": 2, "samples": [...]}` (§13'teki `preview` ile aynı biçim). Geçersiz kural `400 bad_rule`. Kural kaydedilmeden/değiştirilmeden önce "N postayı etkiler" önizlemesi için.
-- `POST /api/rules` - İstek: `{"description": "Sepetim faturaya", "rule": {...}, "apply_existing": true}` → `{"id": 1, "applied": 2, "undo_token": "..." | null}`. Kuralı listenin sonuna ekler. `apply_existing` (varsayılan `true`): var olan eşleşen postalara kategori atanır ve eylemler **gelen kutusundakilere** uygulanır; eylem uygulandıysa `undo_token` döner (taşıma/bayrak geri alınır). `false` ise yalnız bundan sonra gelenlere işler (`applied: 0`).
+- `POST /api/rules` - İstek: `{"description": "Sepetim faturaya", "rule": {...}, "apply_existing": true}` → `{"id": 1, "applied": 2, "undo_token": "..." | null}`. Kuralı listenin sonuna ekler. `apply_existing` (varsayılan `true`): var olan eşleşen postaların **tümüne** kategori atanır ve eylemler **gelen kutusundakilerin tümüne** uygulanır (1000'den çok olsa da); eylem uygulandıysa tek `undo_token` döner ve bütün eylemleri (okundu + yıldız + arşiv) birlikte geri alır. `false` ise yalnız bundan sonra gelenlere işler (`applied: 0`).
 - `PATCH /api/rules/:id` (v0.2) - İstek: `{"description"?, "rule"?, "enabled"?}` → `{"rule": <kural>}`. `enabled: false` kuralı silmeden kapatır. Değişiklik var olan postalara uygulanmaz.
 - `PUT /api/rules/order` (v0.2) - İstek: `{"ids": [3, 1, 2]}` (bütün kural kimlikleri, yeni sırayla) → `{"ok": true}`. Eksik/fazla kimlik `400`.
 - `DELETE /api/rules/:id` → `{"ok": true}` (daha önce atanmış kategoriler geri alınmaz)

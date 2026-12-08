@@ -12,6 +12,12 @@ function day(s) {
   return Number.isFinite(t) ? t : null;
 }
 
+/** Sayfa boyu: tam sayı, 1..max (kesirli değer aşağı yuvarlanır, 1'in altı 1 olur; sayı değilse varsayılan). */
+export function pageSize(v, def = 50, max = 200) {
+  const n = Number(v);
+  return Number.isFinite(n) && n !== 0 ? Math.min(Math.max(Math.trunc(n), 1), max) : def;
+}
+
 export function parseQuery(q) {
   const where = [], params = [], terms = [];
   const tokens = String(q || '').match(/(\w+:"[^"]*"|"[^"]*"|\S+)/g) || [];

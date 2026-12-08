@@ -89,7 +89,8 @@ function remember(app, prior) {
   return token;
 }
 
-export async function applyAction(app, body) {
+/** opts (yalnız sunucu içi; istek gövdesinden gelmez): silent = olay yayma, noUndo = geri alma jetonu üretme. */
+export async function applyAction(app, body, { silent = false, noUndo = false } = {}) {
   const { action } = body;
   if (!ACTIONS.includes(action)) throw new HttpError(400, 'bad_request', 'geçersiz action');
   let msgs = resolveMessages(app.db, body);
@@ -115,8 +116,8 @@ export async function applyAction(app, body) {
   const tids = [...new Set(msgs.map((m) => m.thread_id))];
   // Kullanıcı konuşmayı elden çıkardıysa "yanıt gelmedi" hatırlatması da kapanır.
   if (['archive', 'trash', 'spam'].includes(action)) for (const t of tids) app.db.prepare('UPDATE threads SET reminded_at = NULL WHERE id = ?').run(t);
-  if (!body.silent) app.emit('mail', { thread_ids: tids });
-  return { ok: true, affected: msgs.length, undo_token: remember(app, prior) };
+  if (!silent) app.emit('mail', { thread_ids: tids });
+  return { ok: true, affected: msgs.length, undo_token: noUndo ? null : remember(app, prior) };
 }
 
 /** Kategoriyi elle değiştirir (toplu); geri alınabilir. */
@@ -136,7 +137,7 @@ export async function muteThreads(app, { thread_ids, muted = true }) {
   for (const t of ids) app.db.prepare('UPDATE threads SET muted = ? WHERE id = ?').run(muted ? 1 : 0, t);
   let undo_token = null;
   if (muted && app.db.prepare(`SELECT 1 FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'inbox' AND m.thread_id IN (${ids.map(() => '?').join(',')})`).get(...ids)) {
-    undo_token = (await applyAction(app, { action: 'archive', thread_ids: ids, silent: true })).undo_token;
+    undo_token = (await applyAction(app, { action: 'archive', thread_ids: ids }, { silent: true })).undo_token;
   }
   app.emit('mail', { thread_ids: ids });
   return { ok: true, undo_token };
@@ -144,40 +145,49 @@ export async function muteThreads(app, { thread_ids, muted = true }) {
 
 /**
  * Gelen kutusuna yeni düşen posta: sessize alınmış konuşma arşivlenir, kullanıcı kurallarının eylemleri (arşivle/okundu/yıldız)
- * uygulanır, kalan "Önemli" okunmamış posta için bildirim olayı yayılır. Kurallar yalnız kuraldan SONRA gelen postaya uygulanır.
+ * uygulanır, kalan "Önemli" okunmamış posta için bildirim olayı yayılır.
+ * live: posta Kumru çalışırken yeni ulaştı. İlk eşitlemede ve "daha eskileri getir"de inen postalar live değildir: onlara eylem
+ * uygulanmaz, bildirim çıkmaz (eski postalar kendiliğinden arşivlenmesin). Postanın Date başlığına bakılmaz: gönderenin saati
+ * yanlış olabilir ve saniye altı duyarlık taşımaz.
  */
-export async function onNewInboxMessage(app, id, { notify = false } = {}) {
+export async function onNewInboxMessage(app, id, { live = false } = {}) {
   const db = app.db;
   const m = db.prepare('SELECT m.*, t.muted FROM messages m JOIN threads t ON t.id = m.thread_id WHERE m.id = ?').get(id);
   if (!m) return;
   // Karşı taraf yanıt verdi: bekleyen/dolmuş hatırlatma kapanır.
   if (!myEmails(db).has(m.from_email)) db.prepare('UPDATE threads SET reminded_at = NULL WHERE id = ?').run(m.thread_id);
+  if (!live) return;
   const view = { from_email: m.from_email, subject: m.subject, text: m.text, to: [...JSON.parse(m.to_json), ...JSON.parse(m.cc_json)] };
   const acts = {};
-  for (const r of userRules(db)) if (r.actions && m.date >= r.created_at && ruleMatches(r, view)) for (const [k, v] of Object.entries(r.actions)) if (v) acts[k] = true;
+  for (const r of userRules(db)) if (r.actions && ruleMatches(r, view)) for (const [k, v] of Object.entries(r.actions)) if (v) acts[k] = true;
   if (m.muted) acts.archive = true;
-  if (acts.mark_read && !m.seen) await applyAction(app, { action: 'read', message_ids: [id], silent: true });
-  if (acts.star && !m.flagged) await applyAction(app, { action: 'star', message_ids: [id], silent: true });
-  if (acts.archive) await applyAction(app, { action: 'archive', message_ids: [id], silent: true });
-  if (notify && !acts.archive && !acts.mark_read && !m.seen && !m.screen && m.category === 'important' && app.settings.get().notify) {
+  const quiet = { silent: true, noUndo: true };
+  if (acts.mark_read && !m.seen) await applyAction(app, { action: 'read', message_ids: [id] }, quiet);
+  if (acts.star && !m.flagged) await applyAction(app, { action: 'star', message_ids: [id] }, quiet);
+  if (acts.archive) await applyAction(app, { action: 'archive', message_ids: [id] }, quiet);
+  if (acts.mark_read || acts.star || acts.archive) app.emit('mail', { thread_ids: [m.thread_id] });
+  if (!acts.archive && !acts.mark_read && !m.seen && !m.screen && m.category === 'important' && app.settings.get().notify) {
     app.emit('new_mail', { message_id: id, thread_id: m.thread_id, account_id: m.account_id, from: { name: m.from_name, email: m.from_email }, subject: m.subject, snippet: m.snippet, date: m.date, category: m.category });
   }
 }
 
-/** Kuralın eylemlerini var olan (gelen kutusundaki) eşleşen postalara uygular; kullanıcı önizlemeyi onayladıktan sonra çağrılır. */
+/**
+ * Kuralı var olan eşleşen postalara uygular (kullanıcı önizlemeyi onayladıktan sonra): kategori hepsine, eylemler gelen kutusundakilere.
+ * Eşleşenlerin TÜMÜ işlenir (MAX_IDS'lik partilerle) ve işlemin tamamı (okundu + yıldız + arşiv) tek jetonla geri alınır.
+ */
 export async function applyRuleToExisting(app, rule, ids) {
   if (!ids.length) return null;
-  tx(app.db, () => { if (rule.category) for (const id of ids) app.db.prepare("UPDATE messages SET category = ?, category_source = 'user_rule' WHERE id = ?").run(rule.category, id); });
   const a = rule.actions || {};
-  let token = null;
-  // Eylemler yalnız gelen kutusundaki postalara: arşivlenmiş/gönderilmiş posta yeniden işlenmez.
-  const inbox = ids.filter((id) => app.db.prepare("SELECT 1 FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.id = ? AND f.role = 'inbox'").get(id)).slice(0, MAX_IDS);
-  if (inbox.length) {
-    if (a.mark_read) token = (await applyAction(app, { action: 'read', message_ids: inbox, silent: true })).undo_token;
-    if (a.star) token = (await applyAction(app, { action: 'star', message_ids: inbox, silent: true })).undo_token;
-    if (a.archive) token = (await applyAction(app, { action: 'archive', message_ids: inbox, silent: true })).undo_token;
+  const inbox = rowsFor(app.db, ids).filter((m) => m.role === 'inbox');
+  const prior = priorOf(inbox); // ilk eylemden ÖNCEKİ durum: geri alma hepsini birden eski haline getirir
+  tx(app.db, () => { if (rule.category) for (const id of ids) app.db.prepare("UPDATE messages SET category = ?, category_source = 'user_rule' WHERE id = ?").run(rule.category, id); });
+  const steps = [a.mark_read && 'read', a.star && 'star', a.archive && 'archive'].filter(Boolean);
+  if (!steps.length || !inbox.length) return null;
+  for (let i = 0; i < inbox.length; i += MAX_IDS) {
+    const message_ids = inbox.slice(i, i + MAX_IDS).map((m) => m.id);
+    for (const action of steps) await applyAction(app, { action, message_ids }, { silent: true, noUndo: true });
   }
-  return token;
+  return remember(app, prior);
 }
 
 // ---- yanıt gelmezse hatırlat ----

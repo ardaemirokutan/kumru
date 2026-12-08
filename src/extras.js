@@ -5,6 +5,7 @@ import { HttpError } from './http-error.js';
 import { parseListUnsubscribe } from './unsubscribe.js';
 import { applyAction, muteThreads, screenerDecide, MAX_IDS } from './mail.js';
 import { download } from './routes.js';
+import { pageSize } from './search.js';
 
 const int = (v, name) => { const n = Number(v); if (!Number.isSafeInteger(n)) throw new HttpError(400, 'bad_request', `${name} sayı olmalı`); return n; };
 const email = (v) => { const e = String(v || '').trim().toLowerCase(); if (!/^[^@\s]+@[^@\s]+$/.test(e)) throw new HttpError(400, 'bad_request', 'email gerekli'); return e; };
@@ -24,7 +25,9 @@ export function listSubscriptions(app) {
       COUNT(DISTINCT CASE WHEN f.role = 'inbox' THEN m.thread_id END) AS in_inbox, COUNT(DISTINCT CASE WHEN m.seen = 0 THEN COALESCE(m.msgid, m.id) END) AS unread
     FROM messages m JOIN folders f ON f.id = m.folder_id
     WHERE m.list_unsubscribe IS NOT NULL AND ${VISIBLE} AND COALESCE(f.role, '') NOT IN ('sent','drafts') GROUP BY m.from_email ORDER BY latest_date DESC LIMIT 500`).all().map((s) => {
-    const last = db.prepare('SELECT id, list_unsubscribe, list_unsubscribe_post FROM messages WHERE from_email = ? AND list_unsubscribe IS NOT NULL ORDER BY date DESC LIMIT 1').get(s.email);
+    // Çıkış hedefi de listeyle AYNI süzgeçten seçilir: spam/çöp/engelli postadaki (saldırganın yazabileceği) adres sunulmaz.
+    const last = db.prepare(`SELECT m.id, m.list_unsubscribe, m.list_unsubscribe_post FROM messages m JOIN folders f ON f.id = m.folder_id
+      WHERE m.from_email = ? AND m.list_unsubscribe IS NOT NULL AND ${VISIBLE} AND COALESCE(f.role, '') NOT IN ('sent','drafts') ORDER BY m.date DESC LIMIT 1`).get(s.email);
     const lu = parseListUnsubscribe(last.list_unsubscribe, last.list_unsubscribe_post ? 'List-Unsubscribe=One-Click' : '');
     const rule = rules.find((r) => r.category === 'newsletter' && String(r.match?.from || '').toLowerCase() === s.email);
     return { ...s, unsubscribe: lu ? { message_id: last.id, ...lu } : null, newsletter_rule_id: rule?.id ?? null };
@@ -60,7 +63,7 @@ export function listAttachments(app, { q, type, from, account_id, cursor, limit 
     const [d, i] = String(cursor).split(':').map(Number);
     if (Number.isFinite(d) && Number.isFinite(i)) { where.push('(m.date < ? OR (m.date = ? AND a.id < ?))'); params.push(d, d, i); }
   }
-  const lim = Math.min(Math.max(Number(limit) || 50, 1), 200);
+  const lim = pageSize(limit);
   // Tür süzgeci uzantı/MIME'dan hesaplanır; SQL'de değil burada süzülür, sayfa dolana dek taranır.
   const out = [];
   let last = null, more = false;

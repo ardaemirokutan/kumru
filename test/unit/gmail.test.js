@@ -198,6 +198,25 @@ test('hesap durumu: kimlik hatası, bağlantı yok, eşitleniyor, bağlı; kopun
   await app.close();
 });
 
+test('yeni postaya kural eylemi / sessize alma eşitlemeyi kilitlemez (eylem klasör kilidi bırakıldıktan sonra çalışır)', async () => {
+  const server = new FakeImapServer();
+  await server.deliver({ subject: 'Tartisma', messageId: '<t@example.net>' }, { threadId: 77n });
+  const { app, sync, rows, tid } = await setup(server);
+  await sync();
+  const guard = (p) => Promise.race([p, sleep(2000).then(() => { throw new Error('eşitleme kilitlendi'); })]);
+  app.db.prepare('INSERT INTO rules (description, rule, created_at, position) VALUES (?,?,?,1)').run('depo', JSON.stringify({ match: { from_domain: 'depo.example.com' }, actions: { archive: true, mark_read: true, star: true } }), Date.now() - 5000);
+  app.db.prepare('UPDATE threads SET muted = 1 WHERE id = ?').run(tid('Tartisma'));
+  await server.deliver({ subject: 'Bildirim', from: 'Depo <b@depo.example.com>', date: new Date() });
+  await server.deliver({ subject: 'Re: Tartisma', inReplyTo: '<t@example.net>', date: new Date() }, { threadId: 77n });
+  await guard(sync());
+  assert.deepEqual(rows("m.subject IN ('Bildirim', 'Re: Tartisma')").map((r) => r.role), ['archive', 'archive']);
+  assert.deepEqual(server.labelsOf('Bildirim'), []);
+  assert.deepEqual([...server.bySubject('Bildirim').flags].sort(), ['\\Flagged', '\\Seen']);
+  await guard(sync());
+  assert.equal(rows().length, 3);
+  await app.close();
+});
+
 // --- tembel ek ---
 const PDF = Buffer.alloc(6000, 'kumru-demo-pdf ');
 const big = () => {

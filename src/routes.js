@@ -7,6 +7,7 @@ import { applyAction, undo, snooze, screenerList, screenerDecide, setSenderImage
 import { queueSend, listOutbox, cancelOutbox, retryOutbox, saveDraft, listDrafts, saveUpload, composePrefill } from './outbox.js';
 import { CATEGORIES, ruleMatches, validateRule } from './classify.js';
 import { tx } from './db.js';
+import { pageSize } from './search.js';
 
 const int = (v, name) => { const n = Number(v); if (!Number.isSafeInteger(n)) throw new HttpError(400, 'bad_request', `${name} sayı olmalı`); return n; };
 
@@ -51,7 +52,7 @@ export const routes = [
   ['POST', '/api/folders/:id/older', async ({ app, params, json }) => {
     const f = app.db.prepare('SELECT * FROM folders WHERE id = ?').get(int(params.id, 'id'));
     if (!f) throw new HttpError(404, 'not_found', 'klasör yok');
-    const count = Math.min(Math.max(Number((await json()).count) || app.settings.get().sync_limit, 1), 2000);
+    const count = pageSize((await json()).count, app.settings.get().sync_limit, 2000);
     return { loaded: await app.backend(f.account_id).loadOlder(f, count) };
   }],
 

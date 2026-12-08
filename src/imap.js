@@ -298,7 +298,8 @@ export class ImapBackend {
     // Gmail "Tüm Postalar": her posta burada da durur. Başka klasörde yerel kopyası olan posta (X-GM-MSGID ile) burada tutulmaz.
     const allMail = gmail && folder.role === 'archive';
     const elsewhere = (gm) => !!gm && !!db.prepare('SELECT 1 FROM messages WHERE account_id = ? AND gm_msgid = ? AND folder_id <> ?').get(this.accountId, gm, folder.id);
-    let changed = false;
+    let changed = false, live = false;
+    const arrived = []; // gelen kutusuna yeni inen postalar; kural eylemleri kilit bırakıldıktan sonra çalışır
     await this.withBox(folder.path, async (c) => {
       const uv = String(c.mailbox.uidValidity);
       const localRows = () => db.prepare('SELECT id, uid, seen, flagged, answered, gm_msgid FROM messages WHERE folder_id = ? AND uid IS NOT NULL').all(folder.id);
@@ -336,13 +337,21 @@ export class ImapBackend {
         if (allMail && elsewhere(gm)) continue;
         fresh.push(u);
       }
-      if (await this.fetchInto(c, folder, fresh, gmail, { notify: !firstSync && folder.role === 'inbox' })) changed = true;
+      live = !firstSync;
+      if (await this.fetchInto(c, folder, fresh, gmail, arrived)) changed = true;
     });
+    await this.afterArrival(arrived, live);
     if (changed) app.emit('mail', {});
   }
 
   // Önce BODYSTRUCTURE + boyut; küçük postalar tümüyle, büyük ekli postalar ekleri atlanarak indirilir (ek istenince çekilir).
-  async fetchInto(c, folder, uids, gmail, { notify = false } = {}) {
+  // Yeni gelen kutusu postalarına kural eylemleri / sessize alma / bildirim. Klasör kilidi TUTULURKEN çağrılmaz:
+  // eylemler (bayrak, taşıma) aynı bağlantıda yeni kilit ister; iç içe kilit eşitlemeyi sonsuza dek bekletir.
+  async afterArrival(ids, live) {
+    for (const id of ids) await onNewInboxMessage(this.app, id, { live }).catch((e) => this.app.log(`yeni posta kuralları uygulanamadı: ${e.code || e.message}`));
+  }
+
+  async fetchInto(c, folder, uids, gmail, arrived = []) {
     const { app } = this;
     const threshold = app.settings.get().attachment_lazy_bytes;
     for (let i = 0; i < uids.length; i += 20) {
@@ -371,7 +380,7 @@ export class ImapBackend {
         const before = app.db.prepare('SELECT MAX(id) n FROM messages').get().n || 0;
         const id = await ingest(app, { accountId: this.accountId, folderId: folder.id, uid: m.uid, raw, flags: m.flags || new Set(), gmThrid: m.threadId ? String(m.threadId) : null,
           gmMsgid: gmail && m.emailId ? String(m.emailId) : null, lazy: !!isLazy });
-        if (id > before && folder.role === 'inbox') await onNewInboxMessage(app, id, { notify }).catch((e) => app.log(`yeni posta kuralları uygulanamadı: ${e.code || e.message}`));
+        if (id > before && folder.role === 'inbox') arrived.push(id);
       }
     }
     return uids.length > 0;
@@ -399,13 +408,15 @@ export class ImapBackend {
     const min = db.prepare('SELECT MIN(uid) u FROM messages WHERE folder_id = ? AND uid IS NOT NULL').get(folder.id).u;
     if (!min || min <= 1) return 0;
     const gmail = this.isGmail();
+    const arrived = [];
     const n = await this.withBox(folder.path, async (c) => {
       const older = [];
       for await (const m of c.fetch(`1:${min - 1}`, { uid: true }, { uid: true })) older.push(m.uid);
       const take = older.sort((a, b) => a - b).slice(-count);
-      await this.fetchInto(c, folder, take, gmail);
+      await this.fetchInto(c, folder, take, gmail, arrived);
       return take.length;
     });
+    await this.afterArrival(arrived, false);
     if (n) this.app.emit('mail', {});
     return n;
   }

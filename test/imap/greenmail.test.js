@@ -170,6 +170,20 @@ test('tembel ek: büyük ek gerçek IMAP sunucusunda parça parça alınır, ist
   app.settings.patch({ attachment_lazy_bytes: 1048576 });
 });
 
+test('kural eylemi yeni postada eşitlemeyi kilitlemez: posta arşivlenir + okunur, sonraki eşitleme tamamlanır', async () => {
+  const rule = await s.post('/api/rules', { description: 'depo', rule: { match: { subject_contains: 'Kuralla' }, actions: { archive: true, mark_read: true } }, apply_existing: false });
+  assert.equal(rule.status, 200, rule.text);
+  await deliver('Kuralla gelen', 'bu posta kendiliğinden arşivlenmeli');
+  await until('kuralın yeni postaya uygulanması', () => { const m = local('Kuralla gelen'); return m && m.role === 'archive' && m.seen === 1; }, 40000);
+  assert.deepEqual((await serverBox('Archive')).filter((x) => x.subject === 'Kuralla gelen').map((x) => x.flags), [['\\Seen']]);
+  assert.ok(!(await serverBox('INBOX')).some((x) => x.subject === 'Kuralla gelen'));
+  const id = app.db.prepare('SELECT id FROM accounts').get().id;
+  await Promise.race([app.backend(id).syncAll(), sleep(15000).then(() => { throw new Error('eşitleme kilitlendi'); })]);
+  await deliver('Kuraldan sonra', 'bağlantı hâlâ çalışıyor');
+  await until('sonraki postanın gelmesi', () => local('Kuraldan sonra'), 40000);
+  assert.equal((await s.req('DELETE', `/api/rules/${rule.json.id}`)).status, 200);
+});
+
 test('hesap durumu API\'de görünür', async () => {
   const a = (await s.get('/api/accounts')).json.accounts[0];
   assert.equal(a.status.state, 'connected');

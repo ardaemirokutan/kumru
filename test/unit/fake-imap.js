@@ -85,9 +85,14 @@ class FakeClient extends EventEmitter {
   async getMailboxLock(path) {
     if (!this.usable) throw Object.assign(new Error('Connection not available'), { code: 'NoConnection' });
     const b = this.s.box(path);
+    // imapflow gibi: kilit sıralıdır; önceki kilit bırakılmadan ikincisi verilmez (iç içe istek sonsuza dek bekler).
+    const prev = this.lockTail || Promise.resolve();
+    let release;
+    this.lockTail = new Promise((r) => { release = r; });
+    await prev;
     this.selectedLabel = b.label;
     this.mailbox = { path, uidValidity: 7n, exists: this.s.list(path).length };
-    return { release() {} };
+    return { release };
   }
   row(m, query) {
     const path = this.mailbox.path, uid = m.uids.get(path);

@@ -42,8 +42,10 @@ export function parseAuthResults(header, fromDomain = null) {
 }
 
 /** -> null ya da {level: 'danger' | 'warning', reasons: [...], claimed?: 'paypal'}. m: {auth_results, from_name, from_email} */
+// mine: From, kullanıcının kendi adresi. Gelen postada bu bir güvence DEĞİLDİR (herkes From'a o adresi yazabilir): kimlik doğrulama
+// sonucu yine değerlendirilir; yalnız ad/marka çelişkisi denetimi atlanır (kullanıcı kendi görünen adını seçer).
 export function senderWarning(m, { mine = false } = {}) {
-  if (mine || !m.from_email) return null;
+  if (!m.from_email) return null;
   const reasons = [];
   const domain = m.from_email.split('@')[1] || '';
   const a = parseAuthResults(m.auth_results, domain);
@@ -53,7 +55,7 @@ export function senderWarning(m, { mine = false } = {}) {
     if (a.spf === 'fail' && a.dkim !== 'pass') reasons.push('spf_fail');
     if (a.dkim === 'fail' && a.spf !== 'pass') reasons.push('dkim_fail');
   }
-  const name = String(m.from_name || '').trim();
+  const name = mine ? '' : String(m.from_name || '').trim();
   // Görünen adda başka alan adından bir e-posta adresi: "destek@banka.example" <x@baska.example>
   const inName = /[^\s<>"'()]+@([a-z0-9.-]+\.[a-z]{2,})/i.exec(name);
   if (inName && !sameSite(inName[1].toLowerCase(), domain)) reasons.push('name_address_mismatch');

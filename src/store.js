@@ -5,7 +5,7 @@ import { tx } from './db.js';
 import { classify, ruleMatches } from './classify.js';
 import { analyzeHtml, renderHtml, htmlToText } from './html.js';
 import { parseListUnsubscribe } from './unsubscribe.js';
-import { parseQuery } from './search.js';
+import { parseQuery, pageSize } from './search.js';
 import { detectCode } from './otp.js';
 import { senderWarning } from './authcheck.js';
 import { parseIcs } from './ics.js';
@@ -173,7 +173,7 @@ export function listThreads(app, { box = 'inbox', folder_id, account_id, tab, q,
     const [k, i] = String(cursor).split(':').map(Number);
     if (Number.isFinite(k) && Number.isFinite(i)) { having = 'HAVING sort_key < ? OR (sort_key = ? AND tid < ?)'; hp.push(k, k, i); }
   }
-  const lim = Math.min(Math.max(Number(limit) || 50, 1), 200);
+  const lim = pageSize(limit);
   const rows = db.prepare(`SELECT m.thread_id AS tid, MAX(COALESCE(m.woke_at, m.date), COALESCE((SELECT reminded_at FROM threads t WHERE t.id = m.thread_id), 0)) AS sort_key
     FROM messages m JOIN folders f ON f.id = m.folder_id WHERE ${where.join(' AND ')}
     GROUP BY m.thread_id ${having} ORDER BY sort_key DESC, tid DESC LIMIT ?`).all(...params, ...hp, lim + 1);
@@ -318,7 +318,7 @@ export function suggestContacts(db, q, limit) {
   const fold = (x) => String(x || '').toLocaleLowerCase('tr').replace(/ı/g, 'i'); // "SIRKET" de "sirket" de eşleşsin
   const needle = fold(q);
   return [...found.values()].filter((c) => !needle || fold(`${c.name} ${c.email}`).includes(needle))
-    .sort((a, b) => b.written - a.written || b.score - a.score || b.date - a.date).slice(0, Math.min(Math.max(Number(limit) || 8, 1), 20)).map(({ name, email }) => ({ name, email }));
+    .sort((a, b) => b.written - a.written || b.score - a.score || b.date - a.date).slice(0, pageSize(limit, 8, 20)).map(({ name, email }) => ({ name, email }));
 }
 
 export function messageRefs(db, messageId) {
