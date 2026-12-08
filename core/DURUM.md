@@ -1,5 +1,36 @@
 # Rust motoru: durum (devralan için)
 
+## AŞAMA 2 (görev `kumru-rust-2`, 2026-12-08) — her commit'te güncellenir
+Öncelik sırası görevdeki 7 madde. Durum:
+- [x] 1. Çalışma alanı: `kumru-mail` üye, tek `Cargo.lock`.
+- [x] Codex incelemesi (6 bulgu, hepsi `kumru-mail`, hepsi gerçek): önce kırmızı test (`kumru-mail/tests/review.rs`), sonra düzeltme.
+- [x] 2. Hesaplar + eşitleme (`backend.rs`, `mail.rs`, `accounts.rs`, `extras.rs`): GreenMail'de uçtan uca yeşil.
+- [x] 3. Gönderim (`outbox.rs` + `mime.rs`): gerçek SMTP, kısmi ret, Gönderilenler (Gmail'de APPEND yok), kapanışta bekleme.
+- [x] 4. Kabul: `core/greenmail-test.sh` (HTTP API üzerinden 12 senaryo) ve `node core/tools/cross.mjs` (Node->Rust->Node, Rust->Node->Rust) yeşil.
+- [ ] 5. OAuth akışları + XOAUTH2 (şu an: OAuth hesabı `reauth_required` durumuna düşer; `start` uçları 501).
+- [ ] 6. Gerçek AI sağlayıcıları (501).
+- [ ] 7. Görsel vekili indirme, tek tık abonelikten çıkma (501).
+
+### Aşama 2 kararları
+- Kilit kuralı: veritabanı kilidi (std Mutex) hiçbir `await` boyunca tutulmaz (derleyici zorlar: koruyucu `Send` değil). Hesap başına
+  eylem/eşitleme bağlantısı tokio kilidi arkasında; eylem, sunucu komutu + yerel yazım bitene dek bu kilidi tutar. Kural eylemleri
+  (`on_new_inbox_message`) eşitleme bağlantı kilidini BIRAKTIKTAN sonra çalışır (Node'daki kilitlenme hatasının karşılığı; testte).
+- Hesap başına 2 bağlantı: eylem/eşitleme + IDLE gözcüsü (`kumru_mail::Watcher`). Gözcü klasörü seçtikten sonra `Connected` bildirir.
+- Giden posta her zaman yedi bit (RFC 2047 + quoted-printable + base64): SMTPUTF8/8BITMIME gerekmez.
+- CONDSTORE kullanılmıyor: şemada `highest_modseq` sütunu yok (şema Node ile birebir kalmalı); her eşitleme `UID FETCH min:* (UID FLAGS)`.
+- UIDPLUS'sız sunucuda kutuda başka `\\Deleted` posta varsa taşıma/kalıcı silme kutuya dokunmadan hata verir (500); kullanıcıya özel ileti yok.
+- Demo yolu değişmedi (arka uç yok, her şey yerel); aynı eşzamansız işlevler arka uç `None` iken yalnız yerel çalışır.
+
+### Node ile bilinen davranış farkları
+- Node hesap başına tek IMAP bağlantısı kullanır; burada iki (README kumru-mail).
+- GreenMail bayrak değişikliğini IDLE sürerken değil yalnız IDLE yenilenirken (DONE yanıtıyla) bildiriyor; Node testi bunu
+  `autoIdleDelay` zamanlamasıyla yakalıyor. Burada DONE ile gelen bildirim değişiklik sayılıyor ve testte IDLE 3 sn'de yenileniyor
+  (`AppOptions.idle_ms`); gerçek sunucular (Dovecot, Gmail) anında bildirir. Varsayılan 9 dk.
+- IMAP eylemi başarısız olursa 500 `internal` döner (Node'da da yakalanmamış istisna 500'dür); ayrıntı günlüğe yazılır (şifre yok).
+- Gönderim hatasında kuyruk kaydının `error` metni Türkçe sınıf iletisi + sunucu yanıtıdır (Node'da nodemailer'ın İngilizce iletisi).
+- `tick` aynı anda tek gönderim turu yürütür (tokio kilidi); Node'daki `ticking` ile aynı anlam.
+
+
 Görev: `kumru-rust-1b`, aşama 1 (iskelet + demo kipinde tam sözleşme). Bu dosya her commit'te güncellenir.
 Komutlar, mimari, kapsam tablosu, aşama 2/3 notları: `core/README.md`.
 
