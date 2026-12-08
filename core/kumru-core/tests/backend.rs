@@ -56,6 +56,9 @@ async fn server(m: Shared) -> Fake {
         if c == "CAPABILITY" {
             return vec![format!("* CAPABILITY IMAP4rev1 IDLE UIDPLUS MOVE AUTH=XOAUTH2{gm_caps}"), ok(tag, "tamam")];
         }
+        if c == "IDLE" {
+            return vec![]; // DONE'a dek sessiz
+        }
         if c.starts_with("LOGIN") {
             return vec![if st.login_ok { ok(tag, "giris") } else { format!("{tag} NO [AUTHENTICATIONFAILED] gecersiz kimlik") }];
         }
@@ -181,4 +184,33 @@ async fn parti_hatasinda_onceki_partilerin_varis_islemleri_calisir() {
     let s = seen_of(&app);
     assert_eq!(s.len(), 26);
     assert!(s[1..].iter().all(|(_, seen)| *seen == 1), "{s:?}");
+}
+
+fn count(srv: &Fake, prefix: &str) -> usize {
+    srv.commands().iter().filter(|c| c.starts_with(prefix)).count()
+}
+fn looping_app(poll_ms: u64, retry_ms: u64, fetch: Option<kumru_core::http::Fetch>) -> Arc<App> {
+    App::create(AppOptions { quiet: true, poll_ms: Some(poll_ms), retry_ms: Some(retry_ms), fetch, ..Default::default() }).unwrap()
+}
+
+// P2: kimlik hatasından sonra yeniden deneme beklenirken yoklama zamanlayıcısı sunucuya ayrıca gitmemeli; toparlanınca sürmeli.
+#[tokio::test]
+async fn kimlik_hatasinda_yoklama_durur_toparlaninca_surer() {
+    let m = mbox(vec![("INBOX", "\\HasNoChildren", vec![1])]);
+    m.lock().unwrap().login_ok = false;
+    let srv = server(m.clone()).await;
+    let app = looping_app(100, 600, None);
+    let id = add_account(&app, srv.port, "password", "custom");
+    let b = app.backend(id).unwrap();
+    b.start(&app);
+    tokio::time::sleep(std::time::Duration::from_millis(1400)).await;
+    let logins = count(&srv, "LOGIN");
+    assert!(logins <= 3, "1,4 sn'de yalnız yeniden denemeler (0, 0,6, 1,2 sn) gitmeli; giden: {logins}");
+    // Toparlanınca yoklama sürer.
+    m.lock().unwrap().login_ok = true;
+    tokio::time::sleep(std::time::Duration::from_millis(900)).await;
+    let polls = count(&srv, "UID FETCH 1:* (UID FLAGS)");
+    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+    assert!(count(&srv, "UID FETCH 1:* (UID FLAGS)") > polls, "bağlantı kurulduktan sonra yoklama sürmeli");
+    b.stop().await;
 }

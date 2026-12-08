@@ -290,7 +290,10 @@ impl Backend {
                 Ev::Watch(None) => watcher = None,
                 Ev::Poll => {
                     next_poll = Instant::now() + poll;
-                    todo = Some(None);
+                    // Yeniden deneme beklenirken (ör. kimlik hatasında 15 dk) yoklama sunucuya gitmez; toparlanınca sürer.
+                    if retry_at.is_none() {
+                        todo = Some(None);
+                    }
                 }
                 Ev::Retry => {
                     retry_at = None;
