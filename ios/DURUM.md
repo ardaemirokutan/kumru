@@ -4,7 +4,13 @@ Oturum kesilirse buradan devam edilir. Dal: `ios-kabuk` (yalnız bu dala itilir;
 
 ## Tur 2: gerçek motor (kumru-core, demo kipi)
 
-- **CI denemesi (bu tur):** 10 / 12 (itildi, sonuç bekleniyor)
+- **CI denemesi (bu tur):** 11 / 12 (temiz sürüm itildi, sonuç bekleniyor)
+- **KLAVYE ÇÖKMESİ ÇÖZÜLDÜ (deneme 10, https://github.com/ardaemirokutan/kumru/actions/runs/48176019251, 0de3829,
+  YEŞİL, 13/13):** kök neden web görünümünün SwiftUI içinde barındırılmasıydı. SwiftUI kaldırılınca (UIKit sahne
+  temsilcisi, `AppDelegate.swift`) klavye açıkken Konu alanına, liste satırına ve posta gövdesine dokunuş çökmedi;
+  `delaysContentTouches` anahtarı olmadan da geçti (o ölçüm gereksiz çıktı, silindi). Görüntü `4-yazma-klavye.png`:
+  pencere klavyenin üstünde, yazılan metin gövdede görünüyor. Mekanizma Apple kodunda; gerçek cihazda bilinmiyor.
+- **Deneme 11:** tanı sınıfı ve anahtarları silindi; README güncellendi. Beklenen: 8 demo + 1 gerçek kip sınaması yeşil.
 - **KANITLANANLAR (deneme 9, https://github.com/ardaemirokutan/kumru/actions/runs/48166071520, a0c4dc4; ilk koşuda
   koşucu atanmadı, yeniden başlatıldı):** tam motor (kumru-mail, rustls + **ring 0.17.14**) macOS'ta sınandı ve
   `aarch64-apple-ios-sim` + `aarch64-apple-ios` için derlendi (2 dk 37 sn + 2 dk 22 sn), uygulamaya bağlandı;

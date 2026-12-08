@@ -1,7 +1,10 @@
 import UIKit
 import WebKit
 
-// Yaşam döngüsü UIKit ile (sahne temsilcisi): tek pencere, kökü WebViewController. SwiftUI kullanılmıyor.
+// Yaşam döngüsü UIKit ile (sahne temsilcisi): tek pencere, kökü WebViewController.
+// SwiftUI bilerek kullanılmıyor: web görünümü SwiftUI içinde barındırılınca, klavye açıkken odağı değiştiren her
+// dokunuş (başka metin alanı, liste satırı) uygulamayı UIKit'in dokunuş dağıtımında çökertiyordu
+// (-[UIGestureRecognizer _delayTouchesForEvent:inPhase:], nil nesne; iOS 26.5 simülatörü, ios/DURUM.md tur 2).
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -59,17 +62,5 @@ final class WebViewController: UIViewController {
             webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             webView.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
         ])
-
-        // GEÇİCİ TANI (tur 2 deneme 10): web içeriğindeki kaydırma görünümlerinde dokunuş geciktirmeyi kapat.
-        if ProcessInfo.processInfo.arguments.contains("-kumruTaniGecikmesiz") {
-            Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in
-                guard let self else { return }
-                var stack: [UIView] = [self.webView]
-                while let v = stack.popLast() {
-                    (v as? UIScrollView)?.delaysContentTouches = false
-                    stack.append(contentsOf: v.subviews)
-                }
-            }
-        }
     }
 }

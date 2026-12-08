@@ -3,15 +3,16 @@
 iPhone uygulaması: Rust motoru (`core/kumru-core`) statik kitaplık olarak uygulamaya gömülür, uygulama açılınca
 motoru 127.0.0.1'de başlatır ve tam ekran WKWebView'u ona açar. Arayüz masaüstüyle aynı `web/` dosyalarıdır.
 
-Bugünkü durum: motor **demo kipinde** (uydurma posta kutusu, bellekte) simülatörde uçtan uca çalışıyor. Gerçek posta
-bağlantısı motorun aşama 2'sine bağlı; o gelince yalnız demo bayrağı kalkar. Hiçbir gerçek cihazda denenmedi,
+Bugünkü durum: tam motor (posta katmanı `kumru-mail`, rustls + ring dahil) iOS için derleniyor; simülatörde **demo
+kipinde** (uydurma posta kutusu, bellekte) uçtan uca sınanıyor, **gerçek kipte** (Release, demo yok) ilk açılış ve hesap
+sihirbazı sınanıyor. Gerçek bir posta hesabına bağlanma iOS'ta denenmedi. Hiçbir gerçek cihazda çalıştırılmadı,
 TestFlight'a hiçbir şey yüklenmedi.
 
 ## Mimari
 
 ```
 Kumru.app
-├─ Swift kabuğu (ios/Kumru)         SwiftUI yaşam döngüsü + tam ekran WKWebView
+├─ Swift kabuğu (ios/Kumru)         UIKit yaşam döngüsü + tam ekran WKWebView
 ├─ libkumru_ffi.a (ios/kumru-ffi)   C arayüzü (include/kumru.h) + kumru-core + gömülü SQLite
 └─ web/                             depo kökündeki web/ klasörünün kopyası (derlemede alınır)
 ```
@@ -50,6 +51,18 @@ Açılışta `Shell.swift`:
 `Info.plist`: görünen ad "Kumru", ATS istisnası yalnız `NSAllowsLocalNetworking` (keyfi yüklemelere izin yok), yalnız
 iPhone. Paket kimliği `dev.ardaemiro.kumru` (`project.yml`). Simge derlemede `web/icons/kumru-maskable-512.png`
 dosyasından üretilir. Telemetri, çökme raporu, üçüncü taraf SDK yok.
+
+Yaşam döngüsü ve klavye (`AppDelegate.swift`): UIKit sahne temsilcisi, tek pencere, kökü `WebViewController`.
+
+- Web görünümü ekranı kaplar; klavye açılınca alt kenarı klavyenin üstüne çekilir (`keyboardLayoutGuide`), sayfa
+  (100dvh) küçülür, odaklanan alan ve alt çubuklar görünür kalır. Görünüm küçülmezken WKWebView sayfayı yukarı
+  kaydırıyor, yazma penceresinin üstü ekrandan çıkıyordu.
+- **SwiftUI bilerek kullanılmıyor.** Web görünümü SwiftUI içinde barındırılırken, klavye açıkken odağı değiştiren her
+  dokunuş (başka metin alanı, liste satırı) uygulamayı çökertiyordu: SIGABRT, `-[UIGestureRecognizer
+  _delayTouchesForEvent:inPhase:]` içinde nil nesne (iOS 26.5 simülatörü; 10 çökme raporu, hepsi aynı yığın).
+  Tek değişkenli ölçümlerle elenenler: kabuğun görünüm ayarları, klavye dili, dokunuş türü, küçültme yöntemi.
+  SwiftUI kaldırılınca aynı dokunuşlar (Konu alanı, liste satırı, posta gövdesi) çökmedi. Gerçek cihazda bu çökmenin
+  olup olmadığı bilinmiyor; mekanizma (hangi tanıyıcının dokunuşu geciktirdiği) Apple kodunun içinde, doğrulanmadı.
 
 ## SQLite ve FTS5
 
@@ -99,7 +112,7 @@ open ios/Kumru.xcodeproj
 
 Mac'siz (Linux, Docker) yalnız sarmalayıcı sınanabilir: `ios/kumru-ffi` içinde `cargo test --locked`.
 
-`kumru-ffi/Cargo.lock`, `core/Cargo.lock`'un kopyasından üretildi (aynı sürümler). `kumru-core`'un bağımlılıkları
+`kumru-ffi/Cargo.lock`, `core/Cargo.lock`'un kopyasıdır (aynı sürümler; ring 0.17.14, rustls 0.23.48 dahil). `kumru-core`'un bağımlılıkları
 değişince yenilenmeli; yoksa `--locked` derleme durur.
 
 ## Doğrulananlar (simülatör, demo kipi)
@@ -109,17 +122,19 @@ Son çalışma, sürümler ve deneme sayısı: `ios/DURUM.md`. XCUITest'in doğr
 | Sınama | Doğrulanan |
 |---|---|
 | `test1GelenKutusuKonusmaOzet` | Demo gelen kutusu ("Kapadokya gezisi planı" dahil); konuşma açılır, gövde ve "Özetle" görünür; özet kartı gelir |
-| `test2YazmaPenceresi` | "Yeni posta" penceresi, klavyeyle yazı |
+| `test2YazmaPenceresi` | "Yeni posta": klavye açıkken başlık ve Gönder ekranda ve klavyenin üstünde; gövdeye dokunup (odak değişir) yazılan metin gövdede, gövde ekranda |
 | `test3Arama` | Arama motorda çalışır (FTS5): ilgisiz konuşma listeden çıkar |
 | `test4AyarlarGorunumStili` | Ayarlar > Görünüm > stil seçimi (Sade / Canlı / Keskin) |
 | `test5KoduKopyala` | "Kodu kopyala" düğmesi "Kopyalandı" der (pano yazımı WKWebView'da çalışıyor) |
 | `test6EkIndirme` | Eke dokununca dosya iner ve paylaşım sayfası açılır |
-| `test7DisBaglantiSafaride` | Postadaki dış bağlantı Safari'yi öne getirir; Kumru aynı konuşmada kalır |
+| `test7DisBaglantiSafaride` | Postadaki dış bağlantı Safari'yi öne getirir; Safari kapatılıp Kumru öne alınınca aynı konuşma duruyor |
+| `KumruGercekKipUITests` (Release) | Demo yok: boş veri klasörüyle ilk açılışta hesap sihirbazı ve sağlayıcı listesi; demo postası yok; `Application Support/Kumru` içinde veritabanı dosyası |
 | `test8ArkaPlandanDonus` | Arka planda motor durdurulur (sınama bayrağı); öne gelince kabuk motoru yeniden başlatır, arayüz yeniden yüklenir |
 
 Ayrıca görülenler: güvenli alan (içerik saat/çentik altına girmiyor), giriş akışı (anahtar -> `HttpOnly;
 SameSite=Strict` çerez) WKWebView'da çalışıyor, düz `http://127.0.0.1` yalnız `NSAllowsLocalNetworking` ile
-yükleniyor, `aarch64-apple-ios` (gerçek cihaz) için kitaplık ve uygulama imzasız **derleniyor**.
+yükleniyor, `aarch64-apple-ios` (gerçek cihaz) için kitaplık ve uygulama (Release) imzasız **derleniyor**.
+ring ve rustls iki iOS hedefinde de derleniyor (hedef başına yaklaşık 2,5 dk).
 
 Arama alanında yakınlaştırma: ilk turda (eski arayüz) arama kutusuna odaklanınca iOS sayfayı büyütüp yana
 kaydırıyordu (alan yazısı 16 px'ten küçüktü) ve kabuk yakınlaştırmayı kapatıyordu. Yeni arayüzde (`web/css/app.css`:
@@ -132,8 +147,8 @@ engeli kaldırıldı, iki parmakla büyütme yeniden çalışır. `web/` dosyala
   motor ölmüşse) demo kutusu baştan kurulur: demo içinde yapılan her değişiklik (okundu, arşiv, taslak) sıfırlanır ve
   oturum çerezi geçersiz kalır (kabuk yeni anahtarla girer). Arayüzün yerel depolaması (stil, tema) korunur.
 - **Gerçek kip:** veritabanı `Application Support/Kumru/kumru.db` dosyasındadır ve anahtar dosyası kalıcıdır; yeniden
-  başlatmada posta durumu ve oturum çerezi korunur. Bu yol `kumru-core`'un kendi sınamalarında var; **iOS'ta
-  çalıştırılmadı** (Release yapılandırması simülatörde denenmedi).
+  başlatmada posta durumu ve oturum çerezi korunur. Simülatörde Release derlemesinin açıldığı ve veritabanı dosyasının
+  oluştuğu görüldü; yeniden başlatmada korunma `kumru-core`'un kendi sınamalarında var, iOS'ta ayrıca sınanmadı.
 - Yeniden başlatma arayüzü baştan yükler: yazılmakta olan, henüz taslak olarak kaydedilmemiş metin kaybolabilir.
 
 ## Doğrulanmayanlar
@@ -141,15 +156,13 @@ engeli kaldırıldı, iki parmakla büyütme yeniden çalışır. `web/` dosyala
 - **Gerçek cihaz**, imzalama, TestFlight, App Store: hiçbiri yapılmadı.
 - **Gerçek arka plan davranışı.** Simülatör uygulamayı gerçek cihaz gibi askıya almaz; yalnız kurtarma yolu, motor
   elle durdurularak sınandı.
-- **Gerçek kip (Release).** Bugün hesap ekleme motor tarafında 501 döner (aşama 2); Release derlemesi boş kutu ve
-  hesap sihirbazıyla açılır.
+- **Gerçek posta hesabı.** Gerçek kipte yalnız ilk açılış ve sihirbazın ilk adımı sınandı. Hesap ekleme, IMAP
+  eşitleme, gönderme ve TLS bağlantısı iOS'ta hiç çalıştırılmadı (ring derleniyor; çalışırken sınanmadı).
 - **Blob ile indirme** (sunucudaki büyük ekler: arayüz belleğe alıp `blob:` bağlantısıyla kaydettirir) ve `.eml`
   indirme: kod yolu var, sınanmadı.
 - **SSE (canlı güncelleme)** WKWebView'da ayrıca sınanmadı; arayüzde bağlantı hatası görülmedi.
 - **Panonun içeriği.** Sınama düğmenin "Kopyalandı" demesine bakar; panodaki metni okumaz.
 - **iPad, yatay kullanım, koyu tema, VoiceOver, Dinamik Yazı.** Bakılmadı.
-- **TLS sandığının iOS derlemesi.** `kumru-core` bugün dışarı bağlanmıyor. Aşama 2 `kumru-mail` (rustls) bağlanınca
-  ring / aws-lc gibi C/assembly derleyen sandıklar bu hatta ilk kez derlenecek.
 - **Simge.** 512 px logodan büyütülüyor; mağaza için 1024 px özgün dışa aktarım daha doğru olur.
 
 ## Bildirimler (yalnız araştırma; uygulanmadı)
