@@ -54,7 +54,7 @@ if (args['set-password']) {
 }
 
 // Demo bellekte çalıştığı için --set-password kalıcı olmaz; barındırılan demo parolasını ortamdan alır.
-if (args.demo && process.env.KUMRU_DEMO_PASSWORD) app.settings.setPasswordHash(hashPassword(process.env.KUMRU_DEMO_PASSWORD));
+if (args.demo && process.env.KUMRU_DEMO_PASSWORD) app.settings.setPasswordHash(hashPassword(process.env.KUMRU_DEMO_PASSWORD), { revoke: false });
 
 if (!isLoopbackHost(args.host) && !app.settings.passwordHash()) {
   console.error('Güvenlik: 127.0.0.1 dışında dinlemek için önce parola belirleyin: kumru --set-password');

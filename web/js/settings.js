@@ -218,7 +218,8 @@ const PANES = {
     h('p', {}, t('about.privacy')),
     h('div', { class: 'inline' },
       h('button', { type: 'button', class: 'btn', onclick: () => cmd.openHelp() }, icon('keyboard', 18), t('help.title')),
-      h('button', { type: 'button', class: 'btn', onclick: async () => { try { await post('/api/logout'); } catch { /* yine de çık */ } location.reload(); } }, icon('logout', 18), t('logout')))),
+      h('button', { type: 'button', class: 'btn', onclick: async () => { try { await post('/api/logout'); } catch { /* yine de çık */ } location.reload(); } }, icon('logout', 18), t('logout'))),
+    h('p', { class: 'note' }, icon('info', 16), t('logout.h'))),
 };
 
 // ---- sihirbaz ----

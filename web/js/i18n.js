@@ -20,7 +20,7 @@ export const D = {
   'undo': ['Geri al', 'Undo'], 'undo.last': ['Son işlemi geri al', 'Undo last action'], 'undo.done': ['Geri alındı', 'Undone'], 'undo.none': ['Geri alınacak işlem yok', 'Nothing to undo'], 'undo.expired': ['Bu işlem artık geri alınamıyor', 'This action can no longer be undone'],
   'me': ['Ben', 'Me'], 'and': ['ve', 'and'], 'demo': ['Demo', 'Demo'], 'unread': ['Okunmamış', 'Unread'], 'n.unread': ['{n} okunmamış', '{n} unread'], 'nosubject': ['(konu yok)', '(no subject)'],
   'skip': ['Posta listesine geç', 'Skip to mail list'], 'nav': ['Klasörler', 'Folders'], 'list': ['Posta listesi', 'Mail list'], 'reader': ['Konuşma', 'Conversation'], 'tabs': ['Gelen kutusu sekmeleri', 'Inbox tabs'],
-  'folders': ['Klasörler', 'Folders'], 'accounts': ['Hesaplar', 'Accounts'], 'accounts.all': ['Tüm hesaplar', 'All accounts'], 'settings': ['Ayarlar', 'Settings'], 'logout': ['Oturumu kapat', 'Sign out'], 'goto': ['Git:', 'Go to'],
+  'folders': ['Klasörler', 'Folders'], 'accounts': ['Hesaplar', 'Accounts'], 'accounts.all': ['Tüm hesaplar', 'All accounts'], 'settings': ['Ayarlar', 'Settings'], 'logout': ['Oturumu kapat', 'Sign out'], 'logout.h': ['Oturumu kapatınca tüm cihazlardan çıkış yapılır.', 'Signing out signs you out on all devices.'], 'goto': ['Git:', 'Go to'],
   'attachments': ['Ekler', 'Attachments'], 'compose': ['Yeni posta', 'New mail'], 'send': ['Gönder', 'Send'], 'search': ['Ara', 'Search'],
   // kutular ve sekmeler
   'box.inbox': ['Gelen Kutusu', 'Inbox'], 'box.screener': ['Onay bekleyenler', 'Screener'], 'box.starred': ['Yıldızlı', 'Starred'], 'box.snoozed': ['Ertelenenler', 'Snoozed'], 'box.drafts': ['Taslaklar', 'Drafts'],

@@ -81,7 +81,11 @@ export function createSettings(db, key) {
     googleSecret() { const e = read('oauth_google_secret_enc'); return e === undefined ? null : decrypt(key, e); },
     aiKey() { const e = read('ai_key_enc'); return e === undefined ? null : decrypt(key, e); },
     passwordHash() { return read('password_hash') ?? null; },
-    setPasswordHash(h) { write('password_hash', h); },
+    /** Oturum dönemi: oturum çerezinin imzasına girer; artınca var olan tüm oturumlar düşer. Değer düz tam sayı (Rust motoru da okur). */
+    sessionEpoch() { return Number(read('session_epoch') ?? 0) || 0; },
+    revokeSessions() { write('session_epoch', String(api.sessionEpoch() + 1)); },
+    /** Parola değişince eski oturumlar düşer; revoke: false yalnız barındırılan demonun açılışta ortamdan parola yazması için. */
+    setPasswordHash(h, { revoke = true } = {}) { write('password_hash', h); if (revoke) api.revokeSessions(); },
   };
   return api;
 }

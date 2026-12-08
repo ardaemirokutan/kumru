@@ -163,6 +163,8 @@ try {
     assert.match(await page.locator('.pal-it.on').innerText(), /Ayarlar: Genel/);
     await page.keyboard.press('Enter');
     await page.locator('.dlg.settings').waitFor();
+    await page.locator('.set-tab').last().click();   // Hakkında: çıkış tüm cihazlardan çıkıştır (oturum dönemi)
+    await page.locator('.dlg.settings .note', { hasText: 'tüm cihazlardan' }).waitFor();
     await page.keyboard.press('Escape');
     await page.locator('.dlg.settings').waitFor({ state: 'detached' });
     await page.keyboard.press('?');

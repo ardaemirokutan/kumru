@@ -69,7 +69,9 @@ export function createServer(app, { host = '127.0.0.1', port = 7878, allowedHost
 <p>${ok ? 'Bu sekmeyi kapatıp Kumru\'ya dönebilirsiniz.' : 'Bağlantı geçersiz, süresi dolmuş ya da giriş reddedilmiş. Kumru\'ya dönün; ayrıntı orada yazar, gerekirse girişi yeniden başlatın.'}</p>
 <p lang="en" style="color: #666">${ok ? 'Sign-in complete. You can close this tab and return to Kumru.' : 'Sign-in could not be completed. Return to Kumru for details and start again if needed.'}</p></body></html>`;
 
-  const sign = (exp) => crypto.createHmac('sha256', app.cookieKey).update(`session:${exp}`).digest('base64url');
+  // İmzaya oturum dönemi (session_epoch) girer: çıkış ve parola değişimi dönemi artırır, eski çerezlerin hepsi geçersiz olur.
+  // Biçim Rust motoruyla ortaktır (aynı veritabanı ve anahtar).
+  const sign = (exp) => crypto.createHmac('sha256', app.cookieKey).update(`session:${exp}:${app.settings.sessionEpoch()}`).digest('base64url');
   function authed(req) {
     const m = new RegExp(`(?:^|;\\s*)${COOKIE}=(\\d+)\\.([\\w-]+)`).exec(req.headers.cookie || '');
     if (!m || Number(m[1]) < Date.now()) return false;
@@ -174,8 +176,10 @@ export function createServer(app, { host = '127.0.0.1', port = 7878, allowedHost
       return send(res, 200, { authenticated: authed(req), password_login: !!app.settings.passwordHash(), demo: app.demo, version: VERSION });
     }
     if (p === '/api/login' && req.method === 'POST') {
-      if (Date.now() < fails.until) return fail(res, 429, 'too_many_attempts', 'Çok fazla hatalı deneme. Bir dakika sonra yeniden deneyin.');
+      // Gövde, sınır denetiminden ÖNCE okunur: denetim, parola doğrulaması (eşzamanlı) ve sayaç artışı araya await girmeden aynı adımda
+      // çalışır; yoksa gövdesini geç gönderen eşzamanlı istekler sınırı geçip parola dener.
       const b = await json();
+      if (Date.now() < fails.until) return fail(res, 429, 'too_many_attempts', 'Çok fazla hatalı deneme. Bir dakika sonra yeniden deneyin.');
       const good = useKey(b.key) || (typeof b.password === 'string' && checkPassword(b.password, app.settings.passwordHash()));
       if (!good) {
         if (++fails.n >= 5) { fails.n = 0; fails.until = Date.now() + 60000; }
@@ -184,7 +188,10 @@ export function createServer(app, { host = '127.0.0.1', port = 7878, allowedHost
       fails.n = 0;
       return send(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(req) });
     }
-    if (p === '/api/logout' && req.method === 'POST') return send(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(req, true) });
+    if (p === '/api/logout' && req.method === 'POST') {
+      if (authed(req)) app.settings.revokeSessions(); // tek kullanıcılı: tüm cihazlardan çıkış; oturumsuz istek kimseyi düşüremez
+      return send(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(req, true) });
+    }
     if (!authed(req)) return fail(res, 401, 'unauthorized', 'Oturum yok ya da süresi dolmuş');
 
     if (p === '/api/events' && req.method === 'GET') {

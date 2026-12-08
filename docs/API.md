@@ -136,6 +136,8 @@ Tek kullanıcılıdır. Her `/api/*` çağrısı (aşağıdaki üç oturum ucu d
    - `location.hash` içinde `key` varsa: `POST /api/login {"key": "..."}` gönder, sonra `history.replaceState(null, '', '/')` ile anahtarı adres çubuğundan sil.
    - Ardından `GET /api/session` ile durumu oku. `authenticated: false` ise giriş ekranı göster: `password_login: true` ise parola kutusu; değilse "Kumru'yu yeniden başlatıp terminaldeki yeni bağlantıyı açın" açıklaması.
 3. Başarılı giriş `Set-Cookie: kumru_session=...; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000` döner (30 gün; HTTPS vekili arkasında `Secure` eklenir). Çerezi JavaScript okuyamaz; `fetch` aynı kökene kendiliğinden gönderir.
+   Çerez değeri `<exp>.<imza>`: `exp` milisaniye cinsinden bitiş anı, imza `HMAC-SHA256(cookieKey, "session:<exp>:<epoch>")` (base64url). `epoch`, ayarlar tablosundaki `session_epoch` anahtarının değeridir (düz tam sayı, yoksa 0). Doğrulamada imza güncel `epoch` ile yeniden hesaplanır; bu biçim Rust motoruyla ortaktır.
+4. Oturum iptali: `POST /api/logout` (oturumlu istekte) ve parola belirleme/değiştirme (`kumru --set-password`) `session_epoch`'u 1 artırır; var olan **tüm** çerezler (tüm cihazlar) geçersiz olur. Barındırılan demonun açılışta `KUMRU_DEMO_PASSWORD`'tan parola yazması dönemi artırmaz.
 
 Tarayıcı açılamayan ortamlar (`--no-open`, uzak sunucu): kullanıcı terminaldeki bağlantıyı 5 dakika içinde kendisi açar (uzak makinede SSH tüneliyle `ssh -L 7878:127.0.0.1:7878`), ya da `kumru --set-password` ile parola belirleyip parolayla girer. `--host 0.0.0.0` gibi ağa açık kipte açılış anahtarı **kapalıdır**, yalnız parola çalışır; parola yoksa sunucu açılmaz.
 
@@ -145,10 +147,10 @@ Tarayıcı açılamayan ortamlar (`--no-open`, uzak sunucu): kullanıcı termina
 ```
 
 ### `POST /api/login` (çerez istemez)
-İstek: `{"key": "<açılış anahtarı>"}` ya da `{"password": "<parola>"}`. Yanıt: `{"ok": true}` + çerez. Hata: `401 bad_credentials`, `429 too_many_attempts`.
+İstek: `{"key": "<açılış anahtarı>"}` ya da `{"password": "<parola>"}`. Yanıt: `{"ok": true}` + çerez. Hata: `401 bad_credentials`, `429 too_many_attempts` (5 hatalı denemeden sonra 1 dakika; sınır, gövde okunduktan sonra parola doğrulamasıyla aynı adımda denetlenir, eşzamanlı isteklerle aşılmaz).
 
 ### `POST /api/logout`
-Çerezi siler. Yanıt: `{"ok": true}`.
+Çerezi siler; istek oturumluysa tüm cihazlardaki oturumları da düşürür (`session_epoch` + 1). Oturumsuz istek yalnız çerezi siler. Yanıt: `{"ok": true}`. Arayüz çıkış düğmesinin yanında "tüm cihazlardan çıkış yapılır" bilgisini gösterir.
 
 ### Origin / Host denetimi (arayüzün bilmesi gereken)
 - Değiştirici istekler (`POST`, `PUT`, `PATCH`, `DELETE`) **`Origin` başlığı taşımak zorundadır** ve bu, sayfanın kendi kökeni olmalıdır; tarayıcı `fetch` bunu kendiliğinden ekler. `curl` ile denerken `-H 'Origin: http://127.0.0.1:7878'` ekleyin. Aksi `403 bad_origin`.
