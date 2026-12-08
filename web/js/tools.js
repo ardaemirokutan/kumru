@@ -92,13 +92,16 @@ cmd.tools.subs = {
 // ---- Ekler (API.md §17.2) ----
 let files = [];
 const TYPE_ICON = { image: 'image', calendar: 'calendar', pdf: 'draft', document: 'draft', spreadsheet: 'summary', presentation: 'expand', archive: 'archive' };
+const fileDl = new Map();   // ek id -> {row, status}: liste yeniden çizilse de ilerleme canlı satıra yazılsın
 function fileRow(a) {
   const status = h('span', { class: 'row-snip-t' }, a.subject || t('nosubject'));
   const getBtn = a.state === 'remote'
     ? iconBtn('download', t('files.download', { name: a.filename }), async () => {
-      row.classList.remove('bad'); status.textContent = t('file.downloading', { p: 0 });
-      try { await cmd.download(a, ({ p }) => { status.textContent = t('file.downloading', { p }); }); status.textContent = a.subject || t('nosubject'); row.replaceWith(fileRow(a)); }
-      catch (e) { row.classList.add('bad'); status.textContent = `${errText(e)} ${t('file.retry')}`; }
+      if (fileDl.has(a.id)) return;
+      const d = fileDl.set(a.id, { row, status }).get(a.id), say = (x) => { d.text = x; d.status.textContent = x; };
+      d.row.classList.remove('bad'); say(t('file.downloading', { p: 0 }));
+      try { await cmd.download(a, ({ p }) => say(t('file.downloading', { p }))); fileDl.delete(a.id); d.row.replaceWith(fileRow(a)); }
+      catch (e) { fileDl.delete(a.id); d.row.classList.add('bad'); d.status.textContent = `${errText(e)} ${t('file.retry')}`; }
     }, 'file-get')
     : h('a', { class: 'ib file-get', href: a.url, download: a.filename, 'aria-label': t('files.download', { name: a.filename }), title: t('files.download', { name: a.filename }) }, icon('download'));
   const row = h('div', { class: 'row file-row', role: 'listitem' },
@@ -109,6 +112,8 @@ function fileRow(a) {
         h('div', { class: 'row-sub' }, `${nameOf(a.from)} · ${fmtSize(a.size)}${a.state === 'remote' ? ` · ${t('file.remote')}` : ''}`),
         h('div', { class: 'row-snip' }, status))),
     getBtn);
+  const live = fileDl.get(a.id);
+  if (live) { live.row = row; live.status = status; status.textContent = live.text; }
   return row;
 }
 cmd.tools.files = {

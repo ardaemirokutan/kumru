@@ -24,9 +24,12 @@ async function step(name, fn) {
 }
 let quiet = false;   // bilerek bozulan isteklerin sınandığı adımlarda hata toplama kapatılır
 function watch(page, tag) {
+  // Yeniden yükleme/gezinme sürerken yarım kalan istek ERR_ABORTED ile iptal olur (SSE'nin tetiklediği sessiz yenileme); bu beklenen iptaldir, sunucu/ağ hatası değil.
+  let navigating = 0;
+  for (const m of ['reload', 'goto']) { const f = page[m].bind(page); page[m] = async (...a) => { navigating++; try { return await f(...a); } finally { navigating--; } }; }
   page.on('console', (m) => { if (m.type() === 'error' && !quiet) problems.push(`[${tag}] konsol: ${m.text()}`); });
   page.on('pageerror', (e) => problems.push(`[${tag}] sayfa hatası: ${e.message}`));
-  page.on('requestfailed', (r) => { if (!r.url().endsWith('/api/events')) problems.push(`[${tag}] (${current}) istek başarısız: ${r.method()} ${r.url()} ${r.failure()?.errorText}`); });
+  page.on('requestfailed', (r) => { if (!r.url().endsWith('/api/events') && !(navigating && r.failure()?.errorText === 'net::ERR_ABORTED')) problems.push(`[${tag}] (${current}) istek başarısız: ${r.method()} ${r.url()} ${r.failure()?.errorText}`); });
   page.on('response', (r) => { if (r.status() >= 400 && !quiet) problems.push(`[${tag}] HTTP ${r.status()}: ${r.request().method()} ${r.url()}`); });
 }
 
@@ -712,7 +715,8 @@ try {
     await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: demo.origin });
     await page.locator('#tabs .tab', { hasText: 'Bildirim' }).click();
     const row = rowBySubject(page, 'Doğrulama kodunuz');
-    await row.waitFor();
+    // .row content-visibility:auto kullanır: çizilene dek içerik atlanır ve innerText '' döner; kutu oluşana dek bekle
+    await row.locator('.otp-code').waitFor();
     assert.equal((await row.locator('.otp-code').innerText()).trim(), '482913');
     await row.locator('.copy-b').click();
     await row.locator('.copy-b.done', { hasText: 'Kopyalandı' }).waitFor();
