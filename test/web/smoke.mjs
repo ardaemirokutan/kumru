@@ -266,10 +266,11 @@ try {
   });
 
   await step('ayarlar: tema ve dil; AI kapanınca AI düğmeleri kaybolur', async () => {
-    await palette('Ayarlar: Genel');
+    await palette('Ayarlar: Görünüm');   // tema artık Görünüm bölmesinde
     await page.locator('.seg label', { hasText: 'Koyu' }).click();
     await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
     await page.locator('.seg label', { hasText: 'Sisteme göre' }).first().click();
+    await page.locator('.set-tab', { hasText: 'Genel' }).click();
     await page.locator('.seg label', { hasText: 'English' }).click();
     await page.locator('#side .nav-i.on', { hasText: 'Inbox' }).waitFor();
     await page.locator('.seg label', { hasText: 'Türkçe' }).click();
@@ -316,6 +317,46 @@ try {
     await palette('Ayarlar: Gelen kutusu');
     await page.locator('.set-pane ul.plain .btn', { hasText: 'Sil' }).click();
     await page.locator('.set-pane', { hasText: 'Henüz kural yok' }).waitFor();
+    await page.keyboard.press('Escape');
+  });
+
+  await step('görünüm stili: Sade / Canlı / Keskin; tarayıcıda saklanır, ilk boyamadan önce uygulanır; her stil ve temada metin kontrastı >= 4.5', async () => {
+    await palette('Ayarlar: Görünüm');
+    await page.locator('.style-o.s-canli').click();
+    await page.waitForFunction(() => document.documentElement.dataset.style === 'canli');
+    assert.equal(await page.evaluate(() => localStorage.getItem('kumru.style')), 'canli');
+    assert.ok(await page.locator('.style-o.s-canli input').isChecked());
+    // Yeniden yüklemede stil, uygulama betiği çalışmadan önce (boot.js) kök öğede olmalı.
+    await page.route(/\/js\/app\.js$/, async (r) => { await new Promise((x) => setTimeout(x, 400)); await r.continue(); });
+    await page.goto(demo.origin, { waitUntil: 'commit' });
+    await page.waitForFunction(() => document.documentElement.dataset.style === 'canli' && !document.querySelector('#list'));
+    await page.unroute(/\/js\/app\.js$/);
+    await page.waitForSelector('#list .row');
+    // Kontrast: metin ve vurgu renkleri, üç opak zeminin her birinde; dolgu üstü yazı kendi dolgusunda.
+    const worst = await page.evaluate(() => {
+      const probe = document.createElement('span'); document.body.append(probe);
+      const rgb = (v) => { probe.style.color = `var(${v})`; return getComputedStyle(probe).color.match(/[\d.]+/g).slice(0, 3).map(Number); };
+      const lum = (c) => { const [r, g, b] = c.map((x) => { x /= 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+      const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+      const out = [];
+      for (const style of ['sade', 'canli', 'keskin']) for (const theme of ['light', 'dark']) {
+        document.documentElement.dataset.theme = theme;
+        if (style === 'sade') delete document.documentElement.dataset.style; else document.documentElement.dataset.style = style;
+        for (const bg of ['--base', '--bg', '--surface']) for (const fg of ['--text', '--text-2', '--text-3', '--accent', '--warn', '--danger', '--ok'])
+          out.push({ k: `${style}/${theme} ${fg} / ${bg}`, r: ratio(rgb(fg), rgb(bg)) });
+        out.push({ k: `${style}/${theme} --on-accent / --accent-fill`, r: ratio(rgb('--on-accent'), rgb('--accent-fill')) });
+      }
+      probe.remove();
+      return out.filter((x) => x.r && x.r < 4.5).map((x) => `${x.k}: ${x.r.toFixed(2)}`);
+    });
+    assert.deepEqual(worst, [], 'kontrastı 4.5 altında kalan renk çifti');
+    await page.reload(); await page.waitForSelector('#list .row');
+    await palette('Ayarlar: Görünüm');
+    await page.locator('.style-o.s-keskin').click();
+    await page.waitForFunction(() => document.documentElement.dataset.style === 'keskin');
+    await page.locator('.style-o.s-sade').click();
+    await page.waitForFunction(() => !document.documentElement.dataset.style);
+    assert.equal(await page.evaluate(() => localStorage.getItem('kumru.style')), 'sade');
     await page.keyboard.press('Escape');
   });
 

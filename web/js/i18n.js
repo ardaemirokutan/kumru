@@ -332,4 +332,14 @@ export const D = {
   "oauth.set.secret.saved": ["Kayıtlı (gösterilmez)", "Saved (not shown)"],
   "oauth.set.secret.again": ["Kimlik değişince sırrı da yeniden yazmanız gerekir.", "When the ID changes you must enter the secret again."],
   "oauth.set.how": ["Kimlik nasıl alınır?", "How do I get an ID?"],
+  // ---- görünüm stilleri ----
+  "set.look": ["Görünüm", "Appearance"],
+  "set.style": ["Stil", "Style"],
+  "set.style.h": ["Stil yalnız bu tarayıcıda saklanır. Tema (açık / koyu) her stilde ayrıca seçilir.", "The style is stored in this browser only. The theme (light / dark) is chosen separately for every style."],
+  "style.sade": ["Sade", "Plain"],
+  "style.sade.h": ["Beyaz zemin, mavi vurgu, yuvarlak hatlar. Varsayılan.", "White ground, blue accent, round shapes. The default."],
+  "style.canli": ["Canlı", "Vivid"],
+  "style.canli.h": ["Fuşya ve nane, köşeli renkli avatarlar, kalın başlıklar.", "Fuchsia and mint, squared colorful avatars, heavy titles."],
+  "style.keskin": ["Keskin", "Sharp"],
+  "style.keskin.h": ["Soğuk gri ve kobalt, küçük köşeler, sıkı satırlar.", "Cool gray and cobalt, small corners, tight rows."],
 };

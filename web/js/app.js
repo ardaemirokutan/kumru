@@ -19,12 +19,20 @@ const root = $('#app');
 const mqNarrow = matchMedia('(max-width: 820px)');
 const mqDark = matchMedia('(prefers-color-scheme: dark)');
 
-// ---- tema ve dil ----
+// ---- tema, stil ve dil ----
+const STYLES = ['sade', 'canli', 'keskin'];
+export function getStyle() { try { const v = localStorage.getItem('kumru.style'); return STYLES.includes(v) ? v : 'sade'; } catch { return 'sade'; } }
+cmd.getStyle = getStyle;
+cmd.setStyle = (v) => { try { localStorage.setItem('kumru.style', STYLES.includes(v) ? v : 'sade'); } catch { /* özel kip: yalnız bu oturumda geçerli olmaz */ } applyPrefs(); };
 export function applyPrefs() {
   const s = S.settings || {};
   const th = s.theme && s.theme !== 'auto' ? s.theme : (mqDark.matches ? 'dark' : 'light');
   document.documentElement.dataset.theme = th;
-  $('meta[name=theme-color]').content = th === 'dark' ? '#000000' : '#ffffff';
+  // Stil (Sade / Canlı / Keskin) yalnız bu tarayıcıda saklanır; sunucu ayarı değildir.
+  const st = getStyle();
+  if (st === 'sade') delete document.documentElement.dataset.style; else document.documentElement.dataset.style = st;
+  // Durum çubuğu rengi her stil ve temada liste zeminiyle aynı olur.
+  $('meta[name=theme-color]').content = getComputedStyle(document.documentElement).getPropertyValue('--base').trim() || (th === 'dark' ? '#000000' : '#ffffff');
   try { localStorage.setItem('kumru.theme', s.theme || 'auto'); localStorage.setItem('kumru.lang', s.language || 'auto'); } catch { /* özel kip */ }
   setLang(s.language);
 }

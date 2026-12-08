@@ -18,8 +18,8 @@ async function save(p) {
 const seg = (label, value, opts, on) => h('fieldset', { class: 'seg' }, h('legend', {}, label),
   opts.map(([v, l]) => h('label', {}, h('input', { type: 'radio', name: label, value: v, checked: v === value, onchange: () => on(v) }), h('span', {}, l))));
 
-const TABS = ['general', 'accounts', 'oauth', 'inbox', 'templates', 'ai', 'about'];
-const TAB_ICON = { general: 'settings', accounts: 'user', oauth: 'shield', inbox: 'inbox', templates: 'draft', ai: 'summary', about: 'info' };
+const TABS = ['general', 'look', 'accounts', 'oauth', 'inbox', 'templates', 'ai', 'about'];
+const TAB_ICON = { look: 'sun', general: 'settings', accounts: 'user', oauth: 'shield', inbox: 'inbox', templates: 'draft', ai: 'summary', about: 'info' };
 // Süren giriş akışı varken pencere kapatılırsa akış tamamlanmaz: önce sorulur, sonra iptal ucu çağrılır.
 const flowGuard = (cur) => async () => { const f = cur(); if (!f?.active()) return true; if (!await confirm({ title: t('oauth.leave.t'), text: t('oauth.leave.q'), ok: t('oauth.leave.ok'), danger: true })) return false; await f.cancel(); return true; };
 // "Yeniden giriş yap": hesap silinmez; aynı başlatma ucu {account_id} ile çağrılır (API.md OAuth §4).
@@ -84,7 +84,6 @@ const PANES = {
   general: (_, reopen) => {
     const s = S.settings;
     return h('div', { class: 'stack' },
-      seg(t('set.theme'), s.theme, [['auto', t('set.auto')], ['light', t('set.light')], ['dark', t('set.dark')]], (v) => save({ theme: v })),
       seg(t('set.language'), s.language, [['auto', t('set.auto')], ['tr', 'Türkçe'], ['en', 'English']], async (v) => { if (await save({ language: v })) reopen(); }),
       field(t('set.undo'), h('select', { class: 'inp narrow', onchange: (e) => save({ undo_send_seconds: Number(e.target.value) }) },
         [0, 5, 10, 20, 30, 60].map((n) => h('option', { value: n, selected: n === s.undo_send_seconds }, n ? t('set.seconds', { n }) : t('set.off')))), t('set.undo.h')),
@@ -92,6 +91,18 @@ const PANES = {
       field(t('set.lazy'), h('select', { class: 'inp narrow', onchange: (e) => save({ attachment_lazy_bytes: Number(e.target.value) }) },
         [...new Set([0, 1048576, 5242880, 26214400, s.attachment_lazy_bytes])].sort((a, b) => a - b).map((n) => h('option', { value: n, selected: n === s.attachment_lazy_bytes }, n ? t('set.lazy.over', { n: Math.round(n / 104857.6) / 10 }) : t('set.lazy.all')))), t('set.lazy.h')),
       field(t('set.synclimit'), h('input', { type: 'number', class: 'inp narrow', min: 10, max: 5000, value: s.sync_limit, onchange: (e) => save({ sync_limit: Math.min(5000, Math.max(10, Number(e.target.value) || 500)) }) }), t('set.synclimit.h')));
+  },
+  // Görünüm: tema (açık/koyu) ve ondan bağımsız stil. Stil yalnız tasarım değişkenlerini değiştirir; düzen aynıdır.
+  look: (refresh) => {
+    const cur = cmd.getStyle();
+    return h('div', { class: 'stack' },
+      seg(t('set.theme'), S.settings.theme, [['auto', t('set.auto')], ['light', t('set.light')], ['dark', t('set.dark')]], (v) => save({ theme: v })),
+      h('fieldset', { class: 'style-list' }, h('legend', {}, t('set.style')),
+        ['sade', 'canli', 'keskin'].map((k) => h('label', { class: `style-o s-${k}` },
+          h('input', { type: 'radio', name: 'style', value: k, checked: k === cur, onchange: () => { cmd.setStyle(k); refresh(); } }),
+          h('span', { class: 'style-p', 'aria-hidden': 'true' }, h('i', {}), h('i', {}), h('i', {})),
+          h('span', { class: 'style-t' }, h('b', {}, t(`style.${k}`)), h('span', { class: 'field-h' }, t(`style.${k}.h`)))))),
+      h('p', { class: 'field-h' }, t('set.style.h')));
   },
   accounts: async (refresh) => {
     if (!provHelp && S.accounts.some((a) => a.status?.state === 'auth_error' || a.auth === 'oauth')) { try { provHelp = (await get('/api/providers')).providers; } catch { /* adımlar olmadan da metin yeterli */ } }

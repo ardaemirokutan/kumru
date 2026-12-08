@@ -61,7 +61,7 @@ function commands() {
   add(`${t('set.theme')}: ${t('set.auto')}`, 'sun', () => set({ theme: 'auto' }), null, 'set');
   add(`${t('set.language')}: Türkçe`, 'globe', () => set({ language: 'tr' }), null, 'set');
   add(`${t('set.language')}: English`, 'globe', () => set({ language: 'en' }), null, 'set');
-  for (const k of ['general', 'accounts', 'oauth', 'inbox', 'templates', 'ai', 'about']) add(`${t('settings')}: ${t(`set.${k}`)}`, 'settings', () => cmd.openSettings(k), null, 'set');
+  for (const k of ['general', 'look', 'accounts', 'oauth', 'inbox', 'templates', 'ai', 'about']) add(`${t('settings')}: ${t(`set.${k}`)}`, 'settings', () => cmd.openSettings(k), null, 'set');
   add(t('acc.add'), 'plus', () => cmd.openWizard({}), null, 'set');
   add(t('help.title'), 'keyboard', () => cmd.openHelp(), '?', 'set');
   return c;

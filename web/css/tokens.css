@@ -46,6 +46,16 @@
   --blur: saturate(180%) blur(22px);
 
   --r-s: 8px; --r-m: 12px; --r-l: 18px; --r-xl: 24px;
+  /* Biçim değişkenleri: stiller (data-style) yalnız bunları ve renkleri değiştirir. */
+  --r-btn: 99px; --r-chip: 99px; --r-av: 50%; --r-item: 9px; --r-row: 12px; --r-field: 11px; --r-pop: 14px; --r-sheet: 22px; --r-float: 99px; --r-fab: 50%;
+  --title-w: 700; --title-ls: -.022em; --title-phone: 34px;
+  --label-tt: none; --label-ls: 0;
+  --font-date: inherit;
+  --row-py: 10px; --row-line: var(--line);
+  --dot-w: 10px; --dot-h: 10px; --dot-r: 50%; --dot-mt: 15px; --dot-ml: 3px;
+  --av-ink: #ffffff; --av-over: linear-gradient(180deg, rgba(255, 255, 255, .2), rgba(255, 255, 255, 0) 70%);
+  /* Seçili öğe (kenar çubuğu, liste satırı, menü): zemin, yazı, ikincil yazı, vurgu. */
+  --sel-bg: var(--accent-fill); --sel-ink: var(--on-accent); --sel-ink-2: var(--on-accent); --sel-ink-3: var(--on-accent); --sel-accent: var(--on-accent); --sel-soft: rgba(255, 255, 255, .22); --sel-warn: var(--on-accent);
   --hit: 36px;            /* dokunmatikte 44px olur */
   --hit-s: 30px;          /* küçük denetimler; dokunmatikte yine 44px */
   --side-w: 264px;
@@ -107,4 +117,64 @@
 @media (prefers-contrast: more) {
   :root { --line: rgba(60, 60, 67, .5); --text-3: #4a4a50; }
   :root[data-theme="dark"] { --line: rgba(160, 160, 166, .7); --text-3: #c4c4ca; }
+}
+
+/* ================= Stil: Canlı (B yönünün ruhu) =================
+   Doygun fuşya + nane, köşeli renkli avatar, çizgisiz satır, okunmamışta sol çubuk, 800 ağırlık başlık. */
+:root[data-style="canli"] {
+  --base: #ffffff; --bg: #f1f2f6; --surface: #ffffff; --raised: #ffffff;
+  --side: rgba(241, 242, 246, .88); --bar: rgba(255, 255, 255, .8); --bar-bg: rgba(241, 242, 246, .82); --glass: rgba(255, 255, 255, .84);
+  --surface-2: rgba(90, 96, 122, .11); --fill-2: rgba(90, 96, 122, .2); --line: rgba(40, 44, 66, .13); --line-strong: rgba(40, 44, 66, .3);
+  --text: #0c0d12; --text-2: #3c4052; --text-3: #5f6478;
+  --accent: #b0004b; --accent-fill: #d6005c; --accent-hover: #b8004f; --accent-soft: rgba(214, 0, 92, .1); --on-accent: #ffffff; --focus: #d6005c;
+  --ok: #00694f; --ok-fill: #00a884; --slate: #5f6478;
+  --sw-archive: #d6005c; --sw-archive-ink: #ffffff; --sw-snooze: #2de2b5; --sw-snooze-ink: #04261e;
+  --inv-bg: rgba(18, 19, 25, .92); --inv-accent: #5ff0cc;
+  --r-s: 10px; --r-m: 14px; --r-l: 20px; --r-xl: 24px; --r-av: 13px; --r-item: 12px; --r-row: 18px; --r-field: 14px; --r-pop: 18px; --r-fab: 20px;
+  --title-w: 800; --title-ls: -.035em; --title-phone: 32px;
+  --row-py: 12px; --row-line: transparent;
+  --dot-w: 4px; --dot-h: 22px; --dot-r: 4px; --dot-mt: 9px; --dot-ml: 5px;
+  --av-ink: #14151a; --av-over: linear-gradient(rgba(255, 255, 255, .4), rgba(255, 255, 255, .4));
+}
+:root[data-style="canli"][data-theme="dark"] {
+  --base: #0b0c10; --bg: #0b0c10; --surface: #171821; --raised: #1d1f29;
+  --side: rgba(18, 19, 25, .9); --bar: rgba(11, 12, 16, .78); --bar-bg: rgba(11, 12, 16, .78); --glass: rgba(29, 31, 41, .86);
+  --surface-2: rgba(150, 156, 190, .16); --fill-2: rgba(150, 156, 190, .27); --line: rgba(150, 156, 190, .2); --line-strong: rgba(150, 156, 190, .4);
+  --text: #f5f6fa; --text-2: #c4c7d4; --text-3: #979bac;
+  --accent: #ff5c9d; --accent-fill: #ff3d8b; --accent-hover: #ff5c9d; --accent-soft: rgba(255, 61, 139, .18); --on-accent: #1c0410; --focus: #ff5c9d;
+  --ok: #2de2b5; --ok-fill: #18b892; --slate: #979bac;
+  --sw-archive: #ff3d8b; --sw-archive-ink: #1c0410;
+  --sel-soft: rgba(28, 4, 16, .16);
+  --inv-bg: rgba(40, 42, 56, .94);
+}
+/* ================= Stil: Keskin (C yönünün ruhu) =================
+   Soğuk gri + kobalt, 4-8 px köşe, sıkı satır, okunmamışta sol çentik, nötr kare avatar, düz (bulanıksız) yüzeyler. */
+:root[data-style="keskin"] {
+  --base: #ffffff; --bg: #f2f4f7; --surface: #ffffff; --raised: #ffffff;
+  --side: #f2f4f7; --bar: #ffffff; --bar-bg: #f2f4f7; --glass: #ffffff; --blur: none;
+  --surface-2: rgba(60, 74, 100, .1); --fill-2: rgba(60, 74, 100, .18); --line: rgba(21, 25, 34, .14); --line-strong: rgba(21, 25, 34, .3);
+  --text: #151922; --text-2: #3a4252; --text-3: #5a6373;
+  --accent: #224ed7; --accent-fill: #224ed7; --accent-hover: #1b40b6; --accent-soft: rgba(34, 78, 215, .1); --on-accent: #ffffff; --focus: #224ed7;
+  --sw-archive: #224ed7; --slate: #5a6373;
+  --shadow: 0 0 0 1px rgba(21, 25, 34, .12), 0 8px 24px rgba(21, 25, 34, .14);
+  --r-s: 4px; --r-m: 6px; --r-l: 8px; --r-xl: 10px; --r-btn: 6px; --r-chip: 4px; --r-av: 6px; --r-item: 6px; --r-row: 6px; --r-field: 6px; --r-pop: 8px; --r-sheet: 10px; --r-float: 10px; --r-fab: 10px;
+  --title-w: 650; --title-ls: -.03em; --title-phone: 30px;
+  --label-tt: uppercase; --label-ls: .06em;
+  --font-date: var(--font-mono);
+  --row-py: 7px;
+  --dot-w: 3px; --dot-h: 38px; --dot-r: 2px; --dot-mt: 1px; --dot-ml: 5px;
+  --av-ink: #3a4252; --av-over: linear-gradient(#e6e9ef, #e6e9ef);
+  --sel-bg: #e4eafb; --sel-ink: var(--text); --sel-ink-2: var(--text-2); --sel-ink-3: #4d5666; --sel-accent: var(--accent); --sel-soft: rgba(34, 78, 215, .12); --sel-warn: var(--warn);
+  --spring: cubic-bezier(.2, .8, .2, 1); --spring-t: .18s; --bounce: cubic-bezier(.2, .8, .2, 1); --bounce-t: .18s;
+}
+:root[data-style="keskin"][data-theme="dark"] {
+  --base: #0b0d11; --bg: #0b0d11; --surface: #151922; --raised: #1a1e27;
+  --side: #10131a; --bar: #0b0d11; --bar-bg: #0b0d11; --glass: #1a1e27;
+  --surface-2: rgba(140, 156, 190, .14); --fill-2: rgba(140, 156, 190, .25); --line: rgba(140, 156, 190, .2); --line-strong: rgba(140, 156, 190, .4);
+  --text: #eef1f6; --text-2: #c0c7d4; --text-3: #949cac;
+  --accent: #9eb1ff; --accent-fill: #9eb1ff; --accent-hover: #b6c4ff; --accent-soft: rgba(158, 177, 255, .16); --on-accent: #0b1026; --focus: #9eb1ff;
+  --sw-archive: #9eb1ff; --sw-archive-ink: #0b1026; --slate: #949cac;
+  --shadow: 0 0 0 1px rgba(140, 156, 190, .22), 0 10px 30px rgba(0, 0, 0, .6);
+  --av-ink: #c0c7d4; --av-over: linear-gradient(#232936, #232936);
+  --sel-bg: #1b2440; --sel-ink-3: #a4acbc; --sel-soft: rgba(158, 177, 255, .16);
 }
