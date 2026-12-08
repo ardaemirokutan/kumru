@@ -79,11 +79,8 @@ fn gmail_handler(tag: &str, cmd: &str) -> Vec<String> {
         let hdr = "From: Ali <ali@example.net>\r\nSubject: =?UTF-8?Q?B=C3=BCy=C3=BCk_ek?=\r\nMessage-ID: <buyuk@example.net>\r\nContent-Type: multipart/mixed; boundary=\"S\"\r\n\r\n";
         return vec![format!("* 3 FETCH (UID 4 BODY[HEADER] {} BODY[1] {})", lit(hdr), lit("merhab")), ok(tag, "FETCH tamam")];
     }
-    if c.starts_with("UID FETCH 4 (UID BODYSTRUCTURE)") {
-        return vec![format!("* 3 FETCH (UID 4 BODYSTRUCTURE {BS})"), ok(tag, "FETCH tamam")];
-    }
-    if c.starts_with("UID FETCH 4 (UID BODY.PEEK[2]<0.1048576>)") {
-        return vec![format!("* 3 FETCH (UID 4 BODY[2]<0> {})", lit("YsO8ecO8ayBlayBpw6dlcmnEn2k=\r\n")), ok(tag, "FETCH tamam")];
+    if c.starts_with("UID FETCH 4 (UID BODYSTRUCTURE BODY.PEEK[2])") {
+        return vec![format!("* 3 FETCH (UID 4 BODYSTRUCTURE {BS} BODY[2] {})", lit("YsO8ecO8ayBlayBpw6dlcmnEn2k=\r\n")), ok(tag, "FETCH tamam")];
     }
     if c.starts_with("UID MOVE 3 \"[GMAIL]/&AMCA9G-P KUTUSU\"") {
         return vec!["* OK [COPYUID 9 3 77] tasindi".into(), "* 2 EXPUNGE".into(), ok(tag, "MOVE tamam")];

@@ -597,35 +597,29 @@ impl ImapClient {
         Ok(out)
     }
 
-    /// Tembel ekin içeriğini çözülmüş olarak indirir (BODY.PEEK, 1 MiB'lik dilimlerle). `on_progress(alınan kodlu bayt)`.
+    /// Tembel ekin içeriğini çözülmüş olarak indirir (BODY.PEEK: \Seen konmaz). `on_progress(alınan kodlu bayt)`.
+    /// shortcut: parça tek istekte iner, ilerleme bir kez bildirilir. Dilimli istek (`BODY.PEEK[2]<0.n>`) GreenMail 2.1.9'un
+    /// `BODY[2]<0>{n}` yanıtındaki eksik boşluk yüzünden ayrıştırılamıyor; yüzlerce MB'lık eklerde bellek sorun olursa
+    /// dilimli indirme yetenek denetimiyle açılmalı.
     pub async fn fetch_part(&mut self, path: &str, uid: u32, part: &str, mut on_progress: impl FnMut(u64) + Send) -> Result<Vec<u8>> {
         if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
             return Err(MailError::new(ErrorKind::InvalidInput, "geçersiz parça numarası"));
         }
         let t = self.timeouts.command;
-        let r = within(t, "parça yapısı", async {
+        let r = within(t, "parça indirme", async {
             self.ensure_selected(path).await?;
-            let r = self.raw(&format!("UID FETCH {uid} (UID BODYSTRUCTURE)")).await?;
-            let bs = r.fetches.into_iter().find(|f| f.uid == Some(uid)).and_then(|f| f.structure);
-            bs.and_then(|b| b.find(part).cloned()).ok_or_else(|| MailError::new(ErrorKind::NotFound, format!("parça sunucuda bulunamadı: {uid}/{part}")))
+            let r = self.raw(&format!("UID FETCH {uid} (UID BODYSTRUCTURE BODY.PEEK[{part}])")).await?;
+            let f = r.fetches.into_iter().find(|f| f.uid == Some(uid));
+            let node = f.as_ref().and_then(|f| f.structure.as_ref()).and_then(|b| b.find(part).cloned());
+            match (node, f.as_ref().and_then(|f| f.section(part))) {
+                (Some(n), Some(data)) => Ok((n, data.to_vec())),
+                _ => Err(MailError::new(ErrorKind::NotFound, format!("parça sunucuda bulunamadı: {uid}/{part}"))),
+            }
         })
         .await;
         self.note(&r);
-        let node = r?;
-        const CHUNK: u64 = 1 << 20;
-        let mut data = Vec::new();
-        loop {
-            let off = data.len() as u64;
-            let r = within(t, "parça indirme", self.raw(&format!("UID FETCH {uid} (UID BODY.PEEK[{part}]<{off}.{CHUNK}>)"))).await;
-            self.note(&r);
-            let got = r?.fetches.into_iter().find(|f| f.uid == Some(uid)).and_then(|f| f.section(part).map(<[u8]>::to_vec)).unwrap_or_default();
-            let n = got.len() as u64;
-            data.extend_from_slice(&got);
-            on_progress(data.len() as u64);
-            if n < CHUNK {
-                break;
-            }
-        }
+        let (node, data) = r?;
+        on_progress(data.len() as u64);
         Ok(decode_transfer(&data, node.encoding.as_deref()))
     }
 
