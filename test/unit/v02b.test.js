@@ -26,10 +26,22 @@ test('hesap: şifre ve sunucu ayarı güncellenir; önce sınanır, başarısız
   assert.ok(!(await s.get('/api/accounts')).text.includes('yeni-sifre'));
   assert.deepEqual([seen[1].password, seen[1].username, seen[1].imap_host], ['yeni-sifre', 'ben@example.com', 'imap.example.com'], 'sınama yeni şifre + var olan ayarlarla');
   // Sunucu ayarı (yalnız "other" sağlayıcıda) ve kullanıcı adı
-  const moved = await s.req('PATCH', `/api/accounts/${accountId}`, { username: 'ben', imap: { host: 'posta.example.com', port: 143, security: 'starttls' } });
+  // Kayıtlı şifre yalnız kaydedildiği sunucu + kullanıcı adına gider: bunlardan biri değişiyorsa şifre aynı istekte zorunludur.
+  const before = seen.length;
+  for (const b of [{ imap: { host: 'kotu.example.net', port: 993, security: 'tls' } }, { smtp: { host: 'kotu.example.net', port: 465, security: 'tls' } },
+    { imap: { host: 'imap.example.com', port: 143, security: 'tls' } }, { imap: { host: 'imap.example.com', port: 993, security: 'starttls' } }, { username: 'baskasi' }]) {
+    const r = await s.req('PATCH', `/api/accounts/${accountId}`, b);
+    assert.deepEqual([r.status, r.json.error.code], [400, 'password_required'], JSON.stringify(b));
+  }
+  assert.equal(seen.length, before, 'şifresiz sunucu değişikliğinde hiçbir bağlantı denenmez');
+  assert.equal(app.db.prepare('SELECT imap_host h FROM accounts WHERE id = ?').get(accountId).h, 'imap.example.com');
+  // Değeri değiştirmeyen (aynı) ayar şifre istemez
+  assert.equal((await s.req('PATCH', `/api/accounts/${accountId}`, { username: 'ben@example.com', imap: { host: 'imap.example.com', port: 993, security: 'tls' } })).status, 200);
+  assert.equal(seen.length, before, 'değişiklik yoksa sınama da yok');
+  const moved = await s.req('PATCH', `/api/accounts/${accountId}`, { username: 'ben', imap: { host: 'posta.example.com', port: 143, security: 'starttls' }, password: 'yeni-sifre' });
   assert.equal(moved.status, 200, moved.text);
   assert.deepEqual([moved.json.account.username, moved.json.account.imap, moved.json.account.smtp.host], ['ben', { host: 'posta.example.com', port: 143, security: 'starttls' }, 'smtp.example.com']);
-  assert.equal(seen[2].password, 'yeni-sifre', 'şifre verilmezse kayıtlı şifreyle sınanır');
+  assert.deepEqual([seen.at(-1).password, seen.at(-1).imap_host], ['yeni-sifre', 'posta.example.com']);
   for (const b of [{ password: '' }, { password: 5 }, { imap: { host: 'x', port: 1, security: 'none' } }, { email: 'baska@example.com' }, { imap: 'x' }]) {
     assert.equal((await s.req('PATCH', `/api/accounts/${accountId}`, b)).status, 400, JSON.stringify(b));
   }

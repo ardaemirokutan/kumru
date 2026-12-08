@@ -1,7 +1,7 @@
 // Hesap ekleme / sınama / silme.
 import { PROVIDERS, providerById } from './providers.js';
 import { HttpError } from './http-error.js';
-import { encrypt, decrypt } from './secret.js';
+import { encrypt } from './secret.js';
 import { tx } from './db.js';
 import { deleteMessages } from './store.js';
 import { testConnection, isLoopbackHost } from './imap.js';
@@ -99,9 +99,15 @@ export async function updateAccount(app, id, body) {
     const v = server(b[k], label);
     Object.assign(conn, { [`${k}_host`]: v.host, [`${k}_port`]: v.port, [`${k}_security`]: v.security });
   }
+  for (const k of Object.keys(conn)) if (k !== 'password' && conn[k] === a[k]) delete conn[k]; // değişmeyen ayar değişiklik sayılmaz
+  // Kayıtlı şifre yalnız kaydedildiği sunucu + kullanıcı adına gider: bunlardan biri değişiyorsa şifre aynı istekte verilmelidir
+  // (yoksa kayıtlı şifre istekte yazan başka bir sunucuya gönderilmiş olurdu; AI anahtarındaki kuralın aynısı).
+  if (Object.keys(conn).some((k) => k !== 'password') && conn.password === undefined) {
+    throw new HttpError(400, 'password_required', 'Sunucu, port, güvenlik türü ya da kullanıcı adı değişirken şifre de yeniden girilmelidir; kayıtlı şifre başka sunucuya gönderilmez');
+  }
   let isGmail = a.is_gmail;
   if (Object.keys(conn).length) {
-    const next = { ...a, ...conn, password: conn.password ?? decrypt(app.key, a.secret_enc) };
+    const next = { ...a, ...conn, password: conn.password };
     if (!app.demo) {
       const t = await probe(app, next);
       if (!t.ok) throw new HttpError(422, 'connection_failed', (t.imap.ok ? t.smtp : t.imap).message, { imap: t.imap, smtp: t.smtp });

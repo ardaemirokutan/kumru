@@ -49,7 +49,7 @@ Sunucu `node bin/kumru.js` ile açılır ve aynı kökten hem arayüzü (`web/` 
 
   | HTTP | code | Anlamı |
   |---|---|---|
-  | 400 | `bad_request`, `bad_json`, `bad_address`, `bad_rule`, `too_many_ids`, `insecure_not_allowed`, `no_unsubscribe`, `no_one_click`, `no_mailto`, `ai_config`, `ai_key_required` | İstek hatalı |
+  | 400 | `bad_request`, `bad_json`, `bad_address`, `bad_rule`, `too_many_ids`, `password_required`, `insecure_not_allowed`, `no_unsubscribe`, `no_one_click`, `no_mailto`, `ai_config`, `ai_key_required` | İstek hatalı |
   | 401 | `unauthorized`, `bad_credentials` | Oturum yok / giriş bilgisi yanlış |
   | 403 | `bad_origin`, `bad_host`, `bad_signature`, `blocked_address`, `ai_feature_disabled` | Güvenlik reddi |
   | 404 | `not_found` | Kayıt ya da uç nokta yok |
@@ -183,7 +183,7 @@ Her hesap nesnesi ayrıca `status` taşır; hesap satırında gösterin, `sync` 
 ### `GET /api/accounts` → `{"accounts": [<hesap>, ...]}`
 ### `PATCH /api/accounts/:id` → `{"account": <hesap>}`
 - `name`, `signature`: doğrudan değişir.
-- **Bağlantı bilgisi (v0.2):** `password` (yeni uygulama şifresi), `username`, ve yalnız `provider: "other"` hesaplarda `imap` / `smtp` (`{"host", "port", "security"}`). Verilen alanlar var olan ayarlarla birleştirilip **önce sınanır**; başarılıysa saklanır (şifre diskte şifreli) ve bağlantı hemen yeniden kurulur (`status` → `syncing` → `connected`). Başarısızsa hiçbir şey değişmez ve `422 connection_failed` döner (gövdede `imap` ve `smtp`, `POST /api/accounts` ile aynı biçim). Şifre verilmeden yalnız sunucu ayarı değişirse kayıtlı şifreyle sınanır. Yerel postalar, kurallar, ertelemeler, taslaklar yerinde kalır: `status.state: "auth_error"` iken arayüz hesabı sildirmek yerine "Şifreyi güncelle" kutusuyla `{"password": "..."}` göndermelidir. Şifre hiçbir yanıtta dönmez. Diğer alanlar (`email`, `provider`) değiştirilemez (`400`).
+- **Bağlantı bilgisi (v0.2):** `password` (yeni uygulama şifresi), `username`, ve yalnız `provider: "other"` hesaplarda `imap` / `smtp` (`{"host", "port", "security"}`). Verilen alanlar var olan ayarlarla birleştirilip **önce sınanır**; başarılıysa saklanır (şifre diskte şifreli) ve bağlantı hemen yeniden kurulur (`status` → `syncing` → `connected`). Başarısızsa hiçbir şey değişmez ve `422 connection_failed` döner (gövdede `imap` ve `smtp`, `POST /api/accounts` ile aynı biçim). **`username`, `imap` ya da `smtp` gerçekten değişiyorsa `password` aynı istekte zorunludur** (`400 password_required`): kayıtlı şifre yalnız kaydedildiği sunucu ve kullanıcı adına gönderilir, istekte yazan başka bir sunucuya asla gitmez. Arayüz sunucu ayarı düzenleme formunda şifre kutusunu zorunlu tutmalıdır. Yerel postalar, kurallar, ertelemeler, taslaklar yerinde kalır: `status.state: "auth_error"` iken arayüz hesabı sildirmek yerine "Şifreyi güncelle" kutusuyla `{"password": "..."}` göndermelidir. Şifre hiçbir yanıtta dönmez. Diğer alanlar (`email`, `provider`) değiştirilemez (`400`).
 
 İmza düz metindir; yazma penceresi açılırken arayüz gövdeye ekler (bkz. §8 `prefill.signature`).
 ### `DELETE /api/accounts/:id` - hesabı ve yerel postalarını siler (sunucudaki postalara dokunmaz) → `{"ok": true}`
