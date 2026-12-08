@@ -46,7 +46,8 @@ test('anahtar dosyası 0600, veritabanında düz şifre yok', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kumru-test-'));
   try {
     const app = await createApp({ dataDir: dir, quiet: true, demo: true, backend: {} });
-    assert.equal(fs.statSync(path.join(dir, 'key')).mode & 0o777, 0o600);
+    // Windows'ta POSIX kipi yok (dosya kullanıcı profilinin ACL'siyle korunur); kip yalnız POSIX'te sınanır.
+    if (process.platform !== 'win32') assert.equal(fs.statSync(path.join(dir, 'key')).mode & 0o777, 0o600);
     await addAccount(app, { provider: 'other', email: 'gizli@example.com', password: 'cok-gizli-parola-123', imap: { host: 'imap.example.com', port: 993, security: 'tls' }, smtp: { host: 'smtp.example.com', port: 465, security: 'tls' } });
     app.settings.patch({ ai_api_key: 'sk-test-anahtar-456' });
     assert.equal(app.settings.aiKey(), 'sk-test-anahtar-456');
