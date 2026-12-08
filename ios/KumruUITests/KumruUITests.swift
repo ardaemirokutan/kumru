@@ -154,11 +154,11 @@ final class KumruUITests: XCTestCase {
         sleep(3)
         XCUIDevice.shared.press(.home)
         sleep(2)
-        // Kumru yerinde kaldı mı: kullanıcının yapacağı gibi durum çubuğundaki "geri dön" bağlantısıyla dönülür.
-        // (`app.activate()` Safari öndeyken CI simülatöründe "launch" zaman aşımına uğruyordu: deneme 3.)
-        let crumb = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["breadcrumb"]
-        XCTAssertTrue(crumb.waitForExistence(timeout: 15), "Safari'de Kumru'ya dönüş bağlantısı yok")
-        crumb.tap()
+        // Kumru yerinde kaldı mı: Safari kapatılır (ana ekrana düşülür), Kumru öne alınır; aynı konuşma duruyor olmalı.
+        // Safari öndeyken doğrudan `app.activate()` CI simülatöründe "launch" zaman aşımına uğruyordu (deneme 3);
+        // ana ekrandan öne alma, arka plan sınamasındaki (test8) yolun aynısıdır.
+        safari.terminate()
+        app.activate()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30), "Kumru öne gelmedi")
         XCTAssertTrue(any("evil.example.net").waitForExistence(timeout: 20), "Kumru dış adrese gitmiş olabilir")
         shot("10-dis-baglantidan-donus")

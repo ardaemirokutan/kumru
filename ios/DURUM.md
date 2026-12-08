@@ -4,7 +4,7 @@ Oturum kesilirse buradan devam edilir. Dal: `ios-kabuk` (yalnız bu dala itilir;
 
 ## Tur 2: gerçek motor (kumru-core, demo kipi)
 
-- **CI denemesi (bu tur):** 6 / 12 (itildi, sonuç bekleniyor)
+- **CI denemesi (bu tur):** 7 / 12 (itildi, sonuç bekleniyor)
 - **Deneme 1** (https://github.com/ardaemirokutan/kumru/actions/runs/48057647118, 84fbac2): KIRMIZI, 6/8 sınama geçti.
   Görülenler: kumru-core + gömülü SQLite iki iOS hedefine derlendi (`core/` değişmeden), bağlandı
   (`KUMRU_RUST_LIBS = -framework CoreFoundation -liconv -lSystem -lc -lm`), macOS'ta `cargo test` geçti; simülatörde
@@ -40,6 +40,17 @@ Oturum kesilirse buradan devam edilir. Dal: `ios-kabuk` (yalnız bu dala itilir;
   yazılan metin gövdede ve gövde ekranda; dokunuştan sonra uygulama hâlâ açık mı); dış bağlantı sınamasında gevşetme
   (`XCTExpectFailure`) GERİ ALINDI, dönüş durum çubuğundaki geri bağlantısıyla yapılıyor ve katı doğrulanıyor.
   Beklenti: yazma sınaması yine düşebilir; amaç çökme raporunu görmek. Sonra kök neden.
+- **Deneme 6** (https://github.com/ardaemirokutan/kumru/actions/runs/48110473693, 2a52874): KIRMIZI, demo 6/8.
+  Yazma sınamasının yeni katı koşulları GEÇTİ: klavye açıkken başlık ve Gönder dokunulabilir, Gönder klavyenin üstünde.
+  Sonra gövdeye dokunuşta uygulama yine çöktü. Çökme raporu (`cokme/Kumru-*.ips`): ana iş parçacığı, SIGABRT,
+  `-[UIGestureRecognizer _delayTouchesForEvent:inPhase:]` -> `-[__NSArrayM insertObject:atIndex:]` (nil nesne);
+  yığında bizim kodumuz yok, dokunuş olayının UIKit içindeki dağıtımında. Bu, yalnız görünümü SwiftUI'nin
+  küçülttüğü kipte oluyor (deneme 3'te, küçültme yokken, aynı dokunuş çalıştı).
+  Dış bağlantı: Safari öne geldi; `springboard.buttons["breadcrumb"]` bu iOS'ta YOK. ÇIKMAZ: tekrarlama.
+- **Deneme 7'de değişen:** küçültme SwiftUI'den alındı, UIKit'e verildi (`WebViewController`: web görünümünün altı
+  `keyboardLayoutGuide.topAnchor`'a bağlı; SwiftUI bütün güvenli alanları yok sayıyor). Dış bağlantı dönüşü:
+  Safari sonlandırılır, sonra `app.activate()` (deneme 4'te bu biçimde geçmişti), katı doğrulama.
+  Çökme sürerse sıradaki seçenek: görünümü hiç küçültmemek + WKWebView kaydırmasını sıfırda tutmak (deneme 3 kipi).
 - **Bilinen not:** yerel `main`'de itilmemiş `kumru-mail` commit'leri vardı; bu dal onları yayımlamamak için
   `origin/main` ile birleştirildi. `kumru-core` ileride `kumru-mail`'e (TLS) bağlanınca `kumru-ffi/Cargo.lock`
   yenilenmeli ve TLS sandığının iOS derlemesi bu hatta görülmeli.
