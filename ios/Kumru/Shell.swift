@@ -12,6 +12,11 @@ final class Shell: NSObject, WKNavigationDelegate {
     override init() {
         super.init()
         webView.navigationDelegate = self
+        // Yakınlaştırma kapalı: yoksa iOS, yazı boyutu 16 px'ten küçük bir alana odaklanınca sayfayı büyütüp yana kaydırır.
+        // shortcut: görme güçlüğü olanlar için iki parmakla büyütme de kapanır; web/ alanları 16 px olunca bu betik kaldırılabilir.
+        webView.configuration.userContentController.addUserScript(WKUserScript(
+            source: "document.querySelector('meta[name=viewport]').content += ', maximum-scale=1, user-scalable=no'",
+            injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         webView.scrollView.contentInsetAdjustmentBehavior = .never // güvenli alan boşluklarını sayfanın CSS'i verir
         webView.scrollView.bounces = false                         // uygulama kabuğu lastik gibi esnemesin; listeler kendi içinde kayar
         webView.isOpaque = false

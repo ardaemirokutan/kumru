@@ -30,6 +30,7 @@ final class KumruUITests: XCTestCase {
 
         // Gelen kutusu satırı yalnız oturum çerezi alındıysa gelir (/api/threads çerezsiz 401 döner).
         XCTAssertTrue(element(containing: "Yer tutucu motor: 1. başlatma").waitForExistence(timeout: 90), "arayüz yüklenmedi:\n\(app.debugDescription)")
+        sleep(2) // erişilebilirlik ağacı ilk çizimden önce hazır olabiliyor; görüntü boş çıkmasın
         shot("2-gelen-kutusu")
 
         // Arka plan: sınama bayrağı motoru durdurur. Öne gelince kabuk yanıt alamaz, motoru yeniden başlatıp arayüzü yükler.
