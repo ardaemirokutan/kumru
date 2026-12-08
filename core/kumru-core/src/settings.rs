@@ -134,6 +134,15 @@ pub fn google_secret(app: &App, db: &Connection) -> Res<Option<String>> {
 pub fn password_hash(db: &Connection) -> Res<Option<String>> {
     read(db, "password_hash")
 }
+/// Parolayı belirler/değiştirir; var olan oturum çerezleri geçersiz kalır.
 pub fn set_password_hash(db: &Connection, h: &str) -> Res<()> {
-    write(db, "password_hash", h)
+    write(db, "password_hash", h)?;
+    bump_session_epoch(db)
+}
+/// Oturum dönemi (yoksa 0): çerez imzasına girer. Node motoruyla ortak şema: settings.session_epoch, tam sayı metni.
+pub fn session_epoch(db: &Connection) -> Res<i64> {
+    Ok(read(db, "session_epoch")?.and_then(|v| v.trim().parse().ok()).unwrap_or(0))
+}
+pub fn bump_session_epoch(db: &Connection) -> Res<()> {
+    write(db, "session_epoch", &(session_epoch(db)? + 1).to_string())
 }

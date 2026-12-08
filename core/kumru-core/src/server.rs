@@ -138,8 +138,11 @@ impl State {
         !self.loopback && name.trim_start_matches('[').trim_end_matches(']').parse::<IpAddr>().is_ok()
     }
 
+    // İmzalanan metin "session:<exp>:<dönem>". Dönem (ayarlarda session_epoch) çıkışta ve parola değişiminde artar: var olan
+    // bütün çerezler geçersiz kalır. Çerez değerinin biçimi değişmez (<exp>.<imza>); şema Node motoruyla ortaktır.
     fn sign(&self, exp: &str) -> String {
-        b64url(&hmac_sha256(&self.app.cookie_key, format!("session:{exp}").as_bytes()))
+        let epoch = crate::settings::session_epoch(&self.app.db()).unwrap_or(0);
+        b64url(&hmac_sha256(&self.app.cookie_key, format!("session:{exp}:{epoch}").as_bytes()))
     }
     fn authed(&self, cookie: &str) -> bool {
         let Some(c) = re!(r"(?:^|;\s*)kumru_session=(\d+)\.([\w-]+)").captures(cookie) else { return false };
@@ -193,11 +196,14 @@ impl State {
         if rel.ends_with('/') || ext_of(&rel).is_none() {
             rel = "/index.html".into();
         }
-        // Yol geçişi: ".." parçası, ters bölü ya da NUL içeren yol web klasörünün dışına çıkamadan reddedilir.
-        if rel.split('/').any(|seg| seg == ".." || seg.contains(['\\', '\0'])) {
+        // Yol geçişi: yalnız olağan yol bileşenleri (.., kök, sürücü öneki yok); ters bölü, NUL ve ':' (Windows sürücüsü / ADS) reddedilir.
+        // Birleştirilen yol kanonikleştirilir ve web klasörünün içinde kaldığı doğrulanır (sembolik bağla dışarı çıkış dahil).
+        let rel_path = std::path::Path::new(rel.trim_start_matches('/'));
+        if rel.contains(['\\', '\0', ':']) || rel_path.components().any(|c| !matches!(c, std::path::Component::Normal(_))) {
             return nf();
         }
-        let file = self.web_dir.join(rel.trim_start_matches('/'));
+        let Ok(root) = self.web_dir.canonicalize() else { return nf() };
+        let Some(file) = root.join(rel_path).canonicalize().ok().filter(|f| f.starts_with(&root)) else { return nf() };
         match std::fs::read(&file) {
             Ok(data) => send(200, data, &[("content-type", mime(&ext_of(&rel).unwrap_or_default())), ("content-security-policy", APP_CSP), ("cache-control", "no-cache"), ("x-frame-options", "DENY")]),
             Err(_) => nf(),
@@ -299,23 +305,35 @@ async fn handle_inner(st: &Arc<State>, remote: SocketAddr, req: Request<Incoming
         return Ok(send_json(&json!({ "authenticated": authed, "password_login": pw, "demo": st.app.demo, "version": *VERSION }), &[]));
     }
     if p == "/api/login" && method == "POST" {
+        let too_many = || err(429, "too_many_attempts", "Çok fazla hatalı deneme. Bir dakika sonra yeniden deneyin.");
         if now_ms() < st.fails.lock().expect("kilit").1 {
-            return Err(err(429, "too_many_attempts", "Çok fazla hatalı deneme. Bir dakika sonra yeniden deneyin."));
+            return Err(too_many());
         }
         let b = json_of(&read(req).await?)?;
-        let good = st.use_key(g(&b, "key")) || g(&b, "password").as_str().is_some_and(|pw| check_password(pw, crate::settings::password_hash(&st.app.db()).ok().flatten().as_deref()));
-        let mut f = st.fails.lock().expect("kilit");
-        if !good {
+        // Deneme, (yavaş) parola doğrulamasından ÖNCE kilit altında sayılır: eşzamanlı istekler sınırı aşamaz.
+        {
+            let mut f = st.fails.lock().expect("kilit");
+            if now_ms() < f.1 {
+                return Err(too_many());
+            }
             f.0 += 1;
             if f.0 >= 5 {
                 *f = (0, now_ms() + 60000);
             }
+        }
+        let hash = crate::settings::password_hash(&st.app.db())?;
+        let good = st.use_key(g(&b, "key")) || g(&b, "password").as_str().is_some_and(|pw| check_password(pw, hash.as_deref()));
+        if !good {
             return Err(err(401, "bad_credentials", "Parola ya da anahtar hatalı"));
         }
-        f.0 = 0;
+        *st.fails.lock().expect("kilit") = (0, 0);
         return Ok(send_json(&json!({ "ok": true }), &[("set-cookie", &st.session_cookie(https, false))]));
     }
     if p == "/api/logout" && method == "POST" {
+        // Tek kullanıcılı uygulama: çıkış bütün cihazlardan çıkıştır. Yalnız geçerli oturum dönemi artırabilir.
+        if authed {
+            crate::settings::bump_session_epoch(&st.app.db())?;
+        }
         return Ok(send_json(&json!({ "ok": true }), &[("set-cookie", &st.session_cookie(https, true))]));
     }
     if !authed {

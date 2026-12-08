@@ -29,7 +29,7 @@ pub fn plain(s: &str, max: usize) -> String {
     cut(crate::html::js_trim(&s), max).to_string()
 }
 fn no_urls(s: &str) -> String {
-    re!(r"(?i-u)\bhttps?://\S+").replace_all(s, "[bağlantı]").into_owned()
+    re!(r"(?i)(?-u:\b)https?://\S+").replace_all(s, "[bağlantı]").into_owned()
 }
 
 // ---- sahte sağlayıcı (src/ai/mock.js): ağ yok, çıktı girdiden türetilir ----
