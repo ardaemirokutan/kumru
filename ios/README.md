@@ -1,172 +1,239 @@
 # Kumru iOS kabuğu
 
-iPhone uygulamasının kabuğu ve derleme hattı. Bugün içinde **yer tutucu** bir motor var: amaç, gerçek Rust motoru
-(`kumru-core`) bitmeden "Rust kitaplığı uygulamaya gömülür, 127.0.0.1'de sunucu açar, WKWebView ona bağlanır" zincirini
-uçtan uca kanıtlamaktı. Posta okumaz, göndermez.
+iPhone uygulaması: Rust motoru (`core/kumru-core`) statik kitaplık olarak uygulamaya gömülür, uygulama açılınca
+motoru 127.0.0.1'de başlatır ve tam ekran WKWebView'u ona açar. Arayüz masaüstüyle aynı `web/` dosyalarıdır.
+
+Bugünkü durum: motor **demo kipinde** (uydurma posta kutusu, bellekte) simülatörde uçtan uca çalışıyor. Gerçek posta
+bağlantısı motorun aşama 2'sine bağlı; o gelince yalnız demo bayrağı kalkar. Hiçbir gerçek cihazda denenmedi,
+TestFlight'a hiçbir şey yüklenmedi.
 
 ## Mimari
 
 ```
 Kumru.app
 ├─ Swift kabuğu (ios/Kumru)         SwiftUI yaşam döngüsü + tam ekran WKWebView
-├─ libkumru_ffi.a (ios/kumru-ffi)   Rust statik kitaplığı, C arayüzü: include/kumru.h
+├─ libkumru_ffi.a (ios/kumru-ffi)   C arayüzü (include/kumru.h) + kumru-core + gömülü SQLite
 └─ web/                             depo kökündeki web/ klasörünün kopyası (derlemede alınır)
 ```
 
+`ios/kumru-ffi` ince bir sarmalayıcıdır; `core/` içinde hiçbir dosya değişmedi.
+
+- `src/lib.rs`: C sınırı. `unsafe` yalnız burada. Dört işlev: `kumru_start(data_dir, web_dir) -> port`,
+  `kumru_launch_key()`, `kumru_string_free()`, `kumru_stop()`.
+- `src/engine.rs`: `core/kumru/src/main.rs` ile aynı çağrılar (`App::create`, `server::serve`, `App::start`), kendi
+  tokio çalışma zamanında (2 iş parçacığı). Farklar:
+  - Port: son port veri klasöründeki `port` dosyasından okunur, boşsa yine o kullanılır, doluysa rastgele port.
+    Aynı port = aynı köken: arayüzün yerel depolaması (tema, stil, dil) açılışlar arasında korunur (simülatörde görüldü).
+  - Açılış anahtarı: `kumru-core` sunucu başına tek anahtar üretir. Kabuk arayüzü her yeniden yüklediğinde yeni anahtar
+    ister; ikinci istekte sarmalayıcı sunucuyu aynı portta, aynı `App` üzerinde yeniden açar (posta durumu ve oturum
+    çerezleri korunur).
+  - Durdurma: çalışma zamanı kapatılır; dinleyici, açık bağlantılar ve zamanlayıcı düşer, port boşalır.
+- Demo kipi: `KUMRU_DEMO=1` ortam değişkeni varsa `AppOptions.demo = true`.
+
 Açılışta `Shell.swift`:
 
-1. `kumru_start(veri klasörü, web klasörü)` çağırır. Veri klasörü `Application Support/Kumru`, web klasörü paketin
-   içindeki `web/`. Motor 127.0.0.1'de bir port açar ve numarasını döner. Portu veri klasöründe saklar, sonraki açılışta
-   boşsa yine onu kullanır (aynı port = aynı köken; arayüzün yerel depolaması korunur). `desktop/main.js` ile aynı desen.
-2. `kumru_launch_key()` ile tek kullanımlık açılış anahtarı alır ve WKWebView'u
-   `http://127.0.0.1:<port>/?y=<n>#key=<anahtar>` adresine açar. Sayfa anahtarı `POST /api/login`'e gönderip oturum
-   çerezini alır (`docs/API.md`, kimlik doğrulama). Kullanıcı parola görmez.
-3. Gezinme kuralı: yalnız kendi kökeni (`http://127.0.0.1:<port>`) ve `about:blank`/`about:srcdoc` yüklenir. Ana
-   çerçevedeki dış `http/https/mailto` bağlantıları sistemde (Safari, Mail) açılır; e-posta iframe'i dışarı gidemez.
-4. Öne gelince `GET /api/session` ile motoru yoklar (2 sn); yanıt yoksa motoru yeniden başlatıp arayüzü yeni
-   anahtarla yükler. Web içerik süreci ölürse arayüz yeniden yüklenir.
+1. `KUMRU_DEMO` derleme koşulu varsa `setenv("KUMRU_DEMO", "1")`. `project.yml` bu koşulu **yalnız Debug**
+   yapılandırmasında tanımlar; Release derlemesi gerçek kutuyla (`Application Support/Kumru`) açılır.
+2. `kumru_start(Application Support/Kumru, <paket>/web)`; ardından `kumru_launch_key()` ile
+   `http://127.0.0.1:<port>/?y=<n>#key=<anahtar>` yüklenir. Sayfa anahtarı `POST /api/login`'e gönderir, oturum çerezini
+   alır; kullanıcı parola görmez. (`?y=<n>` her yüklemede değişir: yalnız `#...` değişirse WKWebView sayfayı yeniden
+   yüklemez.)
+3. Gezinme: yalnız kendi kökeni ve `about:blank`/`about:srcdoc` yüklenir. Dış `http/https/mailto` bağlantıları
+   (yeni pencere istekleri ve `window.open` dahil) sistemde açılır; e-posta iframe'i kendi içinde başka yere gidemez.
+4. İndirme: `download` öznitelikli bağlantılar, `Content-Disposition: attachment` yanıtları ve gösterilemeyen türler
+   `WKDownload` ile indirme başına ayrı bir geçici klasöre iner, sonra sistem paylaşım sayfası açılır (Dosyalar'a
+   kaydet, başka uygulamada aç). Dosya adı sunucudan gelir: yalnız son parçası kullanılır; boş, `.`, `..` ya da nokta
+   ile başlayan ad `ek` olur; yol klasörün dışına çıkıyorsa indirme iptal edilir; sayfa kapanınca yalnız o klasör silinir.
+5. Öne gelince `GET /api/session` ile motor yoklanır (2 sn); yanıt yoksa motor yeniden başlatılır ve arayüz yeni
+   anahtarla yüklenir. Web içerik süreci ölürse arayüz yeniden yüklenir.
 
-`Info.plist`: paket kimliği `dev.kumru.app`, görünen ad "Kumru", ATS istisnası yalnız `NSAllowsLocalNetworking`
-(keyfi yüklemelere izin yok), yalnız iPhone. Simge derlemede `web/icons/kumru-maskable-512.png` dosyasından üretilir.
-Telemetri, çökme raporu, üçüncü taraf SDK yok.
+`Info.plist`: görünen ad "Kumru", ATS istisnası yalnız `NSAllowsLocalNetworking` (keyfi yüklemelere izin yok), yalnız
+iPhone. Paket kimliği `dev.ardaemiro.kumru` (`project.yml`). Simge derlemede `web/icons/kumru-maskable-512.png`
+dosyasından üretilir. Telemetri, çökme raporu, üçüncü taraf SDK yok.
 
-Rust tarafında tek dış bağımlılık `getrandom` (anahtar ve oturum belirteci için işletim sistemi rastgele kaynağı).
-`unsafe` yalnız C sınırında (`kumru-ffi/src/lib.rs`).
+## SQLite ve FTS5
+
+Karar: **gömülü SQLite** (`kumru-core`'un varsayılan `bundled-sqlite` özelliği; rusqlite SQLite'ı kaynaktan, FTS5 açık
+derler). Gerekçe: masaüstüyle aynı SQLite sürümü ve aynı FTS5 davranışı; iOS'un sistem SQLite'ının sürümüne ve derleme
+seçeneklerine bağımlılık yok. Sistem SQLite'ı denenmedi (gerek kalmadı).
+
+Kanıt (CI): `libsqlite3-sys` C kaynağı `aarch64-apple-ios-sim` ve `aarch64-apple-ios` için Xcode araç zinciriyle
+derlendi (hedef başına yaklaşık 50 sn); `kumru-core` açılışta FTS5 sınaması yapar ve geçmezse başlamaz; simülatörde
+uygulama açıldı ve arama sınaması (`test3Arama`: "kapadokya" araması yalnız ilgili konuşmayı bırakır) geçti.
+`hazirla.sh`, C derlemesi uygulamayla aynı en düşük iOS sürümünü hedeflesin diye `IPHONEOS_DEPLOYMENT_TARGET=16.0` verir.
+
+Rust kitaplığının bağlanırken istediği sistem kitaplıklarını tahmin etmiyoruz: `hazirla.sh` bunları rustc'nin
+`native-static-libs` notundan okuyup `build/Rust.xcconfig`'e yazar (bugün: `-framework CoreFoundation -liconv -lSystem
+-lc -lm`).
+
+Diğer bağımlılıklar: `getrandom` iOS'ta sistem kaynağını kullanır (ek ayar gerekmedi); tarih/saat biçimi arayüzde
+tarayıcının yerel ayarından gelir (simülatörde `tr_TR` ile Türkçe tarih ve arayüz görüldü).
 
 ## Hat nasıl çalışır
 
-Bu depo Mac'siz geliştirilir; derleme ve simülatör GitHub Actions'ta: `.github/workflows/ios.yml`. Yalnız `ios-kabuk`
-dalına itince ya da elle (`workflow_dispatch`) çalışır. Gizli anahtar ve imzalama yok.
+Bu depo Mac'siz geliştirilir; derleme ve simülatör GitHub Actions'ta: `.github/workflows/ios.yml`. `ios-kabuk` dalına
+itince ya da elle (`workflow_dispatch`) çalışır. Simülatör işi gizli değer ve imzalama istemez.
 
 | Adım | Ne yapar |
 |---|---|
-| Rust hedefleri | `rustup target add aarch64-apple-ios-sim aarch64-apple-ios` |
-| Motor sınamaları | `cargo test --locked` (koşucunun kendi mimarisinde; C arayüzü üzerinden) |
-| `ios/hazirla.sh` | iki hedef için `libkumru_ffi.a`, `web/` kopyası (`ios/build/web`), 1024 px simge |
-| XcodeGen | `ios/project.yml` -> `ios/Kumru.xcodeproj` (depoya girmez) |
-| Simülatör | en yeni iOS çalışma zamanındaki ilk iPhone başlatılır |
-| Derleme | `xcodebuild build-for-testing -sdk iphonesimulator` |
-| XCUITest | uygulamayı açar, gelen kutusu satırını bekler, arka plana alıp geri getirir, arama kutusuna dokunur |
+| Motor sınamaları | `ios/kumru-ffi` içinde `cargo test --locked` (macOS): C arayüzü üzerinden giriş, demo postası, FTS5 araması, yeni anahtar, durdur/yeniden başlat |
+| `ios/hazirla.sh` | iki hedef için `libkumru_ffi.a`, `build/Rust.xcconfig`, `web/` kopyası (`build/web`), 1024 px simge |
+| `ios/proje-uret.sh` | XcodeGen ile `project.yml` -> `Kumru.xcodeproj` (depoya girmez); XcodeGen sürümü ve SHA-256 özeti betikte sabit |
+| Simülatör | en yeni iOS çalışma zamanındaki ilk iPhone |
+| XCUITest | `ios/KumruUITests`: aşağıdaki 8 sınama, Türkçe arayüzle |
 | Bağımsız doğrulama | `simctl launch` + `simctl io screenshot` |
 | Cihaz denetimi | `xcodebuild build -sdk iphoneos CODE_SIGNING_ALLOWED=NO` (yalnız derleme) |
-| Çıktılar | `kumru-ios` artifact'ı: ekran görüntüleri ve derleme/sınama günlükleri |
+| Çıktılar | `kumru-ios` artifact'ı: ekran görüntüleri, derleme ve sınama günlükleri |
 
-**Proje üreteci: XcodeGen.** Koşucu imajında (`macos-26`, resmî `actions/runner-images` listesi, 2026-12-08) XcodeGen
-de Tuist de kurulu gelmiyor. XcodeGen tek bir arşivden iner (sürüm ve SHA-256 iş akışında sabit), tanımı tek YAML
-dosyası ve elle yazılabiliyor. Tuist ek kurulum aracı ve Swift ile yazılmış proje tanımı ister; SwiftPM tek başına iOS
-uygulama paketi üretmez. Bu ölçekte en az parça XcodeGen.
+Proje üreteci XcodeGen: koşucu imajında XcodeGen de Tuist de kurulu gelmiyor; XcodeGen tek arşivden iner ve tanımı
+elle yazılabilen tek YAML dosyası.
 
 Mac'te elle:
 
 ```sh
 rustup target add aarch64-apple-ios-sim
 ios/hazirla.sh
-xcodegen generate --spec ios/project.yml
+ios/proje-uret.sh
 open ios/Kumru.xcodeproj
 ```
 
-Yer tutucu motoru Mac'siz denemek: `cd ios/kumru-ffi && cargo test` ve
-`cargo run --example serve -- /tmp/kumru-veri ../../web` (yazdırdığı adresi tarayıcıda açın).
+Mac'siz (Linux, Docker) yalnız sarmalayıcı sınanabilir: `ios/kumru-ffi` içinde `cargo test --locked`.
 
-## Gerçek motora geçiş
+`kumru-ffi/Cargo.lock`, `core/Cargo.lock`'un kopyasından üretildi (aynı sürümler). `kumru-core`'un bağımlılıkları
+değişince yenilenmeli; yoksa `--locked` derleme durur.
 
-Swift kabuğu motoru yalnız `ios/kumru-ffi/include/kumru.h` üzerinden tanır; bu dosya ve Swift tarafı **değişmez**:
+## Doğrulananlar (simülatör, demo kipi)
 
-```c
-int32_t kumru_start(const char *data_dir, const char *web_dir); // port (> 0); -1 geçersiz, -2 başlatılamadı
-char   *kumru_launch_key(void);                                  // yeni tek kullanımlık anahtar; yoksa NULL
-void    kumru_string_free(char *s);
-void    kumru_stop(void);
-```
+Son çalışma, sürümler ve deneme sayısı: `ios/DURUM.md`. XCUITest'in doğruladıkları:
 
-Adımlar:
+| Sınama | Doğrulanan |
+|---|---|
+| `test1GelenKutusuKonusmaOzet` | Demo gelen kutusu ("Kapadokya gezisi planı" dahil); konuşma açılır, gövde ve "Özetle" görünür; özet kartı gelir |
+| `test2YazmaPenceresi` | "Yeni posta" penceresi, klavyeyle yazı |
+| `test3Arama` | Arama motorda çalışır (FTS5): ilgisiz konuşma listeden çıkar |
+| `test4AyarlarGorunumStili` | Ayarlar > Görünüm > stil seçimi (Sade / Canlı / Keskin) |
+| `test5KoduKopyala` | "Kodu kopyala" düğmesi "Kopyalandı" der (pano yazımı WKWebView'da çalışıyor) |
+| `test6EkIndirme` | Eke dokununca dosya iner ve paylaşım sayfası açılır |
+| `test7DisBaglantiSafaride` | Postadaki dış bağlantı Safari'yi öne getirir; Kumru aynı konuşmada kalır |
+| `test8ArkaPlandanDonus` | Arka planda motor durdurulur (sınama bayrağı); öne gelince kabuk motoru yeniden başlatır, arayüz yeniden yüklenir |
 
-1. `ios/kumru-ffi/Cargo.toml`: `kumru-core` bağımlılığını ekleyin (`path = "../../core/..."`), `Cargo.lock`'u yenileyin.
-2. `ios/kumru-ffi/src/lib.rs`: `use placeholder as engine;` satırını, şu dört işlemi `kumru-core` üzerinden sağlayan
-   küçük bir uyarlayıcıyla değiştirin (`lib.rs`'in geri kalanı aynı kalır):
-   - `Engine::start(data_dir: &Path, web_dir: &Path) -> io::Result<Engine>`
-   - `Engine::port(&self) -> u16`
-   - `Engine::launch_key(&self) -> io::Result<String>`
-   - `Engine::stop(self)`
-3. `src/placeholder.rs`, `fixtures/`, `examples/serve.rs` silinir; `tests/smoke.rs` gerçek motora göre güncellenir.
-4. `ios/KumruUITests/KumruUITests.swift` yer tutucunun "Yer tutucu motor: N. başlatma" satırını bekliyor; gerçek
-   motorda yerine demo verisinden bir satır ve yeniden başlatmayı gösteren başka bir işaret konmalı.
+Ayrıca görülenler: güvenli alan (içerik saat/çentik altına girmiyor), giriş akışı (anahtar -> `HttpOnly;
+SameSite=Strict` çerez) WKWebView'da çalışıyor, düz `http://127.0.0.1` yalnız `NSAllowsLocalNetworking` ile
+yükleniyor, `aarch64-apple-ios` (gerçek cihaz) için kitaplık ve uygulama imzasız **derleniyor**.
 
-Gerçek motorun uyması gereken davranış (yer tutucu bunları uygular, `tests/smoke.rs` sınar):
+Arama alanında yakınlaştırma: ilk turda (eski arayüz) arama kutusuna odaklanınca iOS sayfayı büyütüp yana
+kaydırıyordu (alan yazısı 16 px'ten küçüktü) ve kabuk yakınlaştırmayı kapatıyordu. Yeni arayüzde (`web/css/app.css`:
+`.search-i` 16 px; dokunmatik ekranda `input, select, textarea` en az 16 px) sorun yok; kabuktaki yakınlaştırma
+engeli kaldırıldı, iki parmakla büyütme yeniden çalışır. `web/` dosyalarına dokunulmadı.
 
-- Yalnız 127.0.0.1'de dinler. `kumru_start` çağıranı uzun süre bekletmez (Swift bunu ana iş parçacığında çağırır):
-  çalışma zamanı kendi iş parçacığında kurulur.
-- Son portu veri klasöründe saklar, boşsa onu yeniden kullanır.
-- `kumru_launch_key` her çağrıda yeni anahtar üretir (kabuk arayüzü her yeniden yüklediğinde yenisini ister).
-- `kumru_stop` dönmeden port bırakılmış olur; ardından `kumru_start` aynı portu alabilir.
-- Dinleme soketi hata verirse (aşağıda "Arka plan") motor sessizce dönüp durmaz: istekler yanıtsız kalır ki kabuğun
-  yoklaması bunu görüp motoru yeniden başlatsın.
+## Motor yeniden başlayınca veri
 
-## Doğrulananlar
-
-Son yeşil çalışma ve gerçek sürümler `ios/DURUM.md` içinde. Simülatörde (iPhone 17 Pro, iOS 26.5) görülenler:
-
-- Rust statik kitaplığı `aarch64-apple-ios-sim` için derlendi, Swift uygulamasına ek bağlayıcı bayrağı gerekmeden bağlandı.
-- Uygulama açıldı, gömülü motor `web/` arayüzünü sundu, Kumru gelen kutusu ekrana geldi.
-- Giriş akışı WKWebView'da çalıştı: `#key=` -> `POST /api/login` -> `HttpOnly; SameSite=Strict` çerez -> çerez isteyen
-  uçlar. Düz `http://127.0.0.1` yüklemesi yalnız `NSAllowsLocalNetworking` ile geçti.
-- Arka plandan dönüşte ölü motorun yeniden başlatılması: sınama bayrağı (`-kumruTestStopInBackground`) arka planda
-  motoru durdurur; öne gelince ekranda "2. başlatma" görülür.
-- Güvenli alan: içerik saat/çentik altına girmiyor, alt çubukla çakışmıyor (ekran görüntüleri).
-- Klavye: arama kutusuna dokununca yazılım klavyesi açıldı, sayfa yana kaymadı (kabuk yakınlaştırmayı kapatır).
-- `aarch64-apple-ios` (gerçek cihaz) için kitaplık ve uygulama **derlendi** (imzasız).
+- **Demo kipi:** kutu bellektedir. Motor yeniden başlayınca (uygulama yeniden açılınca ya da arka plandan dönüşte
+  motor ölmüşse) demo kutusu baştan kurulur: demo içinde yapılan her değişiklik (okundu, arşiv, taslak) sıfırlanır ve
+  oturum çerezi geçersiz kalır (kabuk yeni anahtarla girer). Arayüzün yerel depolaması (stil, tema) korunur.
+- **Gerçek kip:** veritabanı `Application Support/Kumru/kumru.db` dosyasındadır ve anahtar dosyası kalıcıdır; yeniden
+  başlatmada posta durumu ve oturum çerezi korunur. Bu yol `kumru-core`'un kendi sınamalarında var; **iOS'ta
+  çalıştırılmadı** (Release yapılandırması simülatörde denenmedi).
+- Yeniden başlatma arayüzü baştan yükler: yazılmakta olan, henüz taslak olarak kaydedilmemiş metin kaybolabilir.
 
 ## Doğrulanmayanlar
 
-- **Gerçek cihaz.** Hiçbir iPhone'da çalıştırılmadı.
-- **İmzalama, TestFlight, App Store.** Hiçbiri yapılmadı.
-- **Gerçek arka plan davranışı.** Simülatör uygulamayı gerçek cihaz gibi askıya almaz ve soketi geri almaz; yalnız
-  kabuğun kurtarma yolu, motor elle durdurularak sınandı.
-- **Dış bağlantıların Safari'de açılması.** Kod var (`Shell.swift`, gezinme kuralı), ama yer tutucu arayüzde dış
-  bağlantıya ulaşan bir sınama adımı yok.
-- **Ek indirme.** WKWebView `download` bağlantılarını kendiliğinden kaydetmez; `WKDownloadDelegate` yazılmadı.
-- **Bildirimler.** WKWebView'da web Bildirim API'si ve (bu kökende) servis çalışanı yok; arayüz bunları zaten
-  "desteklenmiyor" diye ele alıyor. Yerel bildirim için kabuğa ayrı iş gerekir.
-- **Gerçek motorun C bağımlılıkları.** TLS (ring / aws-lc) ve gömülü SQLite gibi C derleyen sandıkların iOS
-  hedeflerine çapraz derlenmesi denenmedi; yer tutucu salt Rust.
-- **iPad, yatay kullanım, koyu tema, erişilebilirlik (VoiceOver, Dinamik Yazı).** Bakılmadı. Yakınlaştırma kapalı
-  olduğu için iki parmakla büyütme de çalışmaz.
+- **Gerçek cihaz**, imzalama, TestFlight, App Store: hiçbiri yapılmadı.
+- **Gerçek arka plan davranışı.** Simülatör uygulamayı gerçek cihaz gibi askıya almaz; yalnız kurtarma yolu, motor
+  elle durdurularak sınandı.
+- **Gerçek kip (Release).** Bugün hesap ekleme motor tarafında 501 döner (aşama 2); Release derlemesi boş kutu ve
+  hesap sihirbazıyla açılır.
+- **Blob ile indirme** (sunucudaki büyük ekler: arayüz belleğe alıp `blob:` bağlantısıyla kaydettirir) ve `.eml`
+  indirme: kod yolu var, sınanmadı.
+- **SSE (canlı güncelleme)** WKWebView'da ayrıca sınanmadı; arayüzde bağlantı hatası görülmedi.
+- **Panonun içeriği.** Sınama düğmenin "Kopyalandı" demesine bakar; panodaki metni okumaz.
+- **iPad, yatay kullanım, koyu tema, VoiceOver, Dinamik Yazı.** Bakılmadı.
+- **TLS sandığının iOS derlemesi.** `kumru-core` bugün dışarı bağlanmıyor. Aşama 2 `kumru-mail` (rustls) bağlanınca
+  ring / aws-lc gibi C/assembly derleyen sandıklar bu hatta ilk kez derlenecek.
 - **Simge.** 512 px logodan büyütülüyor; mağaza için 1024 px özgün dışa aktarım daha doğru olur.
+
+## Bildirimler (yalnız araştırma; uygulanmadı)
+
+- WKWebView'da web Bildirim API'si (`window.Notification`) yok; arayüz bunu "desteklenmiyor" sayıp bildirim
+  önerisini göstermiyor (simülatörde gelen kutusunda öneri kartı çıkmadı).
+- Köprü tasarımı (yazılmadı): kabuk `WKUserScript` ile `Notification` benzeri küçük bir nesne tanımlar; izin isteği
+  ve gösterim `WKScriptMessageHandler` üzerinden `UNUserNotificationCenter`'a (yerel bildirim) gider. Bildirime
+  dokunulunca kabuk ilgili konuşmanın adresini yükler. Bu, `web/` tarafında değişiklik gerektirmeyebilir, ama
+  arayüz servis çalışanı (`showNotification`) yolunu da dener; ayrıntı yazarken sınanmalı.
+- Sınırı: bu köprü yalnız uygulama **açıkken** işe yarar; askıdayken JavaScript de motor da çalışmaz. Kapalıyken
+  bildirim için ya `BGAppRefreshTask` (sistem ne zaman çalıştıracağına kendi karar verir, garanti yok) ya da sunucudan
+  APNs gerekir; ikincisi bir sunucu ister ve Kumru'nun "kendi makinende" ilkesiyle ayrıca tartışılmalıdır.
 
 ## iOS arka plan kısıtları
 
-- Uygulama arka plana geçince kısa süre sonra **askıya alınır**: hiçbir kod çalışmaz. IMAP IDLE bağlantısı açık
-  tutulamaz; masaüstündeki "sürekli bağlı, anında bildirim" davranışı iOS'ta bu mimariyle yoktur.
+- Uygulama arka plana geçince kısa süre sonra askıya alınır: hiçbir kod çalışmaz. IMAP IDLE açık tutulamaz; saniyelik
+  zamanlayıcı (erteleme, gönderim kuyruğu, hatırlatma) durur.
 - Apple'ın TN2277 notuna (Networking and Multitasking; 2011 tarihli arşiv belgesi) göre askıdaki uygulamanın dinleme
   soketi çekirdekte açık kalır ama uygulama yanıt veremez; sistem soketin kaynaklarını geri alırsa uygulama devam
-  ettiğinde artık dinlemiyor olur. Not, arka plana geçerken dinleme soketini kapatıp öne gelince yeniden açmayı önerir.
-  Kabuk bunun yerine öne gelince yoklayıp gerekirse yeniden başlatıyor (her uygulama değişiminde arayüzü baştan
-  yüklememek için). Hangisinin gerçek cihazda doğru olduğu **sınanmadı**.
-- Arka planda posta denetimi için yol `BGAppRefreshTask` (BackgroundTasks): sistem ne zaman ve ne sıklıkta
-  çalıştıracağına kendi karar verir, süre kısadır, garanti yoktur. Anında bildirim ancak sunucudan gönderilen APNs
-  bildirimiyle olur; bu bir sunucu gerektirir ve Kumru'nun "kendi makinende" ilkesiyle ayrıca tartışılmalıdır.
-  İkisi de yapılmadı.
+  ettiğinde artık dinlemiyor olur. Not, arka plana geçerken soketi kapatıp öne gelince yeniden açmayı önerir. Kabuk
+  bunun yerine öne gelince yoklayıp gerekirse yeniden başlatıyor (her uygulama değişiminde arayüzü baştan yüklememek
+  için). Hangisinin gerçek cihazda doğru olduğu sınanmadı.
+- Motor için not (`core/kumru-core/src/server.rs`, kabul döngüsü): `accept` hata verince döngü beklemeden yeniden
+  dener. Soket geri alınmışsa bu, kabuk motoru yeniden başlatana kadar (öne gelişten sonra en çok birkaç saniye) bir
+  iş parçacığını boşa döndürür. `core/` bu görevin sınırı dışında; değiştirilmedi.
 
-## TestFlight için gerekenler (henüz yapılmadı; kullanıcının kararı)
+## TestFlight (hazırlık; HİÇ ÇALIŞTIRILMADI)
 
-1. Hangi Apple Developer hesabı (yıllık ücretli üyelik) ve hangi ekip kimliği kullanılacak.
-2. `dev.kumru.app` paket kimliğinin o hesapta kaydı ve App Store Connect'te uygulama kaydı (ad, birincil dil).
-3. İmzalama: dağıtım sertifikası + sağlama profili ya da Xcode'un otomatik imzalaması. CI'dan yüklemek için App Store
-   Connect API anahtarı (yayıncı kimliği, anahtar kimliği, `.p8`) GitHub gizli anahtarı olarak; iş akışına arşivleme
-   (`xcodebuild archive` + `-exportArchive`) ve yükleme adımı eklenir. Depo herkese açık olduğu için bu iş akışı
-   yalnız korumalı dal/ortamdan çalışmalı.
-4. Dışa aktarım uyumluluğu beyanı (uygulama TLS kullanacak; `ITSAppUsesNonExemptEncryption` değeri bir beyandır),
-   gizlilik beyanları (App Privacy), gizlilik politikası adresi.
-5. Dış sınayıcılar için Beta App Review; inceleyicinin deneyebileceği bir demo kipi ya da sınama hesabı.
+`.github/workflows/ios.yml` içinde üç iş var: `simulator`, `testflight-kapisi`, `testflight`. `testflight` yalnız
+şu üçü birlikte doğruysa çalışır: iş akışı elle başlatıldı, `testflight` seçeneği işaretlendi, dört gizli değer var.
+Aksi hâlde kapı işi hangi adların eksik olduğunu (değerleri değil) yazar ve yükleme işi atlanır. `ios-kabuk`'a her
+itmede bu atlanma görülüyor. Yükleme işi simülatör sınamaları geçmeden başlamaz.
+
+Yükleme işi: cihaz kitaplığını derler, `xcodebuild archive` (Release, otomatik imzalama, `-allowProvisioningUpdates`
++ App Store Connect API anahtarı), sonra `xcodebuild -exportArchive` (`method: app-store-connect`, `destination:
+upload`). `.p8` anahtarı yalnız o adım boyunca, 0600 izinli geçici dosyada durur ve adım bitince silinir; günlükler
+artifact olarak yüklenmez. Derleme numarası iş akışı çalışma numarasıdır.
+
+**Anahtar rolü** (Apple, "Program Roles", developer.apple.com/help/account/access/roles, 2026-12-08'de okundu):
+
+| Yetki | Account Holder | Admin | App Manager | Developer |
+|---|---|---|---|---|
+| Dağıtım sertifikası oluşturma/iptal | var | var | "Certificates, Identifiers & Profiles" erişimi verilirse | yok |
+| Dağıtım sağlama profili oluşturma | var | var | aynı koşulla | yok |
+| App ID kaydetme | var | var | aynı koşulla | yalnız Xcode otomatik imzalama ile |
+| Bulut yönetimli (Developer ID dışı) sertifika | var | var | ayrı izinle | ayrı izinle |
+| Derleme yükleme | var | var | koşullu | koşullu |
+| API anahtarı üretme | var | var | yok | yok |
+
+Sonuç: otomatik imzalama (dağıtım sertifikası + profil) ve yükleme için **Admin** rollü anahtar kullanılmalı.
+**Developer** rolü dağıtım sertifikası ve profili oluşturamaz; yetmez. **App Manager** yalnız ek erişim verilirse
+yeter; bu erişimin API anahtarlarına nasıl verildiği belgede yazmıyor, doğrulanmadı.
+
+Kullanıcının yapması gerekenler (sırayla):
+
+1. App Store Connect > Users and Access > Integrations > App Store Connect API: **Admin** rollü takım anahtarı üret;
+   Key ID, Issuer ID ve `.p8` dosyasını al (`.p8` yalnız bir kez indirilir).
+2. developer.apple.com > Membership: takım kimliğini (Team ID, 10 karakter) al.
+3. App Store Connect > Apps > yeni uygulama: ad, birincil dil, paket kimliği `dev.ardaemiro.kumru` (listede yoksa
+   önce Certificates, Identifiers & Profiles > Identifiers'da kaydet), SKU. Bu kayıt API ile oluşturulamaz.
+4. GitHub deposu > Settings > Secrets and variables > Actions: `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` (`.p8`
+   dosyasının tüm metni), `APPLE_TEAM_ID`. **Dördüncü değer gerekli:** otomatik imzalama takım kimliği olmadan çalışmaz.
+5. `ios.yml` varsayılan dalda (main) olmalı: GitHub elle çalıştırmayı (`workflow_dispatch`) yalnız o zaman sunar.
+6. Actions > iOS > Run workflow: `testflight` işaretli. Gerçek posta bağlantısı gelene kadar `demo` da işaretlenmeli;
+   yoksa yüklenen derleme boş kutuyla açılır.
+7. İlk yüklemeden sonra App Store Connect'te şifreleme (dışa aktarım uyumluluğu) sorusunu yanıtla, TestFlight'ta
+   sınayıcı ekle. Dış sınayıcılar için Beta App Review gerekir.
+
+Bu işte bilinen belirsizlikler (hiçbiri denenmedi): takımda kayıtlı cihaz yoksa otomatik imzalı arşivin geliştirme
+profili üretip üretemeyeceği; `-exportArchive` yüklemesinin API anahtarıyla bu Xcode sürümünde sorunsuz çalıştığı;
+depo herkese açık olduğundan gizli değerlerin yalnız korumalı dal/ortamdan kullanılacak biçimde sınırlanması
+(GitHub "environment" koruması eklenmedi).
 
 ## App Store incelemesi: bilinen riskler
 
 - **Kural 4.2 (asgari işlev):** "Your app should include features, content, and UI that elevate it beyond a repackaged
-  website." Kumru'da uzak bir site sarmalanmıyor: arayüz dosyaları paketin içinde, motor cihazda çalışıyor, uygulama
-  ağsız da açılıyor. Yine de inceleyici tek bir web görünümü görür; yerel bildirim, paylaşım sayfası, dosya
-  indirme gibi yerel bütünleşmeler bu riski azaltır. Sonuç inceleme yapılmadan bilinemez.
+  website." Kumru'da uzak bir site sarmalanmıyor: arayüz dosyaları pakette, motor cihazda çalışıyor, uygulama ağsız da
+  açılıyor. Yine de inceleyici tek bir web görünümü görür; yerel bildirim, paylaşım sayfası, dosya indirme gibi yerel
+  bütünleşmeler bu riski azaltır. Sonuç inceleme yapılmadan bilinemez.
 - **Kural 2.5.6:** web içeriği WebKit ile gösteriliyor (WKWebView); uyumlu.
 - Çalıştırılan kodun tamamı pakette; uzaktan kod indirilmiyor.
-- E-posta HTML'i `sandbox` iframe'de ve uzak görseller varsayılan kapalı (ürün kuralı); bu davranış WKWebView'da
-  gerçek postayla ayrıca sınanmalı.
+- E-posta HTML'i `sandbox` iframe'de ve uzak görseller varsayılan kapalı (ürün kuralı); gerçek postayla WKWebView'da
+  ayrıca sınanmalı.
 - Yapay zekâ özellikleri kullanıcının seçtiği sağlayıcıya e-posta içeriği gönderir; gizlilik beyanında açık yazılmalı.
+- Paket kimliği masaüstünde (`desktop/main.js`, Windows uygulama kimliği) hâlâ `dev.kumru.app`; iOS'ta
+  `dev.ardaemiro.kumru`. Masaüstü bu görevin sınırı dışında.
