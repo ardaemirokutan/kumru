@@ -6,9 +6,6 @@ license = "MIT"
 description = "Kumru posta katmanı: IMAP istemcisi, SMTP gönderimi, MIME ayrıştırma"
 publish = false
 
-# Kendi başına derlenir; çekirdek çalışma alanına üye yapılırken bu tablo silinir (README).
-[workspace]
-
 [features]
 # GreenMail bütünleşme testi (Docker'da GreenMail ister): cargo test --features greenmail --test greenmail
 greenmail = []

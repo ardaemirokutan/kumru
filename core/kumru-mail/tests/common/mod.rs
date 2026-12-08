@@ -109,6 +109,11 @@ pub fn lit(data: &str) -> String {
 
 /// Taklit SMTP: adresinde "yok" geçen alıcıyı 550 ile reddeder. Kayıt: komutlar + "DATA:<gövde>".
 pub async fn smtp() -> Fake {
+    smtp_with("250-taklit.example.com\r\n250-AUTH PLAIN LOGIN XOAUTH2\r\n250 8BITMIME", false).await
+}
+
+/// `ehlo`: EHLO yanıtı (ilan edilen uzantılar). `hang_quit`: QUIT'e hiç yanıt verilmez (bağlantı açık kalır).
+pub async fn smtp_with(ehlo: &'static str, hang_quit: bool) -> Fake {
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = l.local_addr().unwrap().port();
     let log: Log = Arc::default();
@@ -135,7 +140,7 @@ pub async fn smtp() -> Fake {
                     }
                     log.lock().unwrap().push(logged.clone());
                     let reply: &str = if up.starts_with("EHLO") {
-                        "250-taklit.example.com\r\n250-AUTH PLAIN LOGIN XOAUTH2\r\n250 8BITMIME"
+                        ehlo
                     } else if up.starts_with("AUTH") {
                         if logged.contains("yanlis") { "535 5.7.8 Authentication failed" } else { "235 2.7.0 tamam" }
                     } else if up.starts_with("MAIL FROM") {
@@ -155,6 +160,9 @@ pub async fn smtp() -> Fake {
                         }
                         log.lock().unwrap().push(format!("DATA:{body}"));
                         "250 2.0.0 kuyrukta"
+                    } else if up == "QUIT" && hang_quit {
+                        tokio::time::sleep(Duration::from_secs(3600)).await;
+                        return;
                     } else if up == "QUIT" {
                         let _ = w.write_all(b"221 2.0.0 hosca kal\r\n").await;
                         return;

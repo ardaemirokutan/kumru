@@ -451,7 +451,8 @@ impl ImapClient {
         if mb.exists > 0 {
             match min_uid {
                 Some(min) if self.caps.condstore && local.highest_modseq.is_some() && mb.highest_modseq.is_some() => {
-                    for u in self.raw(&format!("UID SEARCH UID {min}:*")).await?.search {
+                    // "min:*": min'den büyük uid yoksa sunucu kalan en yüksek (daha eski) uid'i döner; o eşleşmez.
+                    for u in self.raw(&format!("UID SEARCH UID {min}:*")).await?.search.into_iter().filter(|u| *u >= min) {
                         remote.insert(u, None);
                     }
                     let since = local.highest_modseq.unwrap_or(0);
@@ -698,6 +699,9 @@ impl ImapClient {
             let reply = if how == Transfer::Move && self.caps.move_cmd {
                 self.raw(&format!("UID MOVE {set} {d}")).await?
             } else {
+                if how == Transfer::Move {
+                    self.check_expunge_safe(uids).await?; // kopyalamadan ÖNCE: yarım taşıma (çift kopya) kalmasın
+                }
                 let r = self.raw(&format!("UID COPY {set} {d}")).await?;
                 if how == Transfer::Move {
                     self.expunge(&set).await?;
@@ -711,9 +715,22 @@ impl ImapClient {
         r
     }
 
+    /// UIDPLUS yoksa düz EXPUNGE seçili kutudaki \Deleted işaretli HER postayı kalıcı siler (RFC 4315'in çözdüğü sorun).
+    /// Kutuda bizim sileceklerimiz dışında \Deleted posta varsa (başka istemci işaretlemiş) kutuya dokunmadan hata döner.
+    // shortcut: denetim ile EXPUNGE arasında başka istemci yeni posta işaretlerse o da silinir; UIDPLUS'sız sunucuda kapatılamaz.
+    async fn check_expunge_safe(&mut self, uids: &[u32]) -> Result<()> {
+        if self.caps.uidplus {
+            return Ok(());
+        }
+        let others = self.raw("UID SEARCH DELETED").await?.search.into_iter().filter(|u| !uids.contains(u)).count();
+        if others > 0 {
+            return Err(MailError::new(ErrorKind::Protocol, format!("sunucu UIDPLUS desteklemiyor ve klasörde silinmek üzere işaretli {others} başka posta var; onları silmemek için işlem yapılmadı")));
+        }
+        Ok(())
+    }
+
     async fn expunge(&mut self, set: &str) -> Result<()> {
         self.raw(&format!("UID STORE {set} +FLAGS.SILENT (\\Deleted)")).await?;
-        // UIDPLUS yoksa düz EXPUNGE klasördeki BAŞKA \Deleted postaları da siler (RFC 4315'in çözdüğü sorun).
         if self.caps.uidplus { self.raw(&format!("UID EXPUNGE {set}")).await? } else { self.raw("EXPUNGE").await? };
         Ok(())
     }
@@ -726,6 +743,7 @@ impl ImapClient {
         let t = self.timeouts.command;
         let r = within(t, "silme", async {
             self.ensure_selected(path).await?;
+            self.check_expunge_safe(uids).await?;
             self.expunge(&uid_set(uids)).await
         })
         .await;

@@ -108,13 +108,20 @@ pub async fn send(cfg: &AccountConfig, envelope: &Envelope, raw: &[u8]) -> Resul
         let mut c = connect(cfg).await?;
         let info = c.server_info().clone();
         let mut opts = Vec::new();
-        if !envelope.from.is_ascii() || envelope.to.iter().any(|a| !a.is_ascii()) {
+        // Kodlanmamış UTF-8 başlık da (zarf ASCII olsa bile) SMTPUTF8 ister; RFC 2047 ile kodlanmış başlık ASCII'dir.
+        let head_end = raw.windows(4).position(|w| w == b"\r\n\r\n").map_or(raw.len(), |i| i + 4);
+        let (head, body) = raw.split_at(head_end);
+        if !envelope.from.is_ascii() || envelope.to.iter().any(|a| !a.is_ascii()) || !head.is_ascii() {
             if !info.supports_feature(Extension::SmtpUtfEight) {
-                return Err(MailError::new(ErrorKind::InvalidInput, "ASCII olmayan adres: sunucu SMTPUTF8 desteklemiyor"));
+                return Err(MailError::new(ErrorKind::InvalidInput, "ASCII olmayan adres ya da başlık: sunucu SMTPUTF8 desteklemiyor"));
             }
             opts.push(MailParameter::SmtpUtfEight);
         }
-        if !raw.is_ascii() && info.supports_feature(Extension::EightBitMime) {
+        if !body.is_ascii() || !head.is_ascii() {
+            // Sekiz bitlik içerik yalnız 8BITMIME ilan eden sunucuya gider; çağıran gövdeyi quoted-printable/base64 kurmalı.
+            if !info.supports_feature(Extension::EightBitMime) {
+                return Err(MailError::new(ErrorKind::InvalidInput, "sekiz bitlik gövde: sunucu 8BITMIME desteklemiyor"));
+            }
             opts.push(MailParameter::Body(MailBodyParameter::EightBitMime));
         }
         c.command(Mail::new(Some(from), opts)).await.map_err(|e| smtp_err(&e, ErrorKind::Protocol))?;
@@ -135,7 +142,11 @@ pub async fn send(cfg: &AccountConfig, envelope: &Envelope, raw: &[u8]) -> Resul
         }
         c.command(Data).await.map_err(|e| smtp_err(&e, ErrorKind::Protocol))?;
         c.message(raw).await.map_err(|e| smtp_err(&e, ErrorKind::Protocol))?;
-        let _ = c.quit().await;
+        // Posta kabul edildi: sonuç artık başarıdır. Bağlantıyı kapatma en iyi çabadır ve gönderimin süre sınırına girmez
+        // (QUIT'te takılan sunucu yüzünden "başarısız" dönüp yeniden denenirse posta iki kez giderdi).
+        tokio::spawn(async move {
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(5), c.quit()).await;
+        });
         Ok(report)
     })
     .await

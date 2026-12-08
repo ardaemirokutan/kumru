@@ -85,11 +85,10 @@ async fn run(cfg: AccountConfig, folder: String, tx: mpsc::Sender<WatchEvent>) {
     loop {
         let err = match ImapClient::connect(&cfg).await {
             Ok(mut c) => {
-                backoff.reset();
                 if tx.send(WatchEvent::Connected).await.is_err() {
                     return;
                 }
-                let e = watch(&mut c, &cfg, &folder, &tx).await;
+                let e = watch(&mut c, &cfg, &folder, &tx, &mut backoff).await;
                 c.logout().await;
                 match e {
                     Some(e) => e,
@@ -107,7 +106,9 @@ async fn run(cfg: AccountConfig, folder: String, tx: mpsc::Sender<WatchEvent>) {
 }
 
 /// Bağlantı ömrü boyunca izler. Dönen: hata (yeniden bağlanılır) ya da `None` (alıcı yok, dur).
-async fn watch(c: &mut ImapClient, cfg: &AccountConfig, folder: &str, tx: &mpsc::Sender<WatchEvent>) -> Option<MailError> {
+/// Bekleme yalnız başarılı bir izleme turundan sonra sıfırlanır: giriş başarılı ama klasör seçimi/IDLE sürekli başarısızsa
+/// yeniden bağlanma aralığı katlanarak uzar.
+async fn watch(c: &mut ImapClient, cfg: &AccountConfig, folder: &str, tx: &mpsc::Sender<WatchEvent>, backoff: &mut Backoff) -> Option<MailError> {
     loop {
         let changed = if c.capabilities().idle {
             match c.idle_wait(folder, cfg.timeouts.idle).await {
@@ -121,6 +122,7 @@ async fn watch(c: &mut ImapClient, cfg: &AccountConfig, folder: &str, tx: &mpsc:
             }
             true
         };
+        backoff.reset();
         if changed && tx.send(WatchEvent::Changed).await.is_err() {
             return None;
         }

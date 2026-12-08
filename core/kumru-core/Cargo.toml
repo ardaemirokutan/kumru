@@ -11,6 +11,7 @@ default = ["bundled-sqlite"]
 bundled-sqlite = ["rusqlite/bundled"]
 
 [dependencies]
+kumru-mail = { path = "../kumru-mail" }
 aes-gcm = "0.11.1"
 base64 = "0.23.1"
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
