@@ -31,10 +31,13 @@ Testler: `kumru-core/tests/http.rs`. Dosya adı alan diğer yollar (ek, .eml, y�
 - [x] `cargo build --release`, `cargo test` (21 test), `cargo clippy --all-targets -- -D warnings` temiz.
 - [x] İki motor yan yana 243 istek (GET'ler, hata yolları, AI uçları): durum kodu ve JSON gövdesi 243/243 aynı.
 - [x] `node core/tools/verify.mjs`: 5/5 (Rust verisini Node açar; çerez iki yönde).
-- [x] `test/web/smoke.mjs` Rust motoruna karşı (`KUMRU_SERVER_CMD`, test dosyası değişmeden): 77/77 yeşil (art arda 3 koşu).
-  Not: ilk üç koşuda "doğrulama kodu: ... panoya" adımı pano boş okunarak kırmızıydı (75/77); demo tarihleri saniyeye
-  yuvarlandıktan sonraki koşularda geçti. Neden-sonuç kanıtlanmadı; adım yeniden kırmızı olursa zamanlama yarışı olarak incelenmeli.
-- [x] Node motoru: `test/web/smoke.mjs` 77/77, `npm test` (son satırlar raporda).
+- [x] `test/web/smoke.mjs` Rust motoruna karşı (`KUMRU_SERVER_CMD`, test dosyası değişmeden): en iyi koşu 77/77.
+  Tek TİTREK adım var ve motordan bağımsız: "doğrulama kodu: listede ve konuşmada tek dokunuşla panoya" bazı koşularda panoyu boş
+  okuyor (`'' !== '482913'`); ardından gelen "güvenlik uyarısı" adımı yalnız onun yan etkisiyle düşüyor (sekme "Bildirim"de kalıyor).
+  Son kodla değişmemiş testin koşuları: Rust 7 koşuda 3 kez 77/77, 4 kez 75/77; Node 4 koşuda 3 kez 77/77, 1 kez 75/77
+  (aynı iki adım). Adıma `page.evaluate` ile günlük eklenen kopyada 4/4 geçti; ayrı betikte 12/12 geçti: zamanlama yarışı.
+  Kök neden bulunmadı (test ve `web/` bu görevin sınırı dışında); sahibine bildirildi.
+- [x] Node motoru: `npm test` 134/134.
 
 ## Sıradaki iş (aşama 2'nin ilk adımı)
 1. GreenMail'e karşı (mevcut `npm run test:imap` düzeneği) async-imap ile IDLE + UID FETCH + XOAUTH2 denemesi; kütüphane kararını kesinleştir.
