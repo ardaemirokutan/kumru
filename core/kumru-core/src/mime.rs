@@ -4,15 +4,17 @@
 use crate::store::Addr;
 use crate::util::*;
 
-/// RFC 2047 kodlu sözcük(ler). ASCII ise olduğu gibi; değilse her biri 75 karakteri aşmayan =?UTF-8?B?..?= parçaları (katlanmış).
-pub fn encode_words(s: &str) -> String {
-    let s = s.replace(['\r', '\n'], " ");
-    if s.bytes().all(|b| (0x20..0x7f).contains(&b)) {
-        return s;
-    }
+/// Katlama genişliği: "Subject: " ön ekiyle birlikte satır 78 karakteri aşmasın (RFC 5322 2.1.1; kesin sınır 998).
+const FOLD: usize = 66;
+
+fn printable(s: &str) -> bool {
+    s.bytes().all(|b| (0x20..0x7f).contains(&b))
+}
+/// RFC 2047 B kodlu sözcükler: her biri 75 karakteri aşmaz, aralarında katlanır.
+fn encoded(s: &str) -> String {
     let (mut out, mut cur) = (Vec::new(), String::new());
     for ch in s.chars() {
-        if cur.len() + ch.len_utf8() > 39 {
+        if cur.len() + ch.len_utf8() > 36 {
             out.push(format!("=?UTF-8?B?{}?=", b64(cur.as_bytes())));
             cur.clear();
         }
@@ -22,15 +24,39 @@ pub fn encode_words(s: &str) -> String {
     out.join("\r\n ")
 }
 
+/// Yapılandırılmamış başlık değeri (konu). Kısa ASCII olduğu gibi; uzun ASCII boşluklardan katlanır (açılınca aynı metin);
+/// boşlukla bölünemeyecek kadar uzun sözcük ya da ASCII dışı karakter varsa kodlu sözcükler.
+pub fn encode_words(s: &str) -> String {
+    let s = s.replace(['\r', '\n'], " ");
+    if !printable(&s) || s.split(' ').any(|w| w.len() > FOLD) {
+        return encoded(&s);
+    }
+    let mut lines = vec![String::new()];
+    for (i, w) in s.split(' ').enumerate() {
+        let cur = lines.last_mut().expect("en az bir satır");
+        if i > 0 && !cur.is_empty() && cur.len() + 1 + w.len() > FOLD {
+            lines.push(w.to_string()); // katlama boşluğu ("\r\n ") sözcükler arasındaki boşluğun yerini tutar
+        } else {
+            if i > 0 {
+                cur.push(' ');
+            }
+            cur.push_str(w);
+        }
+    }
+    lines.join("\r\n ")
+}
+
 fn address(a: &Addr) -> String {
     let email = a.email.replace(['\r', '\n', '<', '>', ' '], "");
     let name = a.name.replace(['\r', '\n'], " ");
     if name.trim().is_empty() {
         email
-    } else if name.is_ascii() {
-        format!("\"{}\" <{email}>", name.replace(['"', '\\'], ""))
+    } else if printable(&name) && name.len() <= FOLD {
+        // RFC 5322 quoted-pair: tırnak ve ters eğik çizgi kaçırılır (nodemailer ile aynı biçim).
+        format!("\"{}\" <{email}>", name.replace('\\', "\\\\").replace('"', "\\\""))
     } else {
-        format!("{} <{email}>", encode_words(&name))
+        let words = encoded(&name);
+        if words.contains('\n') { format!("{words}\r\n <{email}>") } else { format!("{words} <{email}>") }
     }
 }
 /// Adres listesi başlığı; her adres ayrı satıra katlanır.
@@ -152,7 +178,7 @@ mod tests {
         let p = kumru_mail::parse_message(&raw, false);
         assert_eq!(p.subject, long.trim());
         assert_eq!((p.from.name.as_str(), p.from.email.as_str()), ("Deniz Yılmaz", "deniz@example.com"));
-        assert_eq!(p.to.iter().map(|a| (a.name.as_str(), a.email.as_str())).collect::<Vec<_>>(), [("Ali Veli", "ali@example.net"), ("", "x@example.org")]);
+        assert_eq!(p.to.iter().map(|a| (a.name.as_str(), a.email.as_str())).collect::<Vec<_>>(), [("Ali \"Veli\"", "ali@example.net"), ("", "x@example.org")]);
         assert_eq!(p.cc[0].name, "Şule Öz");
         assert_eq!(p.text.as_deref().map(str::trim_end), Some("Kumru'dan yanıt\r\n.nokta\r\nFrom ile başlayan satır   \r\n= işareti ve çok uzun satır:").map(|s| s.trim_end()));
         assert_eq!(p.html.as_deref().map(str::trim_end), Some("<p>gövde <b>ığ</b></p>"));
@@ -169,5 +195,37 @@ mod tests {
         assert!(q.split("\r\n").all(|l| l.len() <= 76));
         assert_eq!(quoted_printable("a=b"), "a=3Db");
         assert_eq!(quoted_printable("son boşluk "), "son bo=C5=9Fluk=20");
+    }
+
+    fn sample(subject: &str, from_name: &str) -> Vec<u8> {
+        build(&Outgoing {
+            from: Addr { name: from_name.into(), email: "a@example.com".into() }, to: &[Addr { name: String::new(), email: "b@example.net".into() }], cc: &[],
+            subject, text: "x", html: None, message_id: "<m@example.com>", in_reply_to: None, references: &[], date_ms: 1_700_000_000_000, files: vec![],
+        })
+    }
+
+    // RFC 5322 2.1.1: satır en çok 998 bayt. Uzun ASCII konu (boşluklu ya da boşluksuz) katlanmalı ve aynen geri okunmalı.
+    #[test]
+    fn long_ascii_subject_is_folded_and_round_trips() {
+        for subject in ["A".repeat(1100), "kelime ".repeat(200).trim().to_string(), format!("{} {}", "x".repeat(120), "son")] {
+            let raw = sample(&subject, "Ali");
+            let text = String::from_utf8(raw.clone()).unwrap();
+            assert!(text.split("\r\n").all(|l| l.len() <= 78), "uzun satır: {:?}", text.split("\r\n").map(str::len).max());
+            assert_eq!(kumru_mail::parse_message(&raw, false).subject, subject);
+        }
+        assert!(String::from_utf8(sample("Merhaba dunya", "Ali")).unwrap().contains("Subject: Merhaba dunya\r\n"), "kısa ASCII olduğu gibi");
+    }
+
+    // Görünen addaki tırnak ve ters eğik çizgi silinmemeli: RFC 5322 quoted-pair ile kaçırılır (nodemailer da böyle üretir).
+    #[test]
+    fn display_name_quotes_and_backslash_round_trip() {
+        let long = "Uzun Ad ".repeat(20).trim().to_string();
+        for name in [r#"Ali "Kral" Veli\x"#, long.as_str()] {
+            let raw = sample("k", name);
+            let text = String::from_utf8(raw.clone()).unwrap();
+            assert!(text.split("\r\n").all(|l| l.len() <= 78));
+            assert_eq!(kumru_mail::parse_message(&raw, false).from.name, name);
+        }
+        assert!(String::from_utf8(sample("k", r#"Ali "Kral" Veli\x"#)).unwrap().contains(r#"From: "Ali \"Kral\" Veli\\x" <a@example.com>"#));
     }
 }
