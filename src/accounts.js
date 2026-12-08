@@ -6,7 +6,7 @@ import { tx } from './db.js';
 import { deleteMessages } from './store.js';
 import { testConnection, isLoopbackHost } from './imap.js';
 
-const EMAIL = /^[^@\s<>"]+@[^@\s<>"]+\.[^@\s<>"]+$/;
+export const EMAIL = /^[^@\s<>"]+@[^@\s<>"]+\.[^@\s<>"]+$/;
 const HOST = /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$|^\[[0-9a-f:]+\]$/i;
 const DEMO_FOLDERS = [['INBOX', 'inbox'], ['Drafts', 'drafts'], ['Sent', 'sent'], ['Archive', 'archive'], ['Spam', 'spam'], ['Trash', 'trash']];
 
@@ -25,6 +25,7 @@ export function resolveConfig(body) {
   if (!body || typeof body !== 'object') throw new HttpError(400, 'bad_request', 'JSON nesnesi gerekli');
   const p = providerById(body.provider);
   if (!p) throw new HttpError(400, 'bad_request', `provider şunlardan biri olmalı: ${PROVIDERS.map((x) => x.id).join(', ')}`);
+  if (p.oauth_only) throw new HttpError(400, 'oauth_only', `${p.name} şifreyle eklenemez; "Microsoft ile giriş" akışını kullanın (POST /api/oauth/microsoft/start)`);
   const email = String(body.email || '').trim();
   if (!EMAIL.test(email)) throw new HttpError(400, 'bad_request', 'E-posta adresi geçersiz');
   if (typeof body.password !== 'string' || !body.password) throw new HttpError(400, 'bad_request', 'Şifre gerekli');
@@ -39,14 +40,15 @@ export function resolveConfig(body) {
 }
 
 // status: hesap satırında gösterilecek bağlantı durumu (bkz. imap.js setStatus); demo ve testte hep "connected".
-const view = (a, app) => ({
+export const view = (a, app) => ({
+  auth: a.auth || 'password', // 'oauth' hesapta auth_error = "yeniden giriş gerekli" (bkz. oauth.js)
   status: (!app || app.demo || app.opts.backend ? null : app.backends.get(a.id)?.status) || { state: 'connected', error: null, last_sync: null },
   id: a.id, name: a.name, email: a.email, provider: a.provider, username: a.username, signature: a.signature, is_gmail: !!a.is_gmail,
   imap: { host: a.imap_host, port: a.imap_port, security: a.imap_security }, smtp: { host: a.smtp_host, port: a.smtp_port, security: a.smtp_security },
 });
 export const listAccounts = (app) => app.db.prepare('SELECT * FROM accounts ORDER BY id').all().map((a) => view(a, app));
 
-const probe = (app, c) => (app.opts.testConnection || testConnection)(c); // testler sahte sınama verir
+export const probe = (app, c) => (app.opts.testConnection || testConnection)(c); // testler sahte sınama verir
 
 export async function testAccount(app, body) {
   const c = resolveConfig(body);
@@ -67,9 +69,9 @@ export async function addAccount(app, body) {
 }
 
 export function insertAccount(app, c, isGmail = false) {
-  return Number(app.db.prepare(`INSERT INTO accounts (name, email, provider, imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security, username, secret_enc, signature, is_gmail, created_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(c.name, c.email, c.provider, c.imap_host, c.imap_port, c.imap_security, c.smtp_host, c.smtp_port, c.smtp_security,
-    c.username, encrypt(app.key, c.password), c.signature || '', isGmail ? 1 : 0, Date.now()).lastInsertRowid);
+  return Number(app.db.prepare(`INSERT INTO accounts (name, email, provider, imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security, username, secret_enc, signature, is_gmail, created_at, auth)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(c.name, c.email, c.provider, c.imap_host, c.imap_port, c.imap_security, c.smtp_host, c.smtp_port, c.smtp_security,
+    c.username, encrypt(app.key, c.password), c.signature || '', isGmail ? 1 : 0, Date.now(), c.auth || 'password').lastInsertRowid);
 }
 
 /**
@@ -83,6 +85,9 @@ export async function updateAccount(app, id, body) {
   for (const k of Object.keys(b)) if (!['name', 'signature', 'password', 'username', 'imap', 'smtp'].includes(k)) throw new HttpError(400, 'bad_request', `değiştirilemeyen alan: ${k}`);
   for (const k of ['name', 'signature']) {
     if (b[k] != null && (typeof b[k] !== 'string' || b[k].length > 5000 || (k === 'name' && /[\r\n]/.test(b[k])))) throw new HttpError(400, 'bad_request', `${k} geçersiz`);
+  }
+  if (a.auth === 'oauth' && ['password', 'username', 'imap', 'smtp'].some((k) => b[k] !== undefined)) {
+    throw new HttpError(400, 'oauth_account', 'Bu hesap OAuth ile bağlı: şifre ya da sunucu ayarı değiştirilemez; yeniden giriş akışını kullanın');
   }
   const conn = {};
   if (b.password !== undefined) {
@@ -121,13 +126,16 @@ export async function updateAccount(app, id, body) {
     if (Object.keys(conn).length) set('is_gmail', isGmail);
   });
   // Yeni bilgilerle bağlantı baştan kurulur (kimlik hatasında bekleyen 15 dakikalık yeniden deneme beklenmez).
-  if (Object.keys(conn).length && !app.demo && !app.opts.backend) {
-    const old = app.backends.get(a.id);
-    if (old) { await old.stop(); app.backends.delete(a.id); }
-    app.backend(a.id).start();
-  }
+  if (Object.keys(conn).length) await restartBackend(app, a.id);
   app.emit('accounts', {});
   return view(app.db.prepare('SELECT * FROM accounts WHERE id = ?').get(a.id), app);
+}
+
+export async function restartBackend(app, id) {
+  if (app.demo || app.opts.backend) return;
+  const old = app.backends.get(id);
+  if (old) { await old.stop(); app.backends.delete(id); }
+  app.backend(id).start();
 }
 
 export async function deleteAccount(app, id) {
@@ -135,6 +143,7 @@ export async function deleteAccount(app, id) {
   if (!a) throw new HttpError(404, 'not_found', 'hesap yok');
   const b = app.backends.get(a.id);
   if (b) { await b.stop(); app.backends.delete(a.id); }
+  app.oauth.forget(a.id);
   tx(app.db, () => {
     deleteMessages(app.db, app.db.prepare('SELECT id FROM messages WHERE account_id = ?').all(a.id).map((r) => r.id));
     app.db.prepare('DELETE FROM threads WHERE account_id = ?').run(a.id);

@@ -1,4 +1,61 @@
-# Kumru API sözleşmesi (v0.2)
+# Kumru API sözleşmesi (v0.3)
+
+## OAuth (v0.3) - arayüz için özet
+
+Sihirbazı yazmak için bu bölüm yeterlidir. Geriye dönük uyumu bozan değişiklik yok; şifreyle (uygulama şifresi) hesap ekleme aynen duruyor ve **varsayılan yoldur**. Hepsi oturum çerezi + Origin denetiminden geçer (tek istisna en alttaki geri çağırma adresi).
+
+**Ne eklendi**
+- Hesap nesnesinde `auth`: `"password"` | `"oauth"`.
+- `GET /api/providers`: iki yeni ön ayar `outlook` (Outlook.com / Hotmail / Live) ve `microsoft365`; sağlayıcıda `oauth` (`"microsoft"` | `"google"` | yok) ve `oauth_only` (`true` ise şifre formu GÖSTERİLMEZ; `POST /api/accounts` bunlar için `400 oauth_only` döner). `gmail` artık `oauth: "google"` taşır ama şifre formu varsayılan kalır.
+- Ayarlar (§12): `oauth_microsoft_client_id`, `oauth_google_client_id` (düz metin, geri okunur), `oauth_google_client_secret` (yalnız yazılır; `null` siler), salt okunur `oauth_google_has_secret`. Depoda gömülü istemci kimliği yoktur: kullanıcı kendi kaydını açıp buraya girer.
+
+**1. Önce durumu sorun: `GET /api/oauth/status`**
+```json
+{"microsoft": {"available": false, "reason": "no_client_id", "message": "İstemci kimliği girilmemiş. Ayarlar > OAuth bölümüne kendi istemci kimliğinizi kaydedin.",
+               "flow": "device_code", "providers": ["outlook", "microsoft365"],
+               "setup": {"url": "https://learn.microsoft.com/...", "tr": ["entra.microsoft.com > Uygulama kayıtları > ...", "..."], "en": ["..."]}},
+ "google":    {"available": false, "reason": "not_loopback", "message": "Google ile giriş yalnız Kumru bu bilgisayarda (127.0.0.1 / localhost) açıkken yapılabilir. ...",
+               "flow": "redirect", "providers": ["gmail"], "setup": {"url": "...", "tr": ["..."], "en": ["..."]}}}
+```
+`reason`: `null` (kullanılabilir), `no_client_id` (ayarlara kimlik girilmemiş: `message` + `setup` adımlarını ve Ayarlar'a götüren bağlantıyı gösterin), `not_loopback` (yalnız Google: arayüz LAN adresi, alan adı ya da ters vekil üzerinden açılmış), `demo`. Yanıt **isteğin geldiği adrese göre** değişir; sihirbaz her açılışta yeniden sorsun.
+- "Microsoft ile giriş yap" düğmesi: `outlook` / `microsoft365` seçilince her zaman görünür; `available: false` ise düğme yerine neden + `setup` adımları.
+- "Google ile giriş yap" düğmesi: `gmail` formunda **yalnız `google.available === true` iken** görünür (ikincil seçenek; uygulama şifresi formu hep durur). `no_client_id` ya da `not_loopback` ise düğmeyi hiç göstermeyin (isterseniz küçük bir notla `message`).
+
+**2. Microsoft: cihaz kodu ekranı**
+`POST /api/oauth/microsoft/start` gövde `{"provider": "outlook" | "microsoft365", "email": "ad@outlook.com", "name": "Görünen Ad"}` (`provider` varsayılan `outlook`, `name` isteğe bağlı) →
+```json
+{"flow_id": "k3...", "state": "pending", "user_code": "ABCD-1234", "verification_uri": "https://login.microsoft.com/device", "expires_in": 900, "interval": 5, "email": "ad@outlook.com"}
+```
+Ekranda: `user_code` büyük ve kopyalanabilir, `verification_uri` yeni sekmede açılan bağlantı (`target="_blank" rel="noopener"`; masaüstü programı bunu sistem tarayıcısında açar), `expires_in` geri sayımı, "İptal". Sonra **2-3 saniyede bir** `GET /api/oauth/flows/:flow_id` sorun (Microsoft'u sunucu yoklar ve `interval` / `slow_down` sınırına kendisi uyar; arayüzün daha sık sorması sorun değildir):
+```json
+{"flow_id": "k3...", "kind": "microsoft", "state": "done", "expires_in": 640, "interval": 5, "error": null, "account": {"id": 3, "auth": "oauth", "...": "..."}, "reauthorized": false}
+```
+| `state` | Anlamı | Arayüz |
+|---|---|---|
+| `pending` | Kullanıcı henüz onaylamadı (ya da hesap sınanıyor) | Beklemeyi sürdür |
+| `done` | Hesap oluşturuldu (`account`) ya da yeniden yetkilendirildi (`reauthorized: true`) | Sihirbazı kapat; `accounts` olayı da gelir |
+| `expired` | Kodun süresi doldu | "Süre doldu, yeniden başlat" |
+| `declined` | Kullanıcı izni reddetti | "İzin verilmedi" |
+| `cancelled` | `DELETE` ile iptal edildi | - |
+| `error` | `error: {code, message}` | `message` gösterilebilir. `account_mismatch` (tarayıcıda başka hesapla giriş yapılmış ya da IMAP kapalı; Outlook.com'da IMAP varsayılan KAPALIDIR, sağlayıcının `help` adımlarını gösterin), `smtp_auth_failed`, `no_refresh_token`, `account_exists`, `oauth_failed`, bağlantı kodları (§4) |
+
+`DELETE /api/oauth/flows/:flow_id` → iptal (yanıt aynı biçim, `state: "cancelled"`). Sihirbaz kapanırken çağırın. Bilinmeyen/çoktan silinmiş akış `404`. Başlatma hataları: `409 oauth_unavailable` (`error.reason` yukarıdaki nedenlerden), `409 account_exists`, `400`, `502 oauth_failed` (Microsoft kimliği kabul etmedi ya da ulaşılamadı), `429 too_many_flows`.
+
+**3. Google: yönlendirmeli giriş (yalnız `available` iken)**
+`POST /api/oauth/google/start` gövde `{"email": "ad@gmail.com", "name": "..."}` →
+```json
+{"flow_id": "p9...", "state": "pending", "auth_url": "https://accounts.google.com/o/oauth2/v2/auth?client_id=...&redirect_uri=http%3A%2F%2F127.0.0.1%3A7878%2Foauth%2Fgoogle%2Fcallback&response_type=code&scope=https%3A%2F%2Fmail.google.com%2F&state=...&code_challenge=...&code_challenge_method=S256&login_hint=ad%40gmail.com", "expires_in": 600, "email": "ad@gmail.com"}
+```
+`auth_url`'i **yeni sekmede** açın (`window.open(auth_url, '_blank', 'noopener')`; iframe/gömülü pencere olmaz, Google reddeder; masaüstü programında bu çağrı sistem tarayıcısını açar). Kullanıcı onaylayınca Google o sekmeyi Kumru'nun geri çağırma adresine yollar; sekmede "Giriş tamamlandı, bu sekmeyi kapatın" yazar. Sihirbaz bu sırada aynı `GET /api/oauth/flows/:flow_id` ucunu 2 saniyede bir sorar; durumlar yukarıdaki tabloyla aynıdır (`kind: "google"`, `interval` yok). Süre 10 dakikadır.
+
+**4. Yeniden giriş (hesap silinmez, yerel posta/kural/taslak korunur)**
+OAuth hesabında yenileme anahtarı reddedilirse (kullanıcı izni geri aldı, 90 gün kullanılmadı, Google "Testing" kipinde 7 gün) hesap `status.state: "auth_error"`, `status.error.code: "reauth_required"` olur (`auth_failed` da olabilir: sunucu geçerli anahtarı reddetti). `account.auth === "oauth"` ve `state === "auth_error"` ise "Şifreyi güncelle" yerine **"Yeniden giriş yap"** gösterin ve aynı başlatma ucunu `{"account_id": 3}` ile çağırın (`email`/`provider` verilmez; hangi uç: sağlayıcının `oauth` alanı). Akış aynı ekranlarla ilerler; `done` yanıtında `reauthorized: true`, `account.id` aynıdır ve bağlantı kendiliğinden yeniden kurulur. OAuth hesabında `PATCH /api/accounts/:id` ile `password` / `username` / `imap` / `smtp` gönderilemez (`400 oauth_account`); `name` ve `signature` değişir. Şifreli Gmail hesabı da `{"account_id"}` ile Google girişine geçirilebilir.
+
+**Güvenlik notları (arayüzün uyması gerekenler)**
+- Erişim/yenileme anahtarı, cihaz kodu, yetkilendirme kodu ve istemci sırrı hiçbir yanıtta dönmez; arayüz bunları ne ister ne saklar. `user_code` gizli değildir.
+- `GET /oauth/google/callback?state=...&code=...` (dikkat: `/api` altında değil) **oturum çerezi ve Origin denetimi olmadan** çalışır, çünkü tarayıcı oraya Google'dan yönlendirilerek gelir (çerez `SameSite=Strict`). Yetki şunlardan gelir: (a) istek yalnız loopback soketinden, loopback `Host` adıyla ve vekil başlığı (`X-Forwarded-*`, `Forwarded`, `CF-Connecting-IP`) olmadan kabul edilir, yoksa `403 loopback_only`; (b) `state` 256 bit rastgele, tek kullanımlık (hatalı dönüşte de harcanır) ve 10 dakika ömürlüdür, yalnız oturumlu `start` çağrısına verilir; (c) PKCE S256 doğrulayıcısı sunucuda kalır. Yanıt, istekten hiçbir şey yansıtmayan sabit bir HTML sayfasıdır (200 tamam, 400 geçersiz/süresi dolmuş/reddedilmiş). Arayüz bu adresi kendisi çağırmaz.
+- Yönlendirme adresi istekten değil sunucunun kendi dinlediği adresten kurulur (`http://127.0.0.1:<port>/oauth/google/callback`; yalnız `::1` dinleniyorsa `http://[::1]:<port>/...`). Yetkilendirme ve anahtar uçları kodda sabittir; ayarlardan adres girilmez.
+
 
 ## v0.2'de değişenler (arayüz için özet)
 
@@ -133,10 +190,12 @@ Kurulum ekranı için ön ayarlar ve uygulama şifresi adımları.
     {"id": "icloud", "...": "..."}, {"id": "fastmail", "...": "..."}, {"id": "yahoo", "...": "..."},
     {"id": "other", "name": "Diğer / Other", "imap": null, "smtp": null, "help_url": null, "help": {"tr": ["..."], "en": ["..."]}}
   ],
-  "unsupported": {"tr": "Outlook.com ve Microsoft 365 yalnız OAuth ile giriş kabul ediyor; Kumru v0.1 bunları henüz desteklemiyor.", "en": "..."}
+  "unsupported": {"tr": "Outlook.com ve Microsoft 365 yalnız \"Microsoft ile giriş\" (OAuth) ile eklenir; bunun için Ayarlar'da bir Microsoft istemci kimliği kayıtlı olmalıdır.", "en": "..."}
 }
 ```
-`unsupported` metni kurulum ekranında açıkça gösterilmelidir. `security`: `tls` (doğrudan TLS), `starttls`, `none` (yalnız `127.0.0.1`/`localhost` sunucuları için kabul edilir; ör. Proton Bridge).
+v0.3: listede ayrıca `outlook` ve `microsoft365` vardır (`"oauth": "microsoft", "oauth_only": true`; `imap` `outlook.office365.com:993 tls`, `smtp` `smtp-mail.outlook.com:587 starttls` / `smtp.office365.com:587 starttls`); `gmail` `"oauth": "google"` taşır. `oauth_only` sağlayıcılar şifreyle eklenemez (bkz. en baştaki "OAuth (v0.3)"). `unsupported` metni v0.3 sihirbazında gerekmez (yerini `GET /api/oauth/status` aldı); eski arayüz için duruyor.
+
+`security`: `tls` (doğrudan TLS), `starttls`, `none` (yalnız `127.0.0.1`/`localhost` sunucuları için kabul edilir; ör. Proton Bridge).
 
 ### `POST /api/accounts/test` - kaydetmeden bağlantıyı sına
 İstek (ön ayarlı sağlayıcı):
@@ -159,7 +218,7 @@ Bağlantı hata kodları: `auth_failed`, `host_not_found`, `connect_failed`, `tl
 Hesap nesnesi (şifre asla dönmez):
 ```json
 {"id": 1, "name": "Deniz Yılmaz", "email": "deniz@example.com", "provider": "other", "username": "deniz@example.com",
- "signature": "Deniz", "is_gmail": false,
+ "auth": "password", "signature": "Deniz", "is_gmail": false,
  "imap": {"host": "imap.example.com", "port": 993, "security": "tls"},
  "smtp": {"host": "smtp.example.com", "port": 465, "security": "tls"}}
 ```
@@ -175,6 +234,7 @@ Her hesap nesnesi ayrıca `status` taşır; hesap satırında gösterin, `sync` 
 | `syncing` | Eşitleniyor | Dönen gösterge |
 | `connected` | Bağlı, son eşitleme başarılı (`last_sync`) | Yeşil / "güncel" |
 | `auth_error` | Sunucu şifreyi reddetti (`error.code: auth_failed`) | "Uygulama şifresini yenileyin" + sağlayıcının `help` adımları. Sunucu 15 dakikada bir yeniden dener |
+| `auth_error` (v0.3, `auth: "oauth"` hesap) | Yenileme anahtarı reddedildi (`error.code: reauth_required`) ya da sunucu anahtarı kabul etmedi (`auth_failed`) | "Yeniden giriş yap" → OAuth akışı `{"account_id"}` ile (en baştaki "OAuth (v0.3)" §4) |
 | `offline` | Sunucuya ulaşılamıyor (`host_not_found`, `connect_failed`, `timeout`, `tls_error`) | "Bağlantı yok, yeniden denenecek". 5 sn'den 5 dk'ya uzayan aralıklarla kendiliğinden yeniden bağlanır |
 | `error` | Diğer hata; `error.code` ayrıca `over_quota` (sağlayıcı kotası) ya da `too_many_connections` (eşzamanlı bağlantı sınırı) olabilir | `error.message` gösterilebilir |
 
@@ -503,7 +563,8 @@ Hatalar: `400 no_unsubscribe`, `no_one_click`, `no_mailto`; `502 blocked_address
  "attachment_lazy_bytes": 1048576, "notify": true,
  "ai_provider": null, "ai_model": "", "ai_base_url": "", "ai_mask": true,
  "ai_features": {"summary": true, "draft": true, "classify": false, "ask": true, "rules": true, "today": true, "rewrite": true, "translate": true},
- "ai_has_key": false}
+ "ai_has_key": false,
+ "oauth_microsoft_client_id": "", "oauth_google_client_id": "", "oauth_google_has_secret": false}
 ```
 | Ayar | Değerler |
 |---|---|
@@ -519,11 +580,15 @@ Hatalar: `400 no_unsubscribe`, `no_one_click`, `no_mailto`; `502 blocked_address
 | `ai_mask` | Bulut modele gitmeden önce kod/kart/IBAN/telefon/TC kimlik maskeleme (Ollama'da uygulanmaz) |
 | `ai_features` | Her AI özelliği tek tek; `classify` = yeni postaların **kendiliğinden** sınıflandırılması (varsayılan kapalı). v0.2: `today` (Bugün özeti), `rewrite` (metin dönüştürme), `translate` (posta çevirisi) |
 | `ai_has_key` | Salt okunur: kayıtlı API anahtarı var mı |
+| `oauth_microsoft_client_id`, `oauth_google_client_id` (v0.3) | Kullanıcının kendi OAuth istemci kimliği (harf, rakam, `.`, `-`, `_`; en çok 200). Boş metin siler. Gizli değildir, geri okunur |
+| `oauth_google_has_secret` (v0.3) | Salt okunur: Google istemci sırrı kayıtlı mı |
 
 ### `PATCH /api/settings`
 Yalnız değişen alanlar gönderilir; yanıt ayarların tamamıdır. `ai_features` kısmi verilebilir (`{"ai_features": {"summary": false}}`). Bilinmeyen alan ya da yanlış tür `400`.
 
 API anahtarı: `{"ai_api_key": "sk-..."}` ile yazılır (`null` siler). Anahtar diskte şifreli saklanır ve **hiçbir uçtan geri okunamaz**; arayüz yalnız `ai_has_key` bilgisini gösterir. `ai_provider` ya da `ai_base_url` değiştirilirken aynı istekte `ai_api_key` verilmezse kayıtlı anahtar silinir (anahtar başka adrese gönderilmesin diye).
+
+OAuth (v0.3): `{"oauth_google_client_id": "....apps.googleusercontent.com", "oauth_google_client_secret": "GOCSPX-..."}`. Sır `ai_api_key` gibi yalnız yazılır (`null` siler), diskte şifreli durur, hiçbir uçtan geri okunamaz ve yalnız Google'ın anahtar ucuna gönderilir. `oauth_google_client_id` değişirken aynı istekte sır verilmezse kayıtlı sır silinir. Microsoft kaydı "genel istemci"dir, sırrı yoktur. İstemci kimliği değişirse o kimlikle bağlanmış hesaplar bir sonraki yenilemede `reauth_required` olur.
 
 Giriş parolası API'den değiştirilemez (`kumru --set-password`).
 

@@ -27,7 +27,7 @@ test('demo kutusu: ~60 posta, 2 hesap, TR+EN, her türden örnek, yalnız exampl
 
 test('okuma uçları: sağlayıcılar, klasörler, listeler, konuşma ayrıntısı', async () => {
   const prov = await ok(s.get('/api/providers'));
-  assert.deepEqual(prov.providers.map((p) => p.id), ['gmail', 'icloud', 'fastmail', 'yahoo', 'other']);
+  assert.deepEqual(prov.providers.map((p) => p.id), ['gmail', 'outlook', 'microsoft365', 'icloud', 'fastmail', 'yahoo', 'other']);
   assert.match(prov.unsupported.tr, /Outlook/);
   const f = await ok(s.get('/api/folders'));
   assert.equal(f.folders.length, 12);

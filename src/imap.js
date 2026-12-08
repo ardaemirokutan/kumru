@@ -28,26 +28,31 @@ export function isLoopbackHost(host) {
   return h === 'localhost' || h === '::1' || (net.isIPv4(h) && h.startsWith('127.'));
 }
 
-function imapOptions(c) {
+// OAuth hesabında c.accessToken dolu gelir: imapflow XOAUTH2/OAUTHBEARER, nodemailer XOAUTH2 kullanır.
+// nodemailer'a refreshToken/clientId VERİLMEZ: yenilemeyi kendi başına (başka uçlara) yapmasın, yalnız oauth.js yapsın.
+export function imapOptions(c) {
   return {
     host: c.imap_host, port: c.imap_port, secure: c.imap_security === 'tls',
     doSTARTTLS: c.imap_security === 'starttls' ? true : c.imap_security === 'none' ? false : undefined,
-    auth: { user: c.username, pass: c.password }, logger: false, autoIdleDelay: 3000,
+    auth: c.accessToken ? { user: c.username, accessToken: c.accessToken } : { user: c.username, pass: c.password }, logger: false, autoIdleDelay: 3000,
     // RFC 2177: IDLE 29 dakikadan önce yenilenmeli; sessizce kopan bağlantı böylece fark edilir.
     connectionTimeout: 20000, greetingTimeout: 15000, maxIdleTime: 9 * 60 * 1000,
   };
 }
-function smtpTransport(c) {
-  return nodemailer.createTransport({
+export function smtpOptions(c) {
+  return {
     host: c.smtp_host, port: c.smtp_port, secure: c.smtp_security === 'tls',
     requireTLS: c.smtp_security === 'starttls', ignoreTLS: c.smtp_security === 'none',
-    auth: { user: c.username, pass: c.password }, connectionTimeout: 20000, greetingTimeout: 15000,
-  });
+    auth: c.accessToken ? { type: 'OAuth2', user: c.username, accessToken: c.accessToken } : { user: c.username, pass: c.password },
+    connectionTimeout: 20000, greetingTimeout: 15000,
+  };
 }
+const smtpTransport = (c) => nodemailer.createTransport(smtpOptions(c));
 
 // Bağlantı hatasını arayüzün gösterebileceği koda çevirir. Mesajda şifre yer almaz.
 export function explainError(e) {
   const code = String(e?.code || '');
+  if (code === 'reauth_required') return { code, message: e.message, detail: '' }; // oauth.js: yenileme anahtarı reddedildi
   const text = String(e?.responseText || e?.response || e?.message || '').replace(/\s+/g, ' ').slice(0, 200);
   if (/too many simultaneous connections|too many connections|connection limit/i.test(text)) return { code: 'too_many_connections', message: 'Sağlayıcı bu hesap için eşzamanlı bağlantı sınırına ulaşıldığını bildirdi. Başka cihazlardaki posta programlarını kapatıp yeniden deneyin.', detail: text };
   if (e?.serverResponseCode === 'OVERQUOTA' || /OVERQUOTA|quota exceeded|over quota|bandwidth limit/i.test(text)) return { code: 'over_quota', message: 'Sağlayıcı kota sınırının aşıldığını bildirdi (depolama ya da günlük aktarım). Bir süre sonra yeniden denenir.', detail: text };
@@ -153,9 +158,11 @@ export class ImapBackend {
 
   isGmail() { return !!this.app.db.prepare('SELECT is_gmail FROM accounts WHERE id = ?').get(this.accountId)?.is_gmail; }
 
-  cfg() {
+  /** Bağlantı ayarı + kimlik. OAuth hesabında erişim anahtarı bellekten gelir, süresi dolmak üzereyse önce yenilenir. */
+  async cfg({ force = false } = {}) {
     const a = this.app.db.prepare('SELECT * FROM accounts WHERE id = ?').get(this.accountId);
     if (!a) throw Object.assign(new Error('hesap yok'), { code: 'no_account' });
+    if (a.auth === 'oauth') return { ...a, secret_enc: undefined, accessToken: await this.app.oauth.accessToken(a.id, { force }) };
     return { ...a, password: decrypt(this.app.key, a.secret_enc) };
   }
 
@@ -179,12 +186,19 @@ export class ImapBackend {
       this.connecting = (async () => {
         // Hesap başına TEK IMAP bağlantısı (eşitleme, IDLE, eylemler, ek indirme aynı bağlantıda sıraya girer):
         // sağlayıcıların eşzamanlı bağlantı sınırının (Gmail 15, Yahoo/iCloud daha düşük) çok altında kalınır.
-        const c = this.app.opts.imapClient ? this.app.opts.imapClient(imapOptions(this.cfg()), this.accountId) : new ImapFlow(imapOptions(this.cfg()));
-        c.on('error', () => {});
-        c.on('close', () => { if (this.client === c) { this.client = null; this.scheduleRetry(); } });
-        // IDLE bildirimleri: yeni posta, silinme, bayrak değişimi -> o klasörü yeniden eşitle.
-        for (const ev of ['exists', 'expunge', 'flags']) c.on(ev, (d) => this.poke(d?.path));
-        await c.connect();
+        const open = async (force) => {
+          const cfg = await this.cfg({ force });
+          const c = this.app.opts.imapClient ? this.app.opts.imapClient(imapOptions(cfg), this.accountId) : new ImapFlow(imapOptions(cfg));
+          c.on('error', () => {});
+          c.on('close', () => { if (this.client === c) { this.client = null; this.scheduleRetry(); } });
+          // IDLE bildirimleri: yeni posta, silinme, bayrak değişimi -> o klasörü yeniden eşitle.
+          for (const ev of ['exists', 'expunge', 'flags']) c.on(ev, (d) => this.poke(d?.path));
+          try { await c.connect(); } catch (e) { e.oauth = !!cfg.accessToken; throw e; }
+          return c;
+        };
+        // OAuth: sunucu bağlantıyı anahtar süresi dolunca kapatır; yeniden bağlanırken cfg() taze anahtar verir. Bellekteki
+        // anahtar erken geçersiz kaldıysa (iptal) bir kez zorla yenilenip yeniden denenir; o da olmazsa auth_error.
+        const c = await open(false).catch((e) => { if (e.oauth && e.authenticationFailed) return open(true); throw e; });
         this.client = c; this.retryMs = 5000;
         return c;
       })().finally(() => { this.connecting = null; });
@@ -285,7 +299,8 @@ export class ImapBackend {
       const err = explainError(e);
       app.log(`eşitleme hatası (hesap ${this.accountId}): ${err.code}`);
       const offline = ['host_not_found', 'connect_failed', 'timeout', 'tls_error'].includes(err.code);
-      this.setStatus(err.code === 'auth_failed' ? 'auth_error' : offline ? 'offline' : 'error', { code: err.code, message: err.message });
+      if (e.oauth && err.code === 'auth_failed') err.message = 'Sunucu girişi kabul etmedi. Yeniden giriş yapın; sorun sürerse hesabınızda IMAP erişiminin açık olduğunu denetleyin.';
+      this.setStatus(['auth_failed', 'reauth_required'].includes(err.code) ? 'auth_error' : offline ? 'offline' : 'error', { code: err.code, message: err.message });
       if (!this.client?.usable || err.code === 'over_quota' || err.code === 'too_many_connections') this.scheduleRetry();
       throw e;
     } finally { this.inSync = false; }
@@ -445,7 +460,7 @@ export class ImapBackend {
   }
 
   async send(raw, envelope) {
-    const t = smtpTransport(this.cfg());
+    const t = smtpTransport(await this.cfg());
     try { const info = await t.sendMail({ envelope, raw }); return { rejected: (info.rejected || []).map(String) }; } finally { t.close(); }
   }
 
