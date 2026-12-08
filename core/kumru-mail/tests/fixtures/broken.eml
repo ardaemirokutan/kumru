@@ -1,0 +1,10 @@
+From: ali@example.net
+To: <ben@example.com>
+Subject: =?UTF-8?B?bozuk!!?= ve =?utf-8?q?d=C3=BCzg=C3=BCn?=
+Date: dün öğlen
+Content-Type: multipart/mixed; boundary="YOK"
+
+--YOK
+Content-Type: text/plain; charset=utf-8
+
+Kapanmayan çok parçalı gövde
