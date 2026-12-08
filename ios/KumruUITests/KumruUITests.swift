@@ -71,11 +71,14 @@ final class KumruUITests: XCTestCase {
         let body = app.webViews.textViews["Posta metni"]
         XCTAssertTrue(body.waitForExistence(timeout: 20), "yazma penceresi açılmadı:\n\(app.debugDescription)")
         XCTAssertTrue(app.webViews.buttons["Gönder"].exists)
-        tap("label == %@", "Posta metni", .textView)
-        sleep(1)
+        shot("4-yazma-acik")
+        // Web textarea'sının erişilebilirlik çerçevesi yanlış geliyor (dokunulamaz sayılıyor, deneme 1-2): metin alanına
+        // ekran koordinatıyla dokunulur (tam ekran yazma penceresinde orta-alt bölge).
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)).tap()
+        sleep(2)
         app.typeText("Merhaba, bu satir simulatorde yazildi.") // odaktaki alana yazar
         print("KUMRU-SINAMA klavye görünür: \(app.keyboards.count > 0)")
-        shot("4-yazma")
+        shot("4-yazma-klavye")
         let typed = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "value CONTAINS %@", "simulatorde yazildi")).firstMatch
         XCTAssertTrue(typed.waitForExistence(timeout: 10), "yazılan metin hiçbir alanda görünmüyor:\n\(app.debugDescription)")
     }
