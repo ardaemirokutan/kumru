@@ -150,3 +150,19 @@ async fn tek_tik_abonelikten_cikma() {
     let e = kumru_core::mail::unsubscribe(&app3, json!({ "message_id": id3, "method": "one_click" }).as_object().unwrap()).await.unwrap_err();
     assert_eq!((e.status, e.code.as_str()), (502, "blocked_address"));
 }
+
+#[tokio::test]
+async fn isleyicide_panik_500_doner_surec_ayakta_kalir() {
+    // Dış istek taklidi paniklerse (işleyici içinde beklenmeyen hata) yanıt 500 olur ve sunucu sonraki isteklere yanıt verir.
+    let f: Fetch = Arc::new(|_| panic!("taklit panik"));
+    let app = App::create(AppOptions { quiet: true, no_backends: true, fetch: Some(f), ..Default::default() }).unwrap();
+    let dir = std::env::temp_dir().join(format!("kumru-panic-web-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("index.html"), "x").unwrap();
+    let srv = serve(app.clone(), ServerOptions { port: 0, web_dir: dir, ..Default::default() }).await.unwrap();
+    let p = kumru_core::store::proxy_url(&app, "", "https://img.example.com/a.png");
+    let (st, _, body) = get(srv.addr, &p).await;
+    assert_eq!((st, serde_json::from_slice::<J>(&body).unwrap()["error"]["code"].clone()), (500, json!("internal")));
+    assert_eq!(get(srv.addr, "/").await.0, 200, "süreç ayakta");
+    assert_eq!(get(srv.addr, &p).await.0, 500);
+}

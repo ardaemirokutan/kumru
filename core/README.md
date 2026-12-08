@@ -1,8 +1,9 @@
 # Kumru çekirdeği (Rust motoru)
 
 Node sunucusunun (`src/`) birebir yerine geçmek üzere yazılan motor: aynı `docs/API.md` sözleşmesini (HTTP + SSE) 127.0.0.1'de sunar,
-aynı `web/` dosyalarını servis eder, aynı veritabanı şemasını ve sır biçimlerini kullanır. Bu klasör **aşama 1**'dir: iskelet + demo
-kipinde tam sözleşme. Gerçek IMAP/SMTP/OAuth (aşama 2), iOS kabuğu (aşama 3) ve masaüstünün bu motora geçmesi (aşama 4) henüz yok.
+aynı `web/` dosyalarını servis eder, aynı veritabanı şemasını ve sır biçimlerini kullanır. Aşama 1 (demo kipinde tam sözleşme) ve
+aşama 2 (gerçek IMAP/SMTP, OAuth + XOAUTH2, gerçek AI sağlayıcıları, görsel vekili, tek tık çıkış) tamam: hiçbir uç 501 dönmez.
+iOS kabuğu (aşama 3) ve masaüstü/sunucunun bu motora geçmesi (aşama 4) henüz yok; geçiş için kalanlar aşağıda.
 
 ## Mimari karar
 
@@ -46,31 +47,66 @@ node core/tools/export.mjs                    # src/demo.js ya da saf işlevler 
 (`--data`, `--host`, `--allowed-host`, `--set-password`, `--help`); ek olarak `--web <klasör>` (verilmezse ikilinin üst
 klasörlerinde `web/index.html` aranır).
 
-## Sözleşme kapsamı (aşama 1)
+## Sözleşme kapsamı
 
-"Demo" sütunu `--demo` kipini, "Gerçek" sütunu veri klasörüyle açılışı anlatır. 501 = sözleşmedeki hata biçimiyle `not_implemented`.
+"Demo" sütunu `--demo` kipini, "Gerçek" sütunu veri klasörüyle açılışı anlatır. Sınama sütunu: GM = GreenMail uçtan uca
+(`greenmail-test.sh`), T = taklitle (`cargo test`; dış ağ yok), Ç = Node<->Rust çapraz uyum (`tools/cross.mjs`), D = arayüz duman testi.
 
-| Bölüm | Demo | Gerçek | Not |
+| Bölüm | Demo | Gerçek | Sınama |
 |---|---|---|---|
-| Oturum: `/api/session`, `login`, `logout`, açılış anahtarı, çerez, Host/Origin | tamam | tamam | |
-| Statik sunum, CSP ve güvenlik başlıkları | tamam | tamam | |
-| SSE `/api/events` | tamam | tamam | |
-| Ayarlar, sağlayıcı listesi | tamam | tamam | |
-| Hesap listesi, ad/imza güncelleme, silme | tamam | tamam | |
-| Hesap sınama/ekleme, bağlantı bilgisi değiştirme, eşitleme, eski postaları yükleme | tamam (yerel) | 501 | IMAP/SMTP ister |
-| Klasörler, konuşma listesi (sekme, birleşik, sayfalama), konuşma ayrıntısı (`html_view`), arama | tamam | tamam | yerel veriden |
-| Bayrak/arşiv/sil/taşı/spam/toplu + geri alma, erteleme, kategori, sessize alma | tamam | 501 (uid'li posta) | sunucuya yansıtma aşama 2 |
-| Screener, engelle, gönderici görselleri | tamam | tamam | |
-| Yazma: ön doldurma, taslak, yükleme, gönder (geri al, zamanla), kuyruk, kişi önerisi, şablon, imza | tamam (yerel Gönderilenler) | taslak, yükleme, öneri, şablon tamam; gönder 501 | SMTP ister |
-| Kurallar (önizleme, kaydet, sırala), abonelikler, kayıtlı aramalar, hatırlatmalar | tamam | tamam | tek tık çıkış demo dışında 501 |
-| Ekler listesi, ek indirme, uzak ek (ilerleme olayı) | tamam | yerel ek tamam, uzak ek 501 | |
-| `.eml` | tamam (yeniden kurulur) | uid'li postada 501 | özgün kaynak IMAP ister |
-| Doğrulama kodu, sahtecilik uyarısı, `.ics` kartı | tamam | tamam | |
-| Görsel vekili `/img` | tamam (1x1 PNG) | imza denetimi tamam, indirme 501 | SSRF korumalı indirme aşama 2 |
-| AI uçları (özet, taslak, sınıflandır, sor, bugün, dönüştür, çevir, kural, durum, sınama) | tamam (sahte sağlayıcı) | `mock` tamam, diğerleri 501 | istem metinleri ve şema doğrulayıcı aşama 2 |
-| OAuth: `/api/oauth/status`, istemci kimliği ayarları | tamam | tamam | |
-| OAuth akışları (`start`, `flows`, Google geri çağırma) | 409 `oauth_unavailable` (Node ile aynı) | 501 / 404 | |
-| `/api/demo/event` | tamam | 404 (Node ile aynı) | |
+| Oturum: `/api/session`, `login`, `logout`, açılış anahtarı, çerez, Host/Origin | tamam | tamam | T, D |
+| Statik sunum, CSP ve güvenlik başlıkları | tamam | tamam | T, D |
+| SSE `/api/events` | tamam | tamam | GM, D |
+| Ayarlar, sağlayıcı listesi | tamam | tamam | T, D |
+| Hesaplar: sınama/ekleme, bağlantı değiştirme, silme, eşitleme, IDLE, eski postaları yükleme | tamam (yerel) | tamam | GM, Ç |
+| Klasörler, konuşma listesi, konuşma ayrıntısı (`html_view`), arama | tamam | tamam | GM, D |
+| Bayrak/arşiv/sil/taşı/spam/toplu + geri alma, erteleme, kategori, sessize alma | tamam | tamam (sunucuya yansır) | GM, D |
+| Yazma ve gönderim (geri al, zamanla, kuyruk, kısmi ret, Gönderilenler) | tamam (yerel Gönderilenler) | tamam | GM |
+| Kurallar, abonelikler, kayıtlı aramalar, hatırlatmalar | tamam | tamam | D |
+| Tek tık abonelikten çıkma (RFC 8058) / mailto | tamam (taklit) | tamam (yalnız genel adres, yönlendirme izlenmez) | T |
+| Ekler, uzak ek (ilerleme olayı), `.eml` | tamam | tamam | GM |
+| Doğrulama kodu, sahtecilik uyarısı, `.ics` kartı | tamam | tamam | T, D |
+| Görsel vekili `/img` | tamam (1x1 PNG) | tamam (SSRF süzgeci, yönlendirme denetimi, yalnız image/*, SVG yok, 10 MB) | T |
+| AI uçları | tamam (sahte sağlayıcı) | tamam: Anthropic, OpenAI uyumlu, Ollama, mock | T (gerçek API'ye hiç istek atılmadı) |
+| OAuth: durum, istemci kimliği, Microsoft cihaz kodu, Google loopback + PKCE, yenileme, yeniden giriş | 409 `oauth_unavailable` (Node ile aynı) | tamam | T (gerçek Google/Microsoft ile hiç denenmedi) |
+| XOAUTH2 ile IMAP/SMTP | | tamam | kumru-mail birim testi; arka uçla uçtan uca sınanmadı |
+| `/api/demo/event` | tamam | 404 (Node ile aynı) | D |
+| İşleyicide panik | 500 `internal`, süreç ayakta | aynı | T |
+
+## Node ile kalan davranış farkları
+
+Doğruluk kaynağı Node'dur; aşağıdakiler bilinçli ya da bilinen farklardır (hepsi sözleşme içinde, arayüz etkilenmez).
+
+- **IMAP bağlantısı:** hesap başına iki bağlantı (eylem/eşitleme + IDLE gözcüsü); Node tek bağlantı kullanır.
+- **IDLE bildirimi:** GreenMail bayrak değişikliğini yalnız IDLE yenilenirken bildirir; testte yenileme 3 sn'ye kısaltılır (`AppOptions.idle_ms`).
+- **CONDSTORE:** kullanılmıyor (şemada `highest_modseq` yok); her eşitleme `UID FETCH min:* (UID FLAGS)`.
+- **UIDPLUS'sız sunucu:** kutuda başka `\Deleted` posta varsa taşıma/kalıcı silme 500 döner, kutuya dokunulmaz.
+- **Hata iletileri:** gönderim kuyruğu `error` metni Türkçe sınıf iletisi + sunucu yanıtı (Node: nodemailer'ın İngilizce iletisi);
+  AI `ai_unreachable` iletisindeki kod ağ katmanının sınıfıdır (`connect_failed`, `timeout`; Node: `ECONNREFUSED` gibi).
+- **`.eml` yeniden kurucusu** (demo ve yerel taslak): küçük ve yerel; nodemailer çıktısıyla bayt bayt aynı değil (başlıklar ve ekler eşdeğer).
+  Sunucudaki postanın `.eml`'i özgün kaynaktan gelir.
+- **Karakter sayımı:** Node UTF-16 birimi sayar; burada bazı kesmelerde kod noktası sayılır (BMP dışı karakterli uç durumlarda sınır farkı).
+- **Dışa giden HTTP:** yalnız HTTP/1.1, sıkıştırma yok, sistem vekil (proxy) ayarı okunmaz; zaman aşımı adım başına toplam süredir
+  (Node: soket boşta kalma süresi). AI ve OAuth uçlarında 3xx izlenmez (anahtar başka adrese taşınmaz; Node fetch AI'da izler) ->
+  `ai_provider_error`. Kök sertifikalar sandığa gömülü (webpki-roots); işletim sisteminin sertifika deposu kullanılmaz.
+- **OAuth:** aynı akışa eşzamanlı iki yoklamadan ikincisi, ilkinin süren hesap sınamasını beklemez, o an `pending` görür (Node ikisinde de `done`).
+- **Ollama:** boş `ai_base_url` varsayılan adrese (127.0.0.1:11434) düşer.
+- **Panik yakalama:** her istek ayrı görevde koşar; panik 500 olur, süreç ayakta kalır. Bedeli: istemci bağlantıyı koparsa işleyici
+  yine sonuna dek koşar (Node'da da süren işlem iptal edilmez). `expect("kilit")` kullanan kısa kilitler panikte zehirlenirse ilgili
+  özellik kalıcı 500 verir; veritabanı kilidi zehirlenmeden geri alınır.
+
+## Masaüstü ve sunucunun Rust motoruna geçişi: kalan adımlar (yapılmadı)
+
+1. **Gerçek hesaplarla elle deneme** (bu ortamda yapılamaz): Gmail uygulama şifresi, Google OAuth (kendi istemci kimliği), Microsoft
+   cihaz kodu, en az bir gerçek AI sağlayıcısı; önce tek postada arşivle + geri al.
+2. **CI:** `cargo build --release`, `cargo test`, clippy, `greenmail-test.sh`, `tools/cross.mjs` ve `KUMRU_SERVER_CMD` ile duman testi
+   iş akışına; Windows/macOS/Linux matrisi (Windows ve macOS'ta hiç derlenmedi; `bundled-sqlite` C derleyicisi ister).
+3. **Masaüstü (`desktop/`):** Electron `bin/kumru.js` yerine platformun `kumru` ikilisini başlatır (seçenekler aynı); ikili paket
+   kaynaklarına eklenir, `--web` paket içindeki `web/` klasörünü gösterir. Kurulum dosyası boyutu ve imzalama yeniden denetlenir.
+4. **Sunucu kurulumu:** hizmetin başlatma komutu ikiliye çevrilir; veri klasörü ve anahtar dosyası aynen kullanılır (çapraz uyum testi
+   iki yönde yeşil). Geri dönüş: Node motoru aynı veri klasörüyle açılabilir.
+5. **Belgeler:** kök README ve `docs/` motor seçimini anlatacak şekilde güncellenir (bu görevin sınırı dışında).
+6. **Uzun süreli koşu:** bellek/bağlantı sızıntısı için birkaç günlük IDLE koşusu (yapılmadı).
 
 ## Bağımlılıklar (hepsi MIT / Apache-2.0 uyumlu; `Cargo.lock` depodadır)
 
@@ -88,8 +124,12 @@ klasörlerinde `web/index.html` aranır).
 | unicode-normalization | 0.1.26 | MIT OR Apache-2.0 | sahtecilik denetiminde ad katlama (NFKD) |
 
 Geçişli bağımlılıklarla toplam 100 sandık; lisanslar: MIT, Apache-2.0, Unlicense OR MIT, Zlib, BSD-3-Clause, Unicode-3.0
-(`cargo tree -e normal --format "{p} | {l}"`). TLS sandığı henüz yok (aşama 1 dışarı bağlanmaz); aşama 2'de **rustls** seçilecek,
-sistem OpenSSL'i kullanılmayacak.
+(`cargo tree -e normal --format "{p} | {l}"`).
+
+Aşama 2 eklemeleri: `kumru-mail` (async-imap, lettre, mail-parser, tokio-rustls + ring + webpki-roots; ayrıntı `kumru-mail/README.md`).
+Dışa giden HTTP (OAuth, AI, görsel vekili, tek tık çıkış) yeni sandık getirmez: hyper'ın `client` özelliği + kumru-mail'in rustls
+yapılandırması (`src/http.rs`); bu özellik ağaca yalnız `want` ve `try-lock` ekledi (saf Rust). C derleyen tek bağımlılıklar `ring`
+(TLS) ve `bundled-sqlite` açıkken `libsqlite3-sys`; OpenSSL, aws-lc ve cmake yok.
 
 ## Aşama 2 için kütüphaneler (crates.io ve docs.rs'ten 2026-12-08'de doğrulandı)
 

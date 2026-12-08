@@ -262,7 +262,14 @@ fn callback_page(ok: bool) -> String {
 
 async fn handle(st: Arc<State>, remote: SocketAddr, req: Request<Incoming>) -> Resp {
     let (method, path) = (req.method().as_str().to_string(), req.uri().path().to_string());
-    match handle_inner(&st, remote, req).await {
+    // Panik yakalama katmanı: işleyici ayrı görevde koşar; panik bağlantıyı düşürmez, 500 döner ve süreç ayakta kalır.
+    // (Veritabanı kilidi zehirlenmeye karşı App::db içinde geri alınır.) Bedeli: istemci koparsa işleyici yine sonuna dek koşar.
+    let st2 = st.clone();
+    let out = match tokio::spawn(async move { handle_inner(&st2, remote, req).await }).await {
+        Ok(r) => r,
+        Err(e) => Err(internal(if e.is_panic() { "işleyici panikledi" } else { "işleyici iptal edildi" })),
+    };
+    match out {
         Ok(r) => r,
         Err(e) => {
             if let Some(d) = &e.detail {

@@ -21,6 +21,9 @@
   RFC 8058 sabit gövdeli POST, yönlendirme izlenmez, yalnız genel adres, yalnız kullanıcı isteğiyle. Testler `tests/net.rs` (3;
   127.0.0.1 test sunucusu + taklit). Artık hiçbir uç 501 dönmüyor (`App::remote` ve `not_implemented` kaldırıldı).
 
+- [x] 8. Geçiş HAZIRLIĞI: `README.md` "Node ile kalan davranış farkları" ve "geçiş: kalan adımlar"; panik yakalama katmanı.
+  Geçişin kendisi yapılmadı.
+
 ### Aşama 2 kararları
 - Kilit kuralı: veritabanı kilidi (std Mutex) hiçbir `await` boyunca tutulmaz (derleyici zorlar: koruyucu `Send` değil). Hesap başına
   eylem/eşitleme bağlantısı tokio kilidi arkasında; eylem, sunucu komutu + yerel yazım bitene dek bu kilidi tutar. Kural eylemleri
@@ -89,8 +92,8 @@ Testler: `kumru-core/tests/http.rs`. Dosya adı alan diğer yollar (ek, .eml, y�
 
 ## Bilinen eksikler / kestirmeler
 - `.eml` yeniden kurucusu küçük ve yerel (nodemailer çıktısıyla bayt bayt aynı değil; başlıklar ve ekler eşdeğer).
-- İşleyici içinde panik bağlantıyı kapatır (yanıt 500 yerine boş); panik yakalama katmanı yok. Bir kez yaşandı (derlenmeyen düzenli
-  ifade), düzeltildi; tüm düzenli ifadeleri açılışta derleyen bir sınama yok.
+- (Kapandı, aşama 2 madde 8) İşleyicide panik artık 500 döner, süreç ayakta kalır (`server.rs` `handle`, test `tests/net.rs`).
+  Tüm düzenli ifadeleri açılışta derleyen bir sınama hâlâ yok.
 - Karakter sayımı: Node UTF-16 birimi sayar, burada bazı yerlerde kod noktası sayılır (BMP dışı karakterli uç durumlarda sınır farkı).
 - API.md satır satır denetlenmedi; uç listesi (yöntem + yol) API.md ile birebir, 243 isteklik karşılaştırma Node ile aynı.
 - iOS/Android/Windows/macOS için hiçbir derleme denenmedi (yalnız Linux x86_64).
