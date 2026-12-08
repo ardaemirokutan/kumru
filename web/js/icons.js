@@ -1,4 +1,4 @@
-// Sade çizgi simgeler (24x24, stroke). İçerik yalnız bu dosyadaki sabitlerden gelir.
+// Yuvarlak uçlu, orta kalınlıkta çizgi simgeler (24x24, stroke 1.8). İçerik yalnız bu dosyadaki sabitlerden gelir.
 const P = {
   inbox: '<path d="M3 13l2.6-7.2A2 2 0 0 1 7.5 4.5h9a2 2 0 0 1 1.9 1.3L21 13v4.5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 13h5l1.2 2.5h5.6L16 13h5"/>',
   star: '<path d="M12 3.6l2.5 5.3 5.7.7-4.2 4 1.1 5.7L12 16.5l-5.1 2.8 1.1-5.7-4.2-4 5.7-.7z"/>',
@@ -14,9 +14,9 @@ const P = {
   compose: '<path d="M4 20l.8-4.2L15.6 5a2.1 2.1 0 0 1 3 0l.4.4a2.1 2.1 0 0 1 0 3L8.2 19.2z"/><path d="M14 6.6l3.4 3.4M13 20h7"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
-  back: '<path d="M14.5 5L8 12l6.5 7"/>',
+  back: '<path d="M14.5 4.5L7.5 12l7 7.5" stroke-width="2.3"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
-  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5" stroke-width="2.2"/>',
   attach: '<path d="M19 11.5l-7.4 7.4a4.5 4.5 0 0 1-6.4-6.4l8-8a3 3 0 0 1 4.3 4.3l-7.9 7.9a1.5 1.5 0 0 1-2.2-2.1l7.1-7.1"/>',
   more: '<circle cx="5.5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="18.5" cy="12" r="1.2"/>',
   settings: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/>',
@@ -30,9 +30,9 @@ const P = {
   mailOpen: '<path d="M3 10l9-6 9 6v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3.5 10.5L12 16l8.5-5.5"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4.2l2 2.3H19a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   undo: '<path d="M8.5 5L4 9.5 8.5 14"/><path d="M4 9.5h10a6 6 0 0 1 0 12h-3"/>',
-  down: '<path d="M6 9.5l6 6 6-6"/>',
-  right: '<path d="M9.5 6l6 6-6 6"/>',
-  plus: '<path d="M12 5v14M5 12h14"/>',
+  down: '<path d="M6 9.5l6 6 6-6" stroke-width="2.1"/>',
+  right: '<path d="M9.5 6l6 6-6 6" stroke-width="2.1"/>',
+  plus: '<path d="M12 5v14M5 12h14" stroke-width="2.1"/>',
   summary: '<path d="M8 7h11M8 12h11M8 17h7"/><circle cx="4.3" cy="7" r=".9"/><circle cx="4.3" cy="12" r=".9"/><circle cx="4.3" cy="17" r=".9"/>',
   ask: '<path d="M4 6.5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-6l-4.5 3.5V17.5H6a2 2 0 0 1-2-2z"/><path d="M10 9.3a2.1 2.1 0 1 1 3 1.9c-.6.3-1 .8-1 1.4M12 14.6v.2"/>',
   rule: '<path d="M4 5h16l-6.2 7.3v5.2L10.2 20v-7.7z"/>',
@@ -54,8 +54,8 @@ const P = {
   copy: '<rect x="8.500" y="8.500" width="11" height="11" rx="2"/><path d="M15.500 8.500V6.500a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/>',
   calendar: '<rect x="3.500" y="5" width="17" height="15" rx="2"/><path d="M3.500 10h17M8 3v4M16 3v4"/>',
   print: '<path d="M7 8V4h10v4M7 17H5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="7" y="14" width="10" height="6" rx="1"/>',
-  box: '<rect x="4.500" y="4.500" width="15" height="15" rx="3.500"/>',
-  boxOn: '<rect x="4.500" y="4.500" width="15" height="15" rx="3.500" fill="currentColor"/><path d="M8.500 12.300l2.500 2.500 4.600-5" stroke="var(--surface)"/>',
+  box: '<circle cx="12" cy="12" r="8.6" stroke-width="1.5"/>',
+  boxOn: '<circle cx="12" cy="12" r="9.4" fill="currentColor" stroke="none"/><path d="M7.800 12.400l2.900 2.900 5.500-6" stroke="#fff" stroke-width="2.1"/>',
   wand: '<path d="M5 19L16 8M14 6l4 4M18.500 3.500v3M17 5h3M7 4v2.500M5.800 5.200h2.500M19 14v2.500M17.800 15.200h2.500"/>',
   up: '<path d="M6 14.500l6-6 6 6"/>',
   block: '<circle cx="12" cy="12" r="8.500"/><path d="M6 6l12 12"/>',
@@ -68,7 +68,7 @@ const NS = 'http://www.w3.org/2000/svg';
 export function icon(name, size = 20) {
   const s = document.createElementNS(NS, 'svg');
   s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('width', size); s.setAttribute('height', size);
-  s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor'); s.setAttribute('stroke-width', '1.6');
+  s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor'); s.setAttribute('stroke-width', '1.8');
   s.setAttribute('stroke-linecap', 'round'); s.setAttribute('stroke-linejoin', 'round');
   s.setAttribute('aria-hidden', 'true'); s.classList.add('ic');
   s.innerHTML = P[name] || '';

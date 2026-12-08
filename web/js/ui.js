@@ -46,7 +46,9 @@ export function menu(anchor, items, { title } = {}) {
   const back = h('div', { class: 'menu-back' });
   if (title) add(list, h('div', { class: 'menu-title' }, title));
   let pop;
-  const close = () => { pop(); back.remove(); list.remove(); if (prev?.isConnected) prev.focus(); };
+  // Kapanırken sınıf değişir (.menu-out): kapanış animasyonu oynarken yeni açılan menüyle karışmaz, tıklanamaz.
+  const close = () => { pop(); back.classList.add('out'); list.className = 'menu-out'; list.setAttribute('aria-hidden', 'true'); list.inert = true;
+    setTimeout(() => { back.remove(); list.remove(); }, 240); if (prev?.isConnected) prev.focus(); };
   pop = push({ close });
   for (const it of items) {
     if (!it) continue;
@@ -70,25 +72,53 @@ export function menu(anchor, items, { title } = {}) {
     let x = Math.min(r.left, innerWidth - w - 8), y = r.bottom + 4;
     if (y + hh > innerHeight - 8) y = Math.max(8, r.top - hh - 4);
     list.style.left = `${Math.max(8, x)}px`; list.style.top = `${y}px`;
+    // Menü, onu açan düğmeden büyüyerek çıkar.
+    list.style.transformOrigin = `${Math.round(r.left + r.width / 2 - Math.max(8, x))}px ${y < r.top ? '100%' : '0'}`;
   }
   ($('.mi', list) || list).focus();
   return { close };
 }
 
+// Alt sayfa: tutamaçtan aşağı çekilince parmağı birebir izler; yeterince çekilir ya da hızla bırakılırsa kapanır, yoksa yaylanıp yerine döner.
+export function sheetDrag(el, handle, close) {
+  let id = null, y0 = 0, dy = 0, last = [0, 0], v = 0;
+  handle.addEventListener('pointerdown', (e) => {
+    if (!S.narrow || e.target.closest('button, input, select, a')) return;
+    id = e.pointerId; y0 = e.clientY; dy = 0; v = 0; last = [e.clientY, e.timeStamp];
+    try { handle.setPointerCapture(id); } catch { /* yakalanamadıysa da izlenir */ }
+  });
+  handle.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== id) return;
+    dy = Math.max(0, e.clientY - y0);
+    const dt = e.timeStamp - last[1]; if (dt > 0) v = (e.clientY - last[0]) / dt; last = [e.clientY, e.timeStamp];
+    el.style.transition = 'none'; el.style.transform = `translateY(${dy}px)`;
+  });
+  const end = (e) => {
+    if (e.pointerId !== id) return;
+    id = null; el.style.transition = '';
+    if (e.type === 'pointerup' && (dy > 160 || (dy > 30 && v > 0.5))) { el.style.transform = 'translateY(100%)'; setTimeout(() => { Promise.resolve(close()).then((ok) => { if (ok === false) el.style.transform = ''; }); }, 160); }
+    else el.style.transform = '';
+  };
+  handle.addEventListener('pointerup', end); handle.addEventListener('pointercancel', end);
+}
+
 // ---- iletişim kutusu ----
-export function dialog({ title, body, actions = [], cls = '', onClose, closable = true }) {
+// beforeClose: kullanıcı kapatmak isteyince sorulur; false dönerse pencere açık kalır (o.close() doğrudan kapatır).
+export function dialog({ title, body, actions = [], cls = '', onClose, closable = true, beforeClose }) {
   const prev = document.activeElement;
   const id = `dlg${Math.random().toString(36).slice(2, 8)}`;
   const foot = actions.length ? h('div', { class: 'dlg-foot' }) : null;
   const box = h('div', { class: `dlg ${cls}`, role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': id },
-    h('header', { class: 'dlg-head' }, h('h2', { id }, title), closable ? iconBtn('close', t('close'), () => o.close()) : null),
+    h('header', { class: 'dlg-head' }, h('h2', { id }, title), closable ? iconBtn('close', t('close'), () => ask()) : null),
     h('div', { class: 'dlg-body' }, body), foot);
   const back = h('div', { class: 'dlg-back' }, box);
   let pop;
   const o = { el: box, close: () => { pop(); back.remove(); onClose?.(); if (prev?.isConnected) prev.focus(); } };
+  let asking = false;
+  const ask = async () => { if (asking) return; asking = true; try { if (!beforeClose || await beforeClose() !== false) o.close(); } finally { asking = false; } };
   for (const a of actions) add(foot, h('button', { type: 'button', class: `btn ${a.kind || ''}`, onclick: () => a.fn(o) }, a.label));
-  pop = push({ close: () => { if (closable) o.close(); } });
-  back.addEventListener('mousedown', (e) => { if (e.target === back && closable) o.close(); });
+  pop = push({ close: () => { if (closable) ask(); } });
+  back.addEventListener('mousedown', (e) => { if (e.target === back && closable) ask(); });
   box.addEventListener('keydown', (e) => trap(box, e));
   layer().append(back);
   const f = $('[autofocus]', box) || $('[aria-selected="true"]', box) || $('input, textarea, select', box) || $('.dlg-foot .btn.primary', box) || $('button', box);

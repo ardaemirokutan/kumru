@@ -4,7 +4,7 @@ import { icon } from './icons.js';
 import { get, post, put, del, api, qs } from './api.js';
 import { t, errText } from './i18n.js';
 import { S, cmd, aiOn, account, fmtSize, fmtShort } from './store.js';
-import { toastErr, iconBtn, confirm, menu, dialog } from './ui.js';
+import { toastErr, iconBtn, confirm, menu, dialog, sheetDrag } from './ui.js';
 
 let C = null;   // açık pencere
 const MAX = 25 * 1024 * 1024;
@@ -86,7 +86,10 @@ function touch() { if (!C) return; C.dirty = true; C.f.status.textContent = ''; 
 
 function teardown(c) {
   clearTimeout(c.timer);
-  c.el.remove(); document.body.classList.remove('composing');
+  // Kapanış: pencere sınıf değiştirip (.compose-out) kısa animasyonla çıkar; hemen yenisi açılırsa karışmaz.
+  const el = c.el; el.className = 'compose-out'; el.setAttribute('aria-hidden', 'true'); el.inert = true; setTimeout(() => el.remove(), 260);
+  for (const x of el.querySelectorAll('[id]')) x.removeAttribute('id');   // çıkan pencerenin kimlikleri yeni açılanla çakışmasın
+  c.unfit?.(); document.body.classList.remove('composing');
   if (C === c) C = null;
   if (history.state?.kumruCompose) history.back();   // açılırken eklenen geçmiş kaydını geri al
   c.prev?.isConnected && c.prev.focus();
@@ -320,6 +323,11 @@ function render() {
   c.el.addEventListener('dragover', (e) => { e.preventDefault(); c.el.classList.add('drop'); });
   c.el.addEventListener('dragleave', (e) => { if (!c.el.contains(e.relatedTarget)) c.el.classList.remove('drop'); });
   c.el.addEventListener('drop', (e) => { e.preventDefault(); c.el.classList.remove('drop'); if (e.dataTransfer?.files.length) upload([...e.dataTransfer.files]); });
+  sheetDrag(c.el, $('.c-head', c.el), () => closeCompose());
+  // iOS'ta ekran klavyesi düzeni küçültmez, üstüne biner: görünür alan değişince alt boşluk (--kb) klavye kadar açılır.
+  const vv = window.visualViewport;
+  if (vv) { const fit = () => c.el.style.setProperty('--kb', `${Math.max(0, Math.round(innerHeight - vv.height - vv.offsetTop))}px`);
+    vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); c.unfit = () => { vv.removeEventListener('resize', fit); vv.removeEventListener('scroll', fit); }; }
   $('#layer').before(c.el);
   history.pushState({ kumruCompose: true }, '');
   document.body.classList.add('composing');
