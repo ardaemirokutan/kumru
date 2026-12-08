@@ -1,0 +1,56 @@
+# XcodeGen tanımı: Kumru.xcodeproj bundan üretilir (depoya girmez). Önce ./hazirla.sh, sonra `xcodegen`.
+name: Kumru
+options:
+  deploymentTarget:
+    iOS: "16.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.0.1"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  Kumru:
+    type: application
+    platform: iOS
+    sources:
+      - path: Kumru
+      # hazirla.sh'in depo kökündeki web/ klasöründen aldığı kopya; pakete web/ adıyla girer.
+      - path: build/web
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.kumru.app
+        INFOPLIST_FILE: Kumru/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # Rust motoru: C başlığı köprü başlığıyla, statik kitaplık hedefe göre seçilen klasörden.
+        SWIFT_OBJC_BRIDGING_HEADER: Kumru/Kumru-Bridging-Header.h
+        HEADER_SEARCH_PATHS: $(SRCROOT)/kumru-ffi/include
+        OTHER_LDFLAGS: -lkumru_ffi
+        "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": $(SRCROOT)/kumru-ffi/target/aarch64-apple-ios-sim/release
+        "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": $(SRCROOT)/kumru-ffi/target/aarch64-apple-ios/release
+        # Simülatör kitaplığı yalnız arm64 derlenir (Apple silikon Mac).
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+  KumruUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - KumruUITests
+    dependencies:
+      - target: Kumru
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.kumru.app.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+schemes:
+  Kumru:
+    build:
+      targets:
+        Kumru: all
+        KumruUITests: [test]
+    test:
+      targets:
+        - KumruUITests

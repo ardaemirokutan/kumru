@@ -1,0 +1,111 @@
+# iOS kabuğu: Rust kitaplığını derler, uygulamayı simülatörde açar, arayüzün yüklendiğini sınar, ekran görüntülerini yükler.
+# İmzalama ve gizli anahtar yok. Ayrıntı: ios/README.md
+name: iOS
+on:
+  push:
+    branches: [ios-kabuk]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  # XcodeGen koşucuda kurulu gelmez; resmî sürüm arşivi sürümü ve özetiyle sabitlenir.
+  XCODEGEN_VERSION: 2.49.0
+  XCODEGEN_SHA256: ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53
+jobs:
+  simulator:
+    runs-on: macos-26 # arm64; Xcode ve Rust koşucu imajında hazır (actions/runner-images)
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Ortam
+        run: |
+          sw_vers
+          uname -m
+          xcodebuild -version
+          rustc --version
+          cargo --version
+          test "$(uname -m)" = arm64 || { echo "Bu hat arm64 koşucu ister (simülatör kitaplığı aarch64-apple-ios-sim)"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/cikti/ekran"
+          echo "CIKTI=$RUNNER_TEMP/cikti" >> "$GITHUB_ENV"
+
+      - name: Rust hedefleri
+        run: rustup target add aarch64-apple-ios-sim aarch64-apple-ios
+
+      - name: Motor sınamaları (koşucunun kendi mimarisinde)
+        working-directory: ios/kumru-ffi
+        run: cargo test --locked
+
+      - name: Rust kitaplığı, web kopyası, simge
+        run: |
+          ios/hazirla.sh aarch64-apple-ios-sim aarch64-apple-ios
+          ls -l ios/kumru-ffi/target/*/release/libkumru_ffi.a
+
+      - name: Xcode projesini üret (XcodeGen)
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
+          echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate --spec ios/project.yml
+
+      - name: Simülatörü başlat
+        run: |
+          # En yeni iOS çalışma zamanındaki ilk iPhone.
+          xcrun simctl list devices available -j > "$RUNNER_TEMP/aygitlar.json"
+          SECIM=$(jq -r '[.devices | to_entries[] | select(.key | contains("SimRuntime.iOS"))] | sort_by(.key) | last | .key as $k | [.value[] | select(.name | startswith("iPhone"))][0] | "\(.udid)|\(.name)|\($k)"' "$RUNNER_TEMP/aygitlar.json")
+          echo "Seçilen simülatör: $SECIM"
+          UDID=${SECIM%%|*}
+          test -n "$UDID" && test "$UDID" != null
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+
+      - name: Simülatör için derle
+        run: |
+          xcodebuild build-for-testing -project ios/Kumru.xcodeproj -scheme Kumru -sdk iphonesimulator \
+            -destination "id=$UDID" -derivedDataPath "$RUNNER_TEMP/dd" > "$CIKTI/derleme.log" 2>&1 \
+            || { tail -n 150 "$CIKTI/derleme.log"; exit 1; }
+          tail -n 5 "$CIKTI/derleme.log"
+
+      - name: Simülatörde aç ve arayüzü sına (XCUITest)
+        env:
+          TEST_RUNNER_EKRAN_KLASORU: ${{ runner.temp }}/cikti/ekran
+        run: |
+          xcodebuild test-without-building -project ios/Kumru.xcodeproj -scheme Kumru -sdk iphonesimulator \
+            -destination "id=$UDID" -derivedDataPath "$RUNNER_TEMP/dd" -resultBundlePath "$CIKTI/sonuc.xcresult" > "$CIKTI/sinama.log" 2>&1 \
+            || { tail -n 200 "$CIKTI/sinama.log"; exit 1; }
+          grep -E "KUMRU-SINAMA|Test Case|Executed|TEST EXECUTE" "$CIKTI/sinama.log" || true
+
+      - name: Bağımsız doğrulama (simctl ile aç, ekran görüntüsü al)
+        run: |
+          xcrun simctl terminate "$UDID" dev.kumru.app || true
+          xcrun simctl launch "$UDID" dev.kumru.app
+          sleep 10
+          xcrun simctl io "$UDID" screenshot "$CIKTI/ekran/5-simctl-gelen-kutusu.png"
+          ls -l "$CIKTI/ekran"
+          test -s "$CIKTI/ekran/2-gelen-kutusu.png"
+
+      - name: Sınama sonucundaki ekleri dışa aktar
+        if: always()
+        run: xcrun xcresulttool export attachments --path "$CIKTI/sonuc.xcresult" --output-path "$CIKTI/ekler" || true
+
+      - name: Gerçek cihaz hedefi için derleme denetimi (imzasız)
+        run: |
+          xcodebuild build -project ios/Kumru.xcodeproj -scheme Kumru -sdk iphoneos -destination "generic/platform=iOS" \
+            -derivedDataPath "$RUNNER_TEMP/dd-cihaz" CODE_SIGNING_ALLOWED=NO > "$CIKTI/cihaz-derleme.log" 2>&1 \
+            || { tail -n 150 "$CIKTI/cihaz-derleme.log"; exit 1; }
+          tail -n 5 "$CIKTI/cihaz-derleme.log"
+
+      - name: Çıktıları yükle
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: kumru-ios
+          path: |
+            ${{ runner.temp }}/cikti/ekran
+            ${{ runner.temp }}/cikti/ekler
+            ${{ runner.temp }}/cikti/*.log
+          if-no-files-found: warn

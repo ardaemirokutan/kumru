@@ -1,0 +1,21 @@
+# Kumru iOS köprüsü: Swift kabuğunun çağırdığı C ABI. Kendi başına bir sandıktır (kök çalışma alanına bağlı değil).
+[package]
+name = "kumru-ffi"
+version = "0.0.1"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[lib]
+# staticlib: Xcode'un bağladığı libkumru_ffi.a. rlib: sınamalar ve örnek için.
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+# Açılış anahtarı ve oturum belirteci için işletim sisteminin rastgele kaynağı (std bunu kararlı API ile vermiyor).
+getrandom = "0.3"
+
+[profile.release]
+panic = "abort"   # panik C sınırını aşamaz
+
+# Bu sandık depo kökündeki (ileride gelecek) çalışma alanının üyesi değildir.
+[workspace]

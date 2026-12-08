@@ -1,0 +1,5 @@
+# Üretilenler: hazirla.sh ve xcodegen çıktıları
+build/
+Kumru.xcodeproj/
+kumru-ffi/target/
+Kumru/Assets.xcassets/AppIcon.appiconset/kumru-1024.png
