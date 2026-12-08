@@ -214,3 +214,36 @@ async fn kimlik_hatasinda_yoklama_durur_toparlaninca_surer() {
     assert!(count(&srv, "UID FETCH 1:* (UID FLAGS)") > polls, "bağlantı kurulduktan sonra yoklama sürmeli");
     b.stop().await;
 }
+
+// P2: IDLE bağlantısı kimlik reddi alıp eylem bağlantısı ayakta kalırsa gözcü aynı (önbellekteki) anahtarla yeniden denememeli.
+#[tokio::test]
+async fn idle_kimlik_reddinde_gozcu_anahtari_yeniler() {
+    let n = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let n2 = n.clone();
+    let fetch: kumru_core::http::Fetch = Arc::new(move |_r: kumru_core::http::Request| {
+        let i = n2.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        let body = json!({ "access_token": format!("AT-{i}"), "expires_in": 3600 }).to_string().into_bytes();
+        Box::pin(async move { Ok(kumru_core::http::Response { status: 200, headers: vec![], body }) })
+    });
+    let m = mbox(vec![("INBOX", "\\HasNoChildren", vec![1])]);
+    {
+        let mut st = m.lock().unwrap();
+        st.once = vec!["AT-1".into()]; // ilk bağlantı (eylem) kabul edilir, sonra sağlayıcı AT-1'i geri almış gibi
+        st.tokens = (2..20).map(|i| format!("AT-{i}")).collect();
+    }
+    let srv = server(m.clone()).await;
+    let app = looping_app(3_600_000, 100, Some(fetch));
+    kumru_core::settings::patch(&app, &app.db(), json!({ "oauth_microsoft_client_id": "ms-istemci" }).as_object().unwrap()).unwrap();
+    let id = add_account(&app, srv.port, "oauth", "outlook");
+    let b = app.backend(id).unwrap();
+    b.start(&app);
+    let auths = || srv.commands().iter().filter(|c| c.starts_with("AUTHENTICATE XOAUTH2")).map(|c| c.split("Bearer ").nth(1).unwrap_or("").trim_end_matches('\u{1}').to_string()).collect::<Vec<_>>();
+    let end = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+    while tokio::time::Instant::now() < end && !auths().iter().any(|t| t != "AT-1") {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    b.stop().await;
+    let a = auths();
+    assert!(a.iter().any(|t| t != "AT-1"), "gözcü taze anahtarla bağlanmalı; denenenler: {a:?}");
+    assert!(a.iter().filter(|t| *t == "AT-1").count() <= 2, "reddedilen anahtar tekrar tekrar denenmemeli: {a:?}");
+}

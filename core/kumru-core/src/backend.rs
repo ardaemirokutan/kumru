@@ -228,6 +228,8 @@ impl Backend {
         let mut retry_at: Option<Instant> = None;
         let mut next_poll = Instant::now() + poll;
         let (mut watcher, mut first): (Option<Watcher>, bool) = (None, true);
+        // Gözcü kimlik reddi aldı: bir sonraki gözcü önbellekteki anahtarı değil, zorla yenilenmiş anahtarı kullanır.
+        let mut watch_refresh = false;
         let mut todo = Some(None::<String>); // Some(None): tam eşitleme; Some(Some(yol)): tek klasör
         loop {
             if self.stopped.load(Ordering::SeqCst) {
@@ -256,9 +258,10 @@ impl Backend {
             }
             // IDLE gözcüsü yalnız eşitleme çalışırken kurulur (bağlantı kurulamıyorken ikinci bir bağlantı denenmez).
             if watcher.is_none() && retry_at.is_none() {
-                if let Ok(cfg) = self.cfg(&app, false).await {
+                if let Ok(cfg) = self.cfg(&app, watch_refresh).await {
                     watcher = Some(Watcher::start(cfg, self.inbox_path(&app)));
                     first = true;
+                    watch_refresh = false;
                 }
             }
             let ev = tokio::select! {
@@ -283,6 +286,7 @@ impl Backend {
                     // OAuth: gözcü eski erişim anahtarıyla bağlanır; kimlik hatasında taze anahtarla baştan kurulur.
                     if oauth && error.kind == ErrorKind::Auth {
                         watcher = None;
+                        watch_refresh = true;
                         retry_at = Some(Instant::now() + app.opts.retry_ms.map(Duration::from_millis).unwrap_or(backoff));
                         backoff = (backoff * 2).min(Duration::from_secs(5 * 60));
                     }
