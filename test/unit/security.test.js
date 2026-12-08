@@ -71,7 +71,8 @@ test('parola özeti ve hesap ayarı doğrulaması', () => {
   assert.throws(() => resolveConfig({ ...other, imap: { host: 'imap.example.com', port: 143, security: 'none' } }), { code: 'insecure_not_allowed' });
   assert.equal(resolveConfig({ ...other, imap: { host: '127.0.0.1', port: 1143, security: 'none' } }).imap_security, 'none');
   assert.throws(() => resolveConfig({ ...other, imap: { host: 'a b', port: 993, security: 'tls' } }), { code: 'bad_request' });
-  assert.throws(() => resolveConfig({ provider: 'outlook', email: 'a@example.com', password: 'x' }), { code: 'bad_request' });
+  assert.throws(() => resolveConfig({ provider: 'outlook', email: 'a@example.com', password: 'x' }), { code: 'oauth_only' }); // v0.3: Outlook artık var ama şifreyle eklenemez
+  assert.throws(() => resolveConfig({ provider: 'yok', email: 'a@example.com', password: 'x' }), { code: 'bad_request' });
 });
 
 test('HTML: uzak kaynaklar engellenir, betikler ayıklanır, cid gömülür, CSP eklenir', () => {
