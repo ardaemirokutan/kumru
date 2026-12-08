@@ -24,3 +24,5 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "time", "net", "io-util"] }
+# Zaten ağaçta (async-imap/lettre): taklit sunucularda SASL dizgesini çözmek için.
+base64 = "0.23.1"
