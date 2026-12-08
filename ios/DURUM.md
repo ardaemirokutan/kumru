@@ -4,13 +4,18 @@ Oturum kesilirse buradan devam edilir. Dal: `ios-kabuk` (yalnız bu dala itilir;
 
 ## Tur 2: gerçek motor (kumru-core, demo kipi)
 
-- **CI denemesi (bu tur):** 1 / 12 (itildi, sonuç bekleniyor)
-- **Yapılan:** `kumru-ffi` artık `kumru-core`'u sarıyor (`src/engine.rs`), `core/` değişmedi. Yerelde (Docker
-  `rust:1.100.1`, Linux) `cargo test --locked` geçti: anahtarla giriş, demo postası, FTS5 araması, yeni anahtar,
-  durdur/yeniden başlat. Kabuk: indirme (paylaşım sayfası), `window.open`, demo bayrağı (Debug), paket kimliği
-  `dev.ardaemiro.kumru`. XCUITest 8 sınama. İş akışına TestFlight kapısı ve işi eklendi (çalıştırılmadı).
-- **Henüz görülmeyen (CI'da çıkacak):** gömülü SQLite ve kumru-core'un iOS hedeflerine derlenmesi, bağlayıcı
-  bayrakları (`build/Rust.xcconfig`), yeni Swift kodu, 8 arayüz sınaması.
+- **CI denemesi (bu tur):** 2 / 12 (itildi, sonuç bekleniyor)
+- **Deneme 1** (https://github.com/ardaemirokutan/kumru/actions/runs/48057647118, 84fbac2): KIRMIZI, 6/8 sınama geçti.
+  Görülenler: kumru-core + gömülü SQLite iki iOS hedefine derlendi (`core/` değişmeden), bağlandı
+  (`KUMRU_RUST_LIBS = -framework CoreFoundation -liconv -lSystem -lc -lm`), macOS'ta `cargo test` geçti; simülatörde
+  gerçek demo gelen kutusu, konuşma + özet, arama (FTS5), ayarlar > görünüm stili, "Kodu kopyala" -> "Kopyalandı",
+  ek indirme -> paylaşım sayfası, arka plandan dönüş geçti. TestFlight kapısı "istenmedi, 4 gizli değer eksik" yazdı,
+  TestFlight işi atlandı.
+  Düşenler: (a) yazma penceresi: `typeText` web `textarea`'sında "keyboard focus yok" hatası verdi (sınama aracı
+  kısıtı) -> `app.typeText`; (b) dış bağlantı: Safari öndeyken ekran görüntüsü isteği zaman aşımına uğradı -> görüntü
+  Kumru'ya dönünce alınıyor, Safari'nin öne geldiği ayrıca doğrulanıyor.
+- **Deneme 2'de ayrıca:** güvenlik incelemesi bulgusu düzeltildi (`Shell.swift` indirme): ad boş/`.`/`..`/gizli ise
+  `ek`; indirme klasörü tabloda saklanıyor ve temizlikte yalnız o siliniyor; yol klasör içinde değilse indirme iptal.
 - **Bilinen not:** yerel `main`'de itilmemiş `kumru-mail` commit'leri vardı; bu dal onları yayımlamamak için
   `origin/main` ile birleştirildi. `kumru-core` ileride `kumru-mail`'e (TLS) bağlanınca `kumru-ffi/Cargo.lock`
   yenilenmeli ve TLS sandığının iOS derlemesi bu hatta görülmeli.

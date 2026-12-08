@@ -8,7 +8,7 @@ final class Shell: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
     private var port: Int32 = 0
     private var loads = 0
     private var observers: [NSObjectProtocol] = []
-    private var downloads: [ObjectIdentifier: URL] = [:] // süren indirme -> geçici dosya
+    private var downloads: [ObjectIdentifier: (dir: URL, file: URL)] = [:] // süren indirme -> (kendi geçici klasörü, dosya)
 
     override init() {
         super.init()
@@ -120,23 +120,30 @@ final class Shell: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDeleg
     }
 
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
-        // Her indirme kendi boş klasörüne: ad çakışmaz; önerilen adın yalnız son parçası kullanılır.
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        // Her indirme kendi boş klasörüne iner; temizlikte tam olarak o klasör silinir.
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true).standardizedFileURL
         guard (try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)) != nil else { return completionHandler(nil) }
-        let file = dir.appendingPathComponent((suggestedFilename as NSString).lastPathComponent)
-        downloads[ObjectIdentifier(download)] = file
+        // Önerilen ad sunucudan (e-posta ekinden) gelir: yalnız son parçası alınır; boş, ".", ".." ya da gizli ad yerine sabit ad.
+        var name = (suggestedFilename as NSString).lastPathComponent
+        if name.isEmpty || name.hasPrefix(".") || name.contains("/") { name = "ek" }
+        let file = dir.appendingPathComponent(name, isDirectory: false).standardizedFileURL
+        guard file.deletingLastPathComponent().path == dir.path else {
+            try? FileManager.default.removeItem(at: dir)
+            return completionHandler(nil) // klasörün dışına çıkan yol: indirme iptal
+        }
+        downloads[ObjectIdentifier(download)] = (dir, file)
         completionHandler(file)
     }
 
     func downloadDidFinish(_ download: WKDownload) {
-        guard let file = downloads.removeValue(forKey: ObjectIdentifier(download)) else { return }
+        guard let (dir, file) = downloads.removeValue(forKey: ObjectIdentifier(download)) else { return }
         let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
         sheet.popoverPresentationController?.sourceView = webView
-        sheet.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        sheet.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: dir) }
         webView.window?.rootViewController?.present(sheet, animated: true)
     }
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
-        if let file = downloads.removeValue(forKey: ObjectIdentifier(download)) { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        if let (dir, _) = downloads.removeValue(forKey: ObjectIdentifier(download)) { try? FileManager.default.removeItem(at: dir) }
     }
 }

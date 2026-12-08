@@ -71,11 +71,13 @@ final class KumruUITests: XCTestCase {
         let body = app.webViews.textViews["Posta metni"]
         XCTAssertTrue(body.waitForExistence(timeout: 20), "yazma penceresi açılmadı:\n\(app.debugDescription)")
         XCTAssertTrue(app.webViews.buttons["Gönder"].exists)
-        body.tap()
-        body.typeText("Merhaba, bu satir simulatorde yazildi.")
-        XCTAssertTrue(any("simulatorde yazildi").waitForExistence(timeout: 10), "yazılan metin alanda görünmüyor")
+        tap("label == %@", "Posta metni", .textView)
+        sleep(1)
+        app.typeText("Merhaba, bu satir simulatorde yazildi.") // odaktaki alana yazar
         print("KUMRU-SINAMA klavye görünür: \(app.keyboards.count > 0)")
         shot("4-yazma")
+        let typed = app.webViews.descendants(matching: .any).matching(NSPredicate(format: "value CONTAINS %@", "simulatorde yazildi")).firstMatch
+        XCTAssertTrue(typed.waitForExistence(timeout: 10), "yazılan metin hiçbir alanda görünmüyor:\n\(app.debugDescription)")
     }
 
     func test3Arama() {
@@ -125,11 +127,13 @@ final class KumruUITests: XCTestCase {
         tap("label CONTAINS %@", "evil.example.net")
         let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
         let opened = safari.wait(for: .runningForeground, timeout: 20)
-        shot("10-dis-baglanti")
+        print("KUMRU-SINAMA Safari öne geldi: \(opened)")
         XCTAssertTrue(opened, "Safari öne gelmedi")
+        // Safari öndeyken ekran görüntüsü isteği zaman aşımına uğruyor (deneme 1); görüntü Kumru'ya dönünce alınır.
         // Kumru yerinde kaldı mı: geri dönünce aynı konuşma duruyor olmalı.
         app.activate()
         XCTAssertTrue(any("evil.example.net").waitForExistence(timeout: 20), "Kumru dış adrese gitmiş olabilir")
+        shot("10-dis-baglantidan-donus")
     }
 
     func test8ArkaPlandanDonus() {
