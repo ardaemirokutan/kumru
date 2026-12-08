@@ -7,9 +7,10 @@ struct KumruApp: App {
 
     var body: some Scene {
         WindowGroup {
-            // Sayfa güvenli alanı kendi yönetir (viewport-fit=cover + env(safe-area-inset-*)); klavyede görünümü
-            // SwiftUI küçültmez, odaklanan alanı WKWebView kendisi görünür kılar.
-            WebView(webView: shell.webView).ignoresSafeArea()
+            // Sayfa çentik ve alt çubuk boşluğunu kendi yönetir (viewport-fit=cover + env(safe-area-inset-*)).
+            // Klavye alanı ise yok sayılmaz: SwiftUI görünümü klavyenin üstüne kadar küçültür, sayfa da (100dvh) ona uyar.
+            // Tümü yok sayılınca WKWebView sayfayı yukarı kaydırıyor, yazma penceresinin üstü ekrandan çıkıyordu.
+            WebView(webView: shell.webView).ignoresSafeArea(.container)
         }
     }
 }

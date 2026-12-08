@@ -189,40 +189,64 @@ Yükleme işi: cihaz kitaplığını derler, `xcodebuild archive` (Release, otom
 upload`). `.p8` anahtarı yalnız o adım boyunca, 0600 izinli geçici dosyada durur ve adım bitince silinir; günlükler
 artifact olarak yüklenmez. Derleme numarası iş akışı çalışma numarasıdır.
 
-**Anahtar rolü** (Apple, "Program Roles", developer.apple.com/help/account/access/roles, 2026-12-08'de okundu):
+**Anahtar rolü.** Apple'ın iki sayfası 2026-12-08'de bu oturumda yeniden okundu:
 
-| Yetki | Account Holder | Admin | App Manager | Developer |
-|---|---|---|---|---|
-| Dağıtım sertifikası oluşturma/iptal | var | var | "Certificates, Identifiers & Profiles" erişimi verilirse | yok |
-| Dağıtım sağlama profili oluşturma | var | var | aynı koşulla | yok |
-| App ID kaydetme | var | var | aynı koşulla | yalnız Xcode otomatik imzalama ile |
-| Bulut yönetimli (Developer ID dışı) sertifika | var | var | ayrı izinle | ayrı izinle |
-| Derleme yükleme | var | var | koşullu | koşullu |
-| API anahtarı üretme | var | var | yok | yok |
+- "Program Roles" (developer.apple.com/help/account/access/roles), tablo satırları: "Create and revoke distribution
+  certificates", "Create and delete distribution provisioning profiles", "Upload builds", "Generate API keys": Account
+  Holder ve Admin için "Full access." App Manager ilk üçü için "Requires access to Certificates, Identifiers &
+  Profiles"; API anahtarı üretemez. Developer dağıtım sertifikası/profili oluşturamaz.
+- "Creating API Keys for App Store Connect API" (developer.apple.com/documentation/appstoreconnectapi): "To generate
+  team keys, you must have an Admin account"; anahtarın rolü "Access" altında seçilir; özel anahtar (`.p8`) "available
+  for download a single time"; bireysel (Individual) anahtarlar "aren't able to use Provisioning endpoints" (otomatik
+  imzalama için **takım** anahtarı gerekir).
 
-Sonuç: otomatik imzalama (dağıtım sertifikası + profil) ve yükleme için **Admin** rollü anahtar kullanılmalı.
-**Developer** rolü dağıtım sertifikası ve profili oluşturamaz; yetmez. **App Manager** yalnız ek erişim verilirse
-yeter; bu erişimin API anahtarlarına nasıl verildiği belgede yazmıyor, doğrulanmadı.
+Sonuç: **Admin** rollü **takım** anahtarı. App Manager'ın ek erişimi bir API anahtarına nasıl verildiği belgede
+yazmıyor; doğrulanmadı, bu yüzden önerilmiyor.
 
-Kullanıcının yapması gerekenler (sırayla):
+### Gereken dört gizli değer
 
-1. App Store Connect > Users and Access > Integrations > App Store Connect API: **Admin** rollü takım anahtarı üret;
-   Key ID, Issuer ID ve `.p8` dosyasını al (`.p8` yalnız bir kez indirilir).
-2. developer.apple.com > Membership: takım kimliğini (Team ID, 10 karakter) al.
-3. App Store Connect > Apps > yeni uygulama: ad, birincil dil, paket kimliği `dev.ardaemiro.kumru` (listede yoksa
-   önce Certificates, Identifiers & Profiles > Identifiers'da kaydet), SKU. Bu kayıt API ile oluşturulamaz.
-4. GitHub deposu > Settings > Secrets and variables > Actions: `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` (`.p8`
-   dosyasının tüm metni), `APPLE_TEAM_ID`. **Dördüncü değer gerekli:** otomatik imzalama takım kimliği olmadan çalışmaz.
-5. `ios.yml` varsayılan dalda (main) olmalı: GitHub elle çalıştırmayı (`workflow_dispatch`) yalnız o zaman sunar.
-6. Actions > iOS > Run workflow: `testflight` işaretli. Gerçek posta bağlantısı gelene kadar `demo` da işaretlenmeli;
-   yoksa yüklenen derleme boş kutuyla açılır.
-7. İlk yüklemeden sonra App Store Connect'te şifreleme (dışa aktarım uyumluluğu) sorusunu yanıtla, TestFlight'ta
-   sınayıcı ekle. Dış sınayıcılar için Beta App Review gerekir.
+| GitHub gizli değeri | Ne | Nereden |
+|---|---|---|
+| `ASC_KEY_ID` | API anahtarının kimliği (10 karakter) | App Store Connect > Users and Access > Integrations > App Store Connect API > Team Keys tablosu, "Key ID" sütunu |
+| `ASC_ISSUER_ID` | Yayıncı kimliği (tireli uzun kimlik) | Aynı sayfanın üstünde, "Issuer ID" |
+| `ASC_KEY_P8` | `.p8` dosyasının **tüm metni** (`-----BEGIN PRIVATE KEY-----` ile başlayan satırlar dahil) | Aynı sayfada "Download API Key" (yalnız bir kez) |
+| `APPLE_TEAM_ID` | Takım kimliği (10 karakter) | developer.apple.com/account > Membership details > "Team ID" |
+
+Dördüncüsü gerekli: `xcodebuild` otomatik imzalamada hangi takımın sertifikasını ve profilini kullanacağını
+`DEVELOPMENT_TEAM` ayarından öğrenir; API anahtarı bunu kendiliğinden vermez. Takım kimliği gizli bilgi değildir ama
+tek yerde dursun diye gizli değer olarak verilir.
+
+### Kullanıcının yapacakları (sırayla; hepsi tarayıcıdan, Mac gerekmez)
+
+1. **Uygulama kaydı.** developer.apple.com/account > Certificates, Identifiers & Profiles > Identifiers > (+) > App
+   IDs > App > Explicit Bundle ID: `dev.ardaemiro.kumru`, açıklama "Kumru". Ek yetenek seçme.
+2. App Store Connect (appstoreconnect.apple.com) > Apps > (+) > New App: platform iOS, ad "Kumru" (alınmışsa
+   "Kumru Mail" gibi), birincil dil Türkçe, Bundle ID listeden `dev.ardaemiro.kumru`, SKU `kumru`, erişim "Full
+   Access". Bu kayıt API ile oluşturulamaz.
+3. **API anahtarı.** App Store Connect > Users and Access > Integrations > App Store Connect API > Team Keys >
+   Generate API Key (ilk seferde "Request Access" çıkarsa önce onu kabul et). Ad: `kumru-github`, Access: **Admin**,
+   Generate. Sayfadaki **Issuer ID** ve anahtarın **Key ID**'sini not et, "Download API Key" ile `.p8` dosyasını
+   indir. İkinci kez indirilemez; kaybolursa anahtarı iptal edip yenisini üret.
+4. **Takım kimliği.** developer.apple.com/account > Membership details > Team ID.
+5. **Gizli değerler.** GitHub'da depo > Settings > Secrets and variables > Actions > New repository secret; yukarıdaki
+   dört adı birebir yaz. `ASC_KEY_P8` için `.p8` dosyasını metin olarak açıp hepsini yapıştır. Telefonda `.p8`
+   dosyası metin olarak açılmayabilir; bu adımı bilgisayarda yapmak en kolayı. `.p8` dosyasını kimseye gönderme,
+   depoya koyma; GitHub'a girdikten sonra silebilirsin.
+6. `ios.yml` varsayılan dalda (`main`) olmalı: GitHub elle çalıştırmayı (`workflow_dispatch`) yalnız o zaman sunar.
+7. Actions > iOS > Run workflow: dal `ios-kabuk` (ya da `main`), **testflight** işaretli. Gerçek posta bağlantısı
+   gelene kadar **demo** da işaretlenmeli; yoksa derleme boş kutu ve hesap sihirbazıyla açılır.
+8. İlk yüklemeden sonra App Store Connect > Apps > Kumru > TestFlight: şifreleme sorusunu yanıtla (Kumru yalnız
+   sistemin standart şifrelemesini, HTTPS/TLS, kullanır), kendini iç sınayıcı ekle, iPhone'a TestFlight uygulamasını
+   kur. Dış sınayıcılar için Beta App Review gerekir.
+
+Gizli değer yoksa ya da `testflight` işaretlenmediyse kapı işi yalnız eksik **adları** yazar ve yükleme işi atlanır
+(`ios-kabuk`'a her itmede görülüyor).
 
 Bu işte bilinen belirsizlikler (hiçbiri denenmedi): takımda kayıtlı cihaz yoksa otomatik imzalı arşivin geliştirme
 profili üretip üretemeyeceği; `-exportArchive` yüklemesinin API anahtarıyla bu Xcode sürümünde sorunsuz çalıştığı;
 depo herkese açık olduğundan gizli değerlerin yalnız korumalı dal/ortamdan kullanılacak biçimde sınırlanması
-(GitHub "environment" koruması eklenmedi).
+(GitHub "environment" koruması eklenmedi). Apple Developer Program üyeliği yasal yetişkinlik ister; hangi hesabın
+kullanılacağı hesap sahibinin kararıdır.
 
 ## App Store incelemesi: bilinen riskler
 
