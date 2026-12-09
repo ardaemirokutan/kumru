@@ -44,8 +44,39 @@ node core/tools/export.mjs                    # src/demo.js ya da saf işlevler 
 ```
 
 Çalıştırma: `core/target/release/kumru --demo --no-open --port 7900 [--web web]`. Seçenekler `bin/kumru.js` ile aynıdır
-(`--data`, `--host`, `--allowed-host`, `--set-password`, `--help`); ek olarak `--web <klasör>` (verilmezse ikilinin üst
+(`--data`, `--host`, `--allowed-host`, `--set-password`, `--help`); ek olarak `--print-ready`, `--exit-on-stdin-close` (kabuk için, aşağıda) ve `--web <klasör>` (verilmezse ikilinin üst
 klasörlerinde `web/index.html` aranır).
+
+## Kabuktan başlatma sözleşmesi (masaüstü uygulaması motoru alt süreç olarak açar)
+
+```sh
+kumru --no-open --port 0 --print-ready --exit-on-stdin-close --web <web klasörü> (--data <veri klasörü> | --demo)
+```
+
+- `--port 0`: işletim sistemi boş port seçer. `--data` verilmezse `~/.kumru` (Windows'ta `%USERPROFILE%\.kumru`).
+- `--print-ready`: motor dinlemeye başlayınca stdout'a **yalnız tek satır JSON** yazar (başka stdout satırı yok; günlükler stderr'e):
+  `{"origin":"http://127.0.0.1:53124","port":53124,"key":"<32 karakter>"}`. `key` tek kullanımlık açılış anahtarıdır,
+  5 dakika geçerlidir; `--host` 127.0.0.1 dışındaysa `null` (giriş parolayla). Satır gelmeden süreç biterse açılış başarısızdır
+  (ör. port dolu: çıkış kodu 1, ileti stderr'de).
+- Oturum: `POST {origin}/api/login`, gövde `{"key":"<key>"}`, başlıklar `content-type: application/json` ve `origin: {origin}`;
+  yanıttaki `kumru_session` çerezi sonraki her istekte gönderilir (docs/API.md). Web görünümü kullanan kabuk anahtarı
+  `{origin}/#key=<key>` ile de verebilir.
+- `--exit-on-stdin-close`: kabuk stdin'i kapatınca motor düzgün kapanır (süren gönderim biter, veritabanı kapanır), çıkış kodu 0.
+  Windows'ta SIGTERM olmadığı için kapatma yolu budur; kabuk çökerse de motor sahipsiz kalmaz. Kabuk 15 sn içinde kapanmazsa öldürebilir.
+- `--web` göreli verilirse sürecin çalışma klasörüne göredir: kabuk mutlak yol vermeli.
+
+### Windows x64 ikilisi (bu sunucuda, Docker ile çapraz derleme)
+
+```sh
+docker run --rm --network host -v "$HOME"/.cache/kumru-cargo/registry:/usr/local/cargo/registry -v "$PWD":/w -w /w/core rust:1.100.1 sh -c \
+  'apt-get update -qq && apt-get install -y -qq gcc-mingw-w64-x86-64 && rustup target add x86_64-pc-windows-gnu &&
+   cargo build --release --locked --target x86_64-pc-windows-gnu -p kumru && chown -R '"$(id -u):$(id -g)"' target'
+# çıktı: core/target/x86_64-pc-windows-gnu/release/kumru.exe (yalnız sistem DLL'leri: kernel32, ws2_32, bcrypt, msvcrt...)
+```
+
+Hedef `x86_64-pc-windows-gnu` (MinGW; ring ve gömülü SQLite derlendi). 2026-12-09'da Windows 11 (10.0.26200) üzerinde
+`--demo --print-ready` ile açıldı: giriş 200, `/api/session` 200, `/api/threads` 37 konuşma, FTS5 araması, `/` 200;
+stdin kapatılınca çıkış kodu 0. `cargo test` Windows'ta koşturulmadı. MSVC hedefi ve macOS ikilileri derlenmedi.
 
 ## Sözleşme kapsamı
 
