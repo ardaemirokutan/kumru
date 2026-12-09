@@ -3,9 +3,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Appearance, BackHandler, Platform as RNPlatform, Pressable, SafeAreaView, Text, TextInput, View, useColorScheme, useWindowDimensions } from 'react-native';
 import { KumruClient, type Account, type Counts, type Folder, type Message, type Session, type Category, type Thread } from './api';
-import { SettingsScreen, WizardScreen, AiToolsScreen, makeTheme, type StyleName } from '@kumru/ui-ayarlar';
+import { SettingsScreen, WizardScreen, AiToolsScreen, makeTheme } from '@kumru/ui-ayarlar';
 import { setLang, lang as curLang, t, errText } from './i18n';
-import { ThemeContext, size, hair, type Colors } from './theme';
+import { ThemeContext, size, hair, parseLook, type Colors, type Look } from './theme';
 import { AvatarBase, Icon, Toast, type ToastMsg } from './ui';
 import { Appear, MotionRoot, Press, haptic } from './motion';
 import { NavStack, NavTabs, Overlay, nativeChrome, type NavScreen } from './nav';
@@ -19,12 +19,16 @@ import { fmtFull, fmtShort } from './format';
 import type { AiAct, AiState } from './screens/Ai';
 
 export type Platform = 'ios' | 'android' | 'windows' | 'macos';
-export type KumruAppProps = { engine: { baseUrl: string; token?: string }; platform: Platform; device?: DeviceKit };
+/** store: cihazda kalıcı küçük ayarlar (görünüm). Telefon: güvenli depo, tarayıcı: localStorage. Verilmezse yalnız bellekte. */
+export type LookStore = { get(k: string): string | null; set(k: string, v: string): void };
+export type KumruAppProps = { engine: { baseUrl: string; token?: string }; platform: Platform; device?: DeviceKit; store?: LookStore };
 export type { DeviceKit };
 export type Route = { box: string; tab: Category; q: string; folderId?: number; accountId?: number };
 export const CATS: Category[] = ['important', 'other', 'newsletter', 'notification', 'invoice'];
 
-export function KumruApp({ engine, platform, device }: KumruAppProps) {
+const LOOK_KEY = 'kumru.gorunum';   // {"style","accent","density"}
+
+export function KumruApp({ engine, platform, device, store }: KumruAppProps) {
   const client = useMemo(() => new KumruClient(engine), [engine.baseUrl, engine.token]);
   const sys = useColorScheme();
   const { width } = useWindowDimensions();
@@ -57,7 +61,8 @@ export function KumruApp({ engine, platform, device }: KumruAppProps) {
   const listIds = useRef<number[]>([]);
   const composeClose = useRef<(() => void) | null>(null);   // yazma ekranının kaydet-ve-kapat yolu
   const [firstRun, setFirstRun] = useState(false);
-  const [styleName, setStyleName] = useState<StyleName>('sade');   // yalnız bellekte: cihazda saklama sonraki iş
+  const [look, setLookState] = useState<Look>(() => { try { return parseLook(store?.get(LOOK_KEY)); } catch { return parseLook(null); } });
+  const setLook = useCallback((l: Look) => { setLookState(l); try { store?.set(LOOK_KEY, JSON.stringify(l)); } catch { /* depo yoksa bellekte kalır */ } }, [store]);
   const settings = panel === 'settings';
   const [navOpen, setNavOpen] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
@@ -70,14 +75,14 @@ export function KumruApp({ engine, platform, device }: KumruAppProps) {
 
   const dark = themePref === 'dark' || (themePref !== 'light' && sys === 'dark');
   const ayarTheme = useMemo(() => {
-    const th = makeTheme(dark ? 'dark' : 'light', styleName);
-    return styleName === 'sade' ? { ...th, colors: { ...th.colors, ...sysColors() } } : th;
-  }, [dark, styleName]);
+    const th = makeTheme(dark ? 'dark' : 'light', look.style, look.accent);
+    return look.style === 'sade' ? { ...th, colors: { ...th.colors, ...sysColors() } } : th;
+  }, [dark, look.style, look.accent]);
   // Uygulamanın açık/koyu seçimi sistem bileşenlerine (üst çubuk, sekme çubuğu, sayfa) ve sistem renklerine de geçsin.
   useEffect(() => {
     if (touch && typeof Appearance.setColorScheme === 'function') Appearance.setColorScheme(themePref === 'dark' || themePref === 'light' ? themePref : 'auto');
   }, [touch, themePref]);
-  const theme = useMemo(() => ({ c: ayarTheme.colors, dark }), [ayarTheme, dark]);
+  const theme = useMemo(() => ({ c: ayarTheme.colors, dark, look }), [ayarTheme, dark, look]);
   const api = useMemo(() => ({
     get: (p: string) => client.request('GET', p), post: (p: string, b: unknown = {}) => client.request('POST', p, b),
     patch: (p: string, b: unknown) => client.request('PATCH', p, b), del: (p: string) => client.request('DELETE', p),
@@ -219,7 +224,7 @@ export function KumruApp({ engine, platform, device }: KumruAppProps) {
     const onSettingsChange = (st: { language?: string; theme?: string; undo_send_seconds?: number }) => { setLang(st.language); setThemePref(st.theme || 'auto'); setUndoSec(st.undo_send_seconds ?? 10); setLangTick((x) => x + 1); refreshMeta().catch(() => {}); };
     const common = { api, theme: ayarTheme, t: (k: string, v?: Record<string, string | number>) => t(k, v), lang: curLang(), onClose: close };
     const reader = settings ? (
-      <SettingsScreen key={setPage.n} initialPage={setPage.page} {...common} style={styleName} onStyleChange={setStyleName} phone={device?.phone}
+      <SettingsScreen key={setPage.n} initialPage={setPage.page} {...common} look={look} onLookChange={setLook} phone={device?.phone}
         onSettingsChange={onSettingsChange} />
     ) : panel === 'ai' ? <AiToolsScreen key={aiTab} {...common} initialTab={aiTab} onOpenThread={(id) => { setPanel(null); setOpenId(id); }} />
       : openId != null ? (
@@ -307,7 +312,7 @@ export function KumruApp({ engine, platform, device }: KumruAppProps) {
         // Ayarlar: her alt ayar yığına itilen ayrı ekran (iOS'ta sistem başlığı, geri adı ve kenardan geri jesti).
         if (k === 'settings') {
           return (
-            <SettingsScreen key={setPage.n} initialPage={setPage.page} {...common} onClose={undefined} style={styleName} onStyleChange={setStyleName} onSettingsChange={onSettingsChange} phone={device?.phone}
+            <SettingsScreen key={setPage.n} initialPage={setPage.page} {...common} onClose={undefined} look={look} onLookChange={setLook} onSettingsChange={onSettingsChange} phone={device?.phone}
               extra={device ? <PhoneSettings device={device} /> : undefined} native={nativeChrome}
               renderStack={(pages, pop) => (
                 <NavStack onPop={(id) => (id.startsWith('set-') ? pop(id) : onPop(id))}

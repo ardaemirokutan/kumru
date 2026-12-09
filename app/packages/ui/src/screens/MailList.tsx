@@ -2,7 +2,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
 import { t } from '../i18n';
-import { useTheme, accDot, hair } from '../theme';
+import { useTheme, accDot, hair, rowShape } from '../theme';
 import { fmtShort, freshOtp, nameOf, people } from '../format';
 import { Avatar, Chip, Empty, Icon, IconButton } from '../ui';
 import { copyText } from '../clipboard';
@@ -30,7 +30,8 @@ export function title(r: Route, folderName?: string) {
 }
 
 export function MailList({ client, route, go, counts, accounts, openId, onOpen, onOpenDraft, onMenu, act, reloadKey, touch, phone, notify, tabs, ai }: Props) {
-  const { c, dark } = useTheme();
+  const { c, dark, look } = useTheme();
+  const sh = rowShape(look, phone);
   const [threads, setThreads] = useState<Thread[]>([]);
   const [drafts, setDrafts] = useState<Draft[] | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -128,7 +129,7 @@ export function MailList({ client, route, go, counts, accounts, openId, onOpen, 
             const on = route.tab === cat, n = counts.inbox?.[cat];
             return (
               <Pressable key={cat} accessibilityRole="tab" accessibilityState={{ selected: on }} onPress={() => go({ tab: cat })}
-                style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: phone ? 36 : 32, paddingHorizontal: 14, borderRadius: 99,
+                style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: phone ? 36 : 32, paddingHorizontal: 14, borderRadius: sh.chip,
                   backgroundColor: on ? c.accentFill : pressed ? c.fill2 : c.surface2, transform: [{ scale: pressed ? 0.94 : 1 }] })}>
                 <Text style={{ fontSize: phone ? 15 : 14, fontWeight: '600', color: on ? c.onAccent : c.text }}>{t(`cat.${cat}`)}</Text>
                 {n ? <Text style={{ fontSize: 12.5, fontWeight: '600', color: on ? c.onAccent : c.text3 }}>{n}</Text> : null}
@@ -251,12 +252,14 @@ type RowProps = {
 };
 
 export function Row({ th, route, mine, accounts, phone, open, picked, selMode, swipe, onPress, onLongPress, onSwipe, notify }: RowProps) {
-  const { c } = useTheme();
+  const { c, look } = useTheme();
+  const sh = rowShape(look, phone);
   const p = people(th, mine);
 
   const otp = freshOtp(th);
   const accIdx = accounts.findIndex((a) => a.id === th.account_id);
-  const hl = open;   // seçili (açık) konuşma vurgu zemininde; çoklu seçimde işaretlenenler yumuşak vurgu alır (web ile aynı)
+  // Seçili (açık) konuşma vurgu zemininde; çoklu seçimde işaretlenenler yumuşak vurgu alır (web ile aynı), Canlı'da tam vurgu.
+  const hl = open || (picked && sh.strongPick);
   const ink = hl ? c.selInk : c.text, ink3 = hl ? c.selInk : c.text3;
   const chips = [
     th.woke ? <Chip key="w" text={t('row.woke')} tone="accent" /> : null,
@@ -275,16 +278,16 @@ export function Row({ th, route, mine, accounts, phone, open, picked, selMode, s
   return (
     <SwipeRow enabled={swipe} right={right} left={left}>
         <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: picked }} onPress={onPress} onLongPress={onLongPress} delayLongPress={480}
-          style={({ pressed }) => ({ flexDirection: 'row', gap: 8, paddingVertical: 10, paddingLeft: phone ? 4 : 2, paddingRight: phone ? 16 : 12,
-            marginHorizontal: phone ? 0 : 8, borderRadius: phone ? 0 : 12, backgroundColor: hl ? c.selBg : picked ? c.accentSoft : pressed ? c.surface2 : c.base })}>
+          style={({ pressed }) => ({ flexDirection: 'row', gap: 8, paddingVertical: sh.padV, paddingLeft: phone ? 4 : 2, paddingRight: phone ? 16 : 12,
+            marginHorizontal: phone ? 0 : 8, borderRadius: phone ? 0 : sh.radius, backgroundColor: hl ? c.selBg : picked ? c.accentSoft : pressed ? c.surface2 : c.base })}>
           <View style={{ width: phone ? 16 : 14, alignItems: 'center', paddingTop: 15 }}>
             {th.unread ? <Dot style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: hl ? c.selInk : c.accentFill }} /> : null}
           </View>
           {selMode ? (
-            <View style={{ width: phone ? 42 : 40, height: phone ? 42 : 40, alignItems: 'center', justifyContent: 'center' }}>
+            <View style={{ width: sh.avatar, height: sh.avatar, alignItems: 'center', justifyContent: 'center' }}>
               <Icon name={picked ? 'boxOn' : 'box'} size={24} color={picked ? (hl ? c.selInk : c.accent) : c.text3} />
             </View>
-          ) : <Avatar who={p.first} size={phone ? 42 : 40} />}
+          ) : <Avatar who={p.first} size={sh.avatar} />}
           <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: phone ? 17 : 15.5, lineHeight: phone ? 22 : 21, fontWeight: th.unread ? '700' : '500', color: ink }}>{p.text}</Text>
@@ -297,14 +300,14 @@ export function Row({ th, route, mine, accounts, phone, open, picked, selMode, s
               </View>
             </View>
             <Text numberOfLines={1} style={{ fontSize: phone ? 15 : 14.5, lineHeight: 20, fontWeight: th.unread ? '600' : '400', color: ink }}>{th.subject || t('nosubject')}</Text>
-            <Text numberOfLines={phone ? 2 : 1} style={{ fontSize: phone ? 15 : 14.5, lineHeight: 20, color: ink3 }}>
+            <Text numberOfLines={sh.lines} style={{ fontSize: phone ? 15 : 14.5, lineHeight: 20, color: ink3 }}>
               {chips.length ? <>{chips.map((ch, i) => <React.Fragment key={i}>{ch}{' '}</React.Fragment>)}</> : null}
               {th.snippet}
             </Text>
           </View>
         </Pressable>
         {otp ? (
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: phone ? 78 : 72, paddingBottom: 10, marginTop: -4, marginHorizontal: phone ? 0 : 8, borderBottomLeftRadius: phone ? 0 : 12, borderBottomRightRadius: phone ? 0 : 12, backgroundColor: hl ? c.selBg : c.base }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: sh.avatar + (phone ? 36 : 32), paddingBottom: 10, marginTop: -4, marginHorizontal: phone ? 0 : 8, borderBottomLeftRadius: phone ? 0 : sh.radius, borderBottomRightRadius: phone ? 0 : sh.radius, backgroundColor: hl ? c.selBg : c.base }}>
                 <Text accessibilityLabel={`${t('otp.label')}: ${otp.code}`} style={{ fontSize: 17, fontWeight: '600', letterSpacing: 2.4, color: ink, fontFamily: 'monospace' }}>{otp.code}</Text>
                 <Pressable accessibilityRole="button" onPress={() => copyText(otp.code).then((ok) => notify(t(ok ? 'otp.copied' : 'otp.failed')))}
                   style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, minHeight: 30, borderRadius: 99, backgroundColor: hl ? 'rgba(255,255,255,.22)' : c.accentSoft, opacity: pressed ? 0.6 : 1 })}>
@@ -313,7 +316,7 @@ export function Row({ th, route, mine, accounts, phone, open, picked, selMode, s
                 </Pressable>
               </View>
             ) : null}
-        {phone || !hl ? <View style={{ height: hair, backgroundColor: c.line, marginLeft: phone ? 78 : 74, marginRight: phone ? 0 : 20 }} /> : null}
+        {phone || !hl ? <View style={{ height: hair, backgroundColor: c.line, marginLeft: sh.avatar + (phone ? 36 : 34), marginRight: phone ? 0 : 20 }} /> : null}
     </SwipeRow>
   );
 }

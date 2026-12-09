@@ -6,7 +6,7 @@ import { StatusBar } from 'expo-status-bar';
 import Constants from 'expo-constants';
 import { KumruApp } from '@kumru/ui';
 import { start, type Engine } from './modules/kumru-engine';
-import { useDevice } from './cihaz';
+import { lookStore, useDevice } from './cihaz';
 
 const demo = Constants.expoConfig?.extra?.demo === true;
 
@@ -33,7 +33,7 @@ export default function App() {
   }).remove, [engine, baslat]);
 
   const renk = koyu ? s.koyu : s.acik;
-  if (engine && KumruApp) return <KumruApp engine={engine} platform={Platform.OS === 'ios' ? 'ios' : 'android'} device={device ?? undefined} />;
+  if (engine && KumruApp) return <KumruApp engine={engine} platform={Platform.OS === 'ios' ? 'ios' : 'android'} device={device ?? undefined} store={lookStore} />;
   return (
     <View style={[s.kok, renk]}>
       <StatusBar style="auto" />

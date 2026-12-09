@@ -41,6 +41,50 @@ export const size = { sideW: 264 };   // tokens.css --side-w
 export const HUES = ['#0064e6', '#c2410c', '#15803d', '#be185d', '#0e7490', '#b45309', '#4f46e5', '#b91c1c', '#0f766e', '#6d28d9'];
 export const accDot = (c: Colors, i: number) => [c.swSnooze, c.okFill, '#ff375f', c.text3][i % 4];
 
-export type Theme = { c: Colors; dark: boolean };
-export const ThemeContext = createContext<Theme>({ c: light, dark: false });
+// Görünüm seçimleri (Ayarlar > Görünüm; cihazda saklanır, motorda değil). Tema (açık/koyu) motor ayarıdır, burada yok.
+export type StyleName = 'sade' | 'canli' | 'keskin';
+export type AccentName = 'auto' | 'mavi' | 'mor' | 'pembe' | 'turuncu' | 'yesil' | 'turkuaz' | 'grafit';
+export type Density = 'rahat' | 'siki';
+export type Look = { style: StyleName; accent: AccentName; density: Density };
+export const defaultLook: Look = { style: 'sade', accent: 'auto', density: 'rahat' };
+export const STYLES: StyleName[] = ['sade', 'canli', 'keskin'];
+export const DENSITIES: Density[] = ['rahat', 'siki'];
+// Vurgu renkleri: [açık metin+dolgu, koyu metin, koyu dolgu]. Hepsi 4.5:1 üstü: açık metin beyaz ve #f2f2f7 üstünde, beyaz yazı
+// dolgu üstünde, koyu metin #000/#1c1c1e/#2c2c2e üstünde (test/look.test.ts ölçer). 'auto': stilin kendi rengi (Sade'de sistem mavisi).
+export const ACCENTS: Record<Exclude<AccentName, 'auto'>, [string, string, string]> = {
+  mavi: ['#0060df', '#4aa3ff', '#0a6af0'], mor: ['#7b3fd6', '#c49bff', '#7b3fd6'], pembe: ['#c2185b', '#ff7eaa', '#c2185b'],
+  turuncu: ['#b04a00', '#ffa45c', '#b04a00'], yesil: ['#1d7a3e', '#5bd88a', '#1d7a3e'], turkuaz: ['#00727f', '#45cfdc', '#00727f'],
+  grafit: ['#4a505c', '#c3c8d2', '#4a505c'],
+};
+export const ACCENT_NAMES = ['auto', ...Object.keys(ACCENTS)] as AccentName[];
+/** Seçilen vurgunun tokenları (stil renklerinin üstüne yazılır). 'auto' boş döner. */
+export function accentColors(a: AccentName, dark: boolean): Partial<Colors> {
+  if (a === 'auto' || !ACCENTS[a]) return {};
+  const [l, d, f] = ACCENTS[a];
+  const fill = dark ? f : l, rgb = parseInt(fill.slice(1), 16);
+  return { accent: dark ? d : l, accentFill: fill, accentSoft: `rgba(${rgb >> 16}, ${(rgb >> 8) & 255}, ${rgb & 255}, ${dark ? 0.24 : 0.12})`,
+    onAccent: '#ffffff', selBg: fill, selInk: '#ffffff' };
+}
+/** Bilinmeyen/eski kayıtlı değerleri ayıklar (cihaz deposundan gelen JSON). */
+export function parseLook(raw: string | null | undefined): Look {
+  let o: any = {};
+  try { o = JSON.parse(raw || '{}') || {}; } catch { /* bozuk kayıt: varsayılan */ }
+  return {
+    style: STYLES.includes(o.style) ? o.style : defaultLook.style,
+    accent: ACCENT_NAMES.includes(o.accent) ? o.accent : defaultLook.accent,
+    density: DENSITIES.includes(o.density) ? o.density : defaultLook.density,
+  };
+}
+/** Posta satırının şekli: Keskin sıkı ve köşeli, Canlı köşeli avatar + belirgin seçim, yoğunluk önizleme satır sayısı. */
+export function rowShape(l: Look, phone = true) {
+  const k = l.style === 'keskin', siki = l.density === 'siki';
+  return {
+    padV: (k ? 6 : 10) - (siki ? 2 : 0), avatar: k ? (phone ? 36 : 34) : phone ? 42 : 40, radius: k ? 6 : 12, chip: k ? 4 : 99,
+    avatarRadius: (s: number) => (l.style === 'canli' ? Math.round(s * 0.3) : s / 2),
+    lines: siki || !phone ? 1 : 2, strongPick: l.style === 'canli',   // masaüstü her zaman tek satır (geniş liste)
+  };
+}
+
+export type Theme = { c: Colors; dark: boolean; look: Look };
+export const ThemeContext = createContext<Theme>({ c: light, dark: false, look: defaultLook });
 export const useTheme = () => useContext(ThemeContext);

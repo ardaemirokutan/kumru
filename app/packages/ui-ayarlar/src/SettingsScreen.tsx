@@ -1,6 +1,6 @@
 // Ayarlar: hesaplar, görünüm, bildirimler, hazır yanıtlar, kurallar, engellenenler, AI, dil.
 import React, { useState } from 'react';
-import { Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { AiPane } from './AiPane';
 import { OAuthFlow, tOr } from './OAuthFlow';
 import { PairPane } from './PairPane';
@@ -9,11 +9,13 @@ import { RulesPane } from './RulesPane';
 import { GooglePhone, WizardScreen } from './WizardScreen';
 import { Btn, Field, Loading, Note, P, Provider, Row, Screen, Section, Toggle, errText, useConfirm, useK, useLoad, type ScreenProps } from './kit';
 import { makeTheme, type StyleName } from './theme';
-import { Avatar } from '@kumru/ui/src/ui';
+import { Avatar, Icon } from '@kumru/ui/src/ui';
+import { ACCENT_NAMES, DENSITIES, STYLES, ThemeContext as UiTheme, defaultLook, rowShape, type AccentName, type Look } from '@kumru/ui/src/theme';
+import { sysColors } from '@kumru/ui/src/sysColors';
 
 export interface SettingsProps extends ScreenProps {
-  style?: StyleName;                                 // geçerli stil (bu cihazda saklanır, sunucuda değil)
-  onStyleChange?: (s: StyleName) => void;
+  look?: Look;                                       // stil, vurgu, yoğunluk (bu cihazda saklanır, sunucuda değil)
+  onLookChange?: (l: Look) => void;
   onSettingsChange?: (settings: any) => void;        // tema / dil kaydedilince ana uygulama yeniden boyasın
   initialPage?: string;                              // doğrudan bir alt sayfada aç (kökün üstüne itilir; ör. 'ai')
   extra?: React.ReactNode;                           // kök sayfanın altına (telefon: "Bu telefon" bölümü); kit bileşenleriyle kurulur
@@ -30,12 +32,13 @@ export function SettingsScreen(props: SettingsProps) {
 
 const PROVIDER: Record<string, string> = { openrouter: 'OpenRouter', anthropic: 'Anthropic', openai: 'OpenAI', ollama: 'Ollama', mock: 'Demo' };
 
-function Settings({ onClose, style = 'sade', onStyleChange, onSettingsChange, initialPage = 'root', extra, phone, renderStack }: SettingsProps) {
+function Settings({ onClose, look = defaultLook, onLookChange, onSettingsChange, initialPage = 'root', extra, phone, renderStack }: SettingsProps) {
   const { api, t, theme, lang } = useK();
   const [stack, setStack] = useState<Page[]>(initialPage === 'root' ? ['root'] : ['root', initialPage]);
   const push = (p: Page) => setStack((s) => [...s, p]);
   const pop = () => setStack((s) => (s.length > 1 ? s.slice(0, -1) : s));
-  const [curStyle, setCurStyle] = useState<StyleName>(style);
+  const [cur, setCur] = useState<Look>(look);
+  const setLook = (p: Partial<Look>) => { const n = { ...cur, ...p }; setCur(n); onLookChange?.(n); };
   const st = useLoad(() => api.get('/api/settings'));
   const acc = useLoad(() => api.get('/api/accounts'));
   const [saveErr, setSaveErr] = useState<any>(null);
@@ -73,13 +76,20 @@ function Settings({ onClose, style = 'sade', onStyleChange, onSettingsChange, in
     if (page === 'blocked') return <BlockedPane back={pop} settings={settings} save={save} />;
     if (page === 'look') return sub(t('set.look'), (
       <>
+        <Section title={t('set.preview')}><LookPreview look={cur} /></Section>
         {/* Seçim listesi (iOS Ayarlar düzeni): tek dokunuş, işaret seçilende. */}
         <Section title={t('set.theme')}>
           {([['auto', t('set.auto')], ['light', t('set.light')], ['dark', t('set.dark')]] as const).map(([v, l]) => <Row key={v} label={l} selected={(settings.theme || 'auto') === v} onPress={() => save({ theme: v })} />)}
         </Section>
-        <Section title={t('set.style')} hint={t('set.style.h')}>
-          {(['sade', 'canli', 'keskin'] as StyleName[]).map((k) => <Row key={k} label={t(`style.${k}`)} sub={t(`style.${k}.h`)} selected={curStyle === k} left={<Swatch name={k} />} onPress={() => { setCurStyle(k); onStyleChange?.(k); }} />)}
+        <Section title={t('set.style')} hint={t('set.style.dev')}>
+          {STYLES.map((k) => <Row key={k} label={t(`style.${k}`)} sub={t(`style.${k}.h`)} selected={cur.style === k} left={<Swatch name={k} accent={cur.accent} />} onPress={() => setLook({ style: k })} />)}
         </Section>
+        <Section title={t('set.accent')} hint={t('set.accent.h')}><AccentGrid look={cur} onChange={(accent) => setLook({ accent })} /></Section>
+        <Section title={t('set.density')}>
+          {DENSITIES.map((k) => <Row key={k} label={t(`density.${k}`)} sub={t(`density.${k}.h`)} selected={cur.density === k} onPress={() => setLook({ density: k })} />)}
+        </Section>
+        {/* Simge seçenekleri ayrı işte (yerel modül gerekir); şimdilik yalnız mevcut simge. */}
+        <Section hint={t('set.appicon.h')}><Row icon={['kumru', 'blue']} label={t('set.appicon')} value={t('set.appicon.v')} /></Section>
         <Section title={t('set.avatars')} hint={t('set.avatars.h')}>
           <Toggle label={t('set.avatar_contacts')} value={settings.avatar_contacts !== false} onChange={(v) => save({ avatar_contacts: v })} />
           <Toggle label={t('set.avatar_logos')} value={settings.avatar_logos !== false} onChange={(v) => save({ avatar_logos: v })} />
@@ -160,10 +170,71 @@ function Dot({ level }: { level: string }) {
   const c = level === 'ok' ? th.colors.okFill : level === 'sync' ? th.colors.text3 : level === 'warn' ? th.colors.warn : th.colors.danger;
   return <View accessibilityElementsHidden style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: c }} />;
 }
-function Swatch({ name }: { name: StyleName }) {
+function Swatch({ name, accent }: { name: StyleName; accent: AccentName }) {
   const { theme: th } = useK();
-  const c = makeTheme(th.mode, name).colors;
+  const c = makeTheme(th.mode, name, accent).colors;
   return <View accessibilityElementsHidden style={{ flexDirection: 'row', gap: 4 }}>{[c.accentFill, c.bg, c.text].map((x, i) => <View key={i} style={{ width: 16, height: 16, borderRadius: name === 'keskin' ? 3 : 8, backgroundColor: x, borderWidth: 0.5, borderColor: th.colors.lineStrong }} />)}</View>;
+}
+
+// Görünüm önizlemesi: seçili stil + vurgu + yoğunlukla küçük bir gelen kutusu (MailList satırının sade bir kopyası).
+const lookColors = (mode: 'light' | 'dark', l: Look) => { const c = makeTheme(mode, l.style, l.accent).colors; return l.style === 'sade' ? { ...c, ...sysColors() } : c; };
+function LookPreview({ look }: { look: Look }) {
+  const { theme: th, t } = useK();
+  const c = lookColors(th.mode, look), sh = rowShape(look);
+  const rows = [
+    { name: t('look.demo.n1'), email: 'deniz@example.com', s: t('look.demo.s1'), p: t('look.demo.p1'), time: '09:41', unread: true },
+    { name: t('look.demo.n2'), email: 'takip@kargo.example.org', s: t('look.demo.s2'), p: t('look.demo.p2'), time: t('look.demo.t2'), unread: false },
+  ];
+  return (
+    <UiTheme.Provider value={{ c, dark: th.mode === 'dark', look }}>
+      <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ paddingTop: 12 }}>
+        <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingBottom: 8 }}>
+          {['important', 'other'].map((k, i) => (
+            <View key={k} style={{ minHeight: 32, justifyContent: 'center', paddingHorizontal: 14, borderRadius: sh.chip, backgroundColor: i ? c.surface2 : c.accentFill }}>
+              <Text style={{ fontSize: 14, fontWeight: '600', color: i ? c.text : c.onAccent }}>{t(`cat.${k}`)}</Text>
+            </View>))}
+        </View>
+        {rows.map((r, i) => (
+          <View key={i}>
+            {i ? <View style={{ height: 0.5, backgroundColor: c.line, marginLeft: sh.avatar + 36 }} /> : null}
+            <View style={{ flexDirection: 'row', gap: 8, paddingVertical: sh.padV, paddingLeft: 4, paddingRight: 16 }}>
+              <View style={{ width: 16, alignItems: 'center', paddingTop: 15 }}>{r.unread ? <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: c.accentFill }} /> : null}</View>
+              <Avatar who={{ name: r.name, email: r.email }} size={sh.avatar} />
+              <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Text numberOfLines={1} style={{ flex: 1, fontSize: 17, lineHeight: 22, fontWeight: r.unread ? '700' : '500', color: c.text }}>{r.name}</Text>
+                  <Text style={{ fontSize: 15, color: r.unread ? c.accent : c.text3, fontWeight: r.unread ? '600' : '400' }}>{r.time}</Text>
+                </View>
+                <Text numberOfLines={1} style={{ fontSize: 15, lineHeight: 20, fontWeight: r.unread ? '600' : '400', color: c.text }}>{r.s}</Text>
+                <Text numberOfLines={sh.lines} style={{ fontSize: 15, lineHeight: 20, color: c.text3 }}>{r.p}</Text>
+              </View>
+            </View>
+          </View>))}
+      </View>
+    </UiTheme.Provider>
+  );
+}
+// Vurgu rengi: 4x2 ızgara, her renk adıyla (yalnız renkle seçim yapılmasın); seçilende halka + işaret.
+function AccentGrid({ look, onChange }: { look: Look; onChange: (a: AccentName) => void }) {
+  const { theme: th, t } = useK();
+  return (
+    <View accessibilityRole="radiogroup" accessibilityLabel={t('set.accent')} style={{ flexDirection: 'row', flexWrap: 'wrap', paddingVertical: 8 }}>
+      {ACCENT_NAMES.map((a) => {
+        const c = makeTheme(th.mode, look.style, a).colors, on = look.accent === a;
+        return (
+          <Pressable key={a} accessibilityRole="radio" accessibilityLabel={t(`accent.${a}`)} aria-checked={on} onPress={() => onChange(a)}
+            style={({ pressed }) => ({ width: '25%', minHeight: 72, alignItems: 'center', justifyContent: 'center', gap: 4, opacity: pressed ? 0.6 : 1 })}>
+            <View style={{ width: 40, height: 40, borderRadius: 20, borderWidth: 2, borderColor: on ? c.accentFill : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
+              {/* "Stile göre" içi boş halka: Sade'de Mavi ile aynı renk, ikisi karışmasın. */}
+              <View style={{ width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center', ...(a === 'auto' ? { borderWidth: 3, borderColor: c.accentFill } : { backgroundColor: c.accentFill }) }}>
+                {on ? <Icon name="check" size={16} color={a === 'auto' ? c.accent : c.onAccent} /> : null}
+              </View>
+            </View>
+            <Text numberOfLines={1} style={{ fontSize: 13, color: on ? th.colors.text : th.colors.text3, fontWeight: on ? '600' : '400' }}>{t(`accent.${a}`)}</Text>
+          </Pressable>);
+      })}
+    </View>
+  );
 }
 
 function AccountPage({ a, back, reauth, refresh }: { a: any; back: () => void; reauth: () => void; refresh: () => void }) {

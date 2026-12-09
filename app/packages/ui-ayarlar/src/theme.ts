@@ -1,8 +1,8 @@
 // Temel renkler (sade, açık + koyu) tek kaynaktan: @kumru/ui tokenları. Burada yalnız stil (canlı / keskin) farkları ve şekil kalır.
 // Yalnız theme dosyası alınır (paket girişi değil): ui, ui-ayarlar'ı içe aktardığı için döngü olmasın.
-import { colors as base, type Colors } from '@kumru/ui/src/theme';
+import { accentColors, colors as base, type AccentName, type Colors, type StyleName } from '@kumru/ui/src/theme';
+export type { StyleName, AccentName };
 export type Mode = 'light' | 'dark';
-export type StyleName = 'sade' | 'canli' | 'keskin';
 export interface Theme {
   mode: Mode;
   style: StyleName;
@@ -30,9 +30,10 @@ const SHAPE: Record<StyleName, Pick<Theme, 'radius' | 'title'>> = {
   keskin: { radius: { btn: 6, field: 6, row: 6, sheet: 10, chip: 4 }, title: { size: 30, weight: '650' } },
 };
 
-export function makeTheme(mode: Mode = 'light', style: StyleName = 'sade'): Theme {
+/** accent: Ayarlar > Görünüm > Vurgu rengi; 'auto' stilin kendi rengini bırakır. */
+export function makeTheme(mode: Mode = 'light', style: StyleName = 'sade', accent: AccentName = 'auto'): Theme {
   const over = style === 'canli' ? canli[mode] : style === 'keskin' ? keskin[mode] : {};
-  return { mode, style, colors: { ...base[mode], ...over }, ...SHAPE[style], hit: 44 };
+  return { mode, style, colors: { ...base[mode], ...over, ...accentColors(accent, mode === 'dark') }, ...SHAPE[style], hit: 44 };
 }
 export const lightTheme = makeTheme('light');
 export const darkTheme = makeTheme('dark');

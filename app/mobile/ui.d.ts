@@ -5,6 +5,7 @@ declare module '@kumru/ui' {
     engine: { baseUrl: string; token?: string };
     platform: 'ios' | 'android' | 'windows' | 'macos';
     device?: DeviceKit;
+    store?: { get(k: string): string | null; set(k: string, v: string): void };   // görünüm seçimleri (cihazda kalıcı)
   }> | null;
   export function lockStep(s: string, st: { on: boolean; busy: boolean; locked: boolean; cover: boolean }): { locked: boolean; cover: boolean; ask: boolean };
   export type DeviceKit = {

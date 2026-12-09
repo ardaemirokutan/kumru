@@ -12,6 +12,12 @@ const Auth: typeof import('expo-local-authentication') | null = yerel ? require(
 const Notif: typeof import('expo-notifications') | null = yerel ? require('expo-notifications') : null;
 const Store: typeof import('expo-secure-store') | null = yerel ? require('expo-secure-store') : null;
 
+/** Görünüm seçimleri için küçük kalıcı depo (güvenli depo, eşzamanlı). Modül yoksa (eski derleme) undefined: seçim bellekte kalır. */
+export const lookStore = (() => {
+  const S = requireOptionalNativeModule('ExpoSecureStore') ? require('expo-secure-store') as typeof import('expo-secure-store') : null;
+  return S ? { get: (k: string) => S.getItem(k), set: (k: string, v: string) => S.setItem(k, v) } : undefined;
+})();
+
 type Prefs = DeviceKit['prefs'];
 const KEY = 'kumru.cihaz';   // {"lock":bool,"badge":bool}; varsayılan ikisi de kapalı
 

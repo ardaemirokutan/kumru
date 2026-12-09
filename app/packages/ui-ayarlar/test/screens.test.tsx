@@ -36,6 +36,9 @@ describe('tema', () => {
     expect(darkTheme.colors.bg).toBe('#000000');
     expect(makeTheme('dark', 'canli').colors.accent).toBe('#ff5c9d');
     expect(makeTheme('light', 'keskin').radius.btn).toBe(6);
+    // Vurgu rengi stilin rengini ezer; koyu Canlı'da koyu yazı yerine beyaz yazı (dolgu koyu ton).
+    expect(makeTheme('dark', 'canli', 'yesil').colors).toMatchObject({ accent: '#5bd88a', accentFill: '#1d7a3e', onAccent: '#ffffff' });
+    expect(makeTheme('light', 'sade', 'auto').colors.accent).toBe('#0060df');
   });
 });
 
@@ -143,6 +146,23 @@ describe('ayarlar', () => {
     expect(screen.getByText('Açıkken gönderen postayı açtığını görebilir; görseller Kumru üzerinden yüklenir.')).toBeTruthy();
     fireEvent.click(sw);
     await waitFor(() => expect(calls.find((c) => c[0] === 'PATCH')?.[2]).toEqual({ images_auto: true }));
+  });
+
+  it('görünüm: stil, vurgu ve yoğunluk motora gitmez, onLookChange ile cihazda saklanır; önizleme ve simge satırı var', async () => {
+    const { api, calls } = mkApi(base);
+    const changed = jest.fn();
+    render(<SettingsScreen api={api} theme={lightTheme} t={t} initialPage="look" look={{ style: 'sade', accent: 'auto', density: 'rahat' }} onLookChange={changed} />);
+    expect(await screen.findByText(T('look.demo.s1'))).toBeTruthy();
+    expect(screen.getByText(T('set.appicon'))).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: T('accent.mor') }));
+    expect(changed).toHaveBeenLastCalledWith({ style: 'sade', accent: 'mor', density: 'rahat' });
+    expect(screen.getByRole('radio', { name: T('accent.mor') }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(T('density.siki')) }));
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${T('style.keskin')}`) }));
+    expect(changed).toHaveBeenLastCalledWith({ style: 'keskin', accent: 'mor', density: 'siki' });
+    expect(calls.some((c) => c[0] === 'PATCH')).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${T('set.dark')}`) }));
+    await waitFor(() => expect(calls.find((c) => c[0] === 'PATCH')?.[2]).toEqual({ theme: 'dark' }));
   });
 
   it('AI anahtarı alanı kayıtlı anahtarı göstermez; yazılan anahtar ai_api_key olarak gider', async () => {
