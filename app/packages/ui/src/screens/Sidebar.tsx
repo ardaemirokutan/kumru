@@ -19,9 +19,11 @@ type Props = {
   route: Route; counts: Counts; folders: Folder[]; accounts: Account[]; demo: boolean; drawer: boolean;
   go: (r: Partial<Route>) => void; onCompose: () => void; onSettings: () => void; onClose?: () => void; settingsOn: boolean;
   ai: { today?: boolean; ask?: boolean }; onAi: (tab: 'today' | 'ask') => void; panelOn: boolean; aiOn: 'today' | 'ask' | null;
+  /** iOS telefon: yığının kökü "Kutular" (başlık ve Yeni posta sistemin üst çubuğunda); marka satırı ve yazma düğmesi çizilmez. */
+  stack?: boolean;
 };
 
-export function Sidebar({ route, counts, folders, accounts, demo, drawer, go, onCompose, onSettings, onClose, settingsOn, ai, onAi, panelOn, aiOn }: Props) {
+export function Sidebar({ route, counts, folders, accounts, demo, drawer, go, onCompose, onSettings, onClose, settingsOn, ai, onAi, panelOn, aiOn, stack }: Props) {
   const { c } = useTheme();
   const custom = folders.filter((f) => !f.role && (!route.accountId || f.account_id === route.accountId));
   const boxes = BOXES.filter(([b]) => b !== 'screener' || counts.screener);
@@ -36,8 +38,8 @@ export function Sidebar({ route, counts, folders, accounts, demo, drawer, go, on
   );
   const head = (s: string) => <Text style={{ fontSize: 13, fontWeight: '600', color: c.text3, paddingHorizontal: 10, paddingTop: 14, paddingBottom: 4 }}>{s}</Text>;
   return (
-    <View style={{ flex: 1, backgroundColor: c.side, paddingTop: 14, paddingHorizontal: 10, paddingBottom: 10, gap: 12 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 4 }}>
+    <View style={{ flex: 1, backgroundColor: c.side, paddingTop: stack ? 0 : 14, paddingHorizontal: 10, paddingBottom: 10, gap: 12 }}>
+      {stack ? null : <><View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 4 }}>
         <View style={{ width: 30, height: 30, borderRadius: 8, backgroundColor: c.accentFill, alignItems: 'center', justifyContent: 'center' }}>
           <Icon name="kumru" size={20} color={c.onAccent} />
         </View>
@@ -50,7 +52,7 @@ export function Sidebar({ route, counts, folders, accounts, demo, drawer, go, on
         style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 40, borderRadius: 99, backgroundColor: c.accentFill, opacity: pressed ? 0.8 : 1 })}>
         <Icon name="compose" size={18} color={c.onAccent} />
         <Text style={{ color: c.onAccent, fontSize: 15, fontWeight: '600' }}>{t('compose')}</Text>
-      </Pressable>
+      </Pressable></>}
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: 1 }}>
         {boxes.map(([b, ic]) => item(b, t(`box.${b}`), ic, !panelOn && route.box === b && !route.q, () => go({ box: b, q: '', folderId: undefined }), boxCount(b, counts)))}
         {ai.today || ai.ask ? head(t('nav.tools')) : null}

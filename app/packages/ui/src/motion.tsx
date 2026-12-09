@@ -12,21 +12,14 @@ const FILL = { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 } as c
 /** Kökü sarar (telefonda hareket tanıyıcı kökü). */
 export function MotionRoot({ children }: Kids) { return <>{children}</>; }
 
-export type PushHandle = { close: () => void };
-/** Yığına itilen ekran (telefon): sağdan girer, geri ile sağa çıkar; iOS'ta soldan kaydırarak geri. close() çıkışı oynatır, sonra onClosed. */
-export const Push = forwardRef<PushHandle, Kids & { onClosed: () => void; edgeBack?: boolean; style?: StyleProp<ViewStyle> }>(
-  function Push({ children, onClosed, style }, ref) {
-    useImperativeHandle(ref, () => ({ close: onClosed }), [onClosed]);
-    return <View style={[FILL, style]}>{children}</View>;
-  });
-
 export type AppearFrom = 'bottom' | 'left' | 'right' | 'fade' | 'pop';
 /** Takılıp çıkan katman: yazma penceresi (alttan), çekmece (soldan), perde (solma), sihirbaz adımı (sağdan), önizleme (pop). */
 export function Appear({ children, style }: Kids & { from: AppearFrom; style?: StyleProp<ViewStyle>; pointerEvents?: 'box-none' | 'auto' }) {
   return <View style={style}>{children}</View>;
 }
 
-/** Alt sayfa: perde + alttan gelen panel; telefonda aşağı çekerek kapanır. close() çıkışı oynatır, sonra onClosed. */
+export type PushHandle = { close: () => void };
+/** Alt sayfa (ayarlardaki model seçici): perde + alttan panel. Telefonda sistemin sayfası (pageSheet). close() sonra onClosed. */
 export const Sheet = forwardRef<PushHandle, Kids & { onClosed: () => void; scrim: string; style?: StyleProp<ViewStyle> }>(
   function Sheet({ children, onClosed, scrim, style }, ref) {
     useImperativeHandle(ref, () => ({ close: onClosed }), [onClosed]);
@@ -55,7 +48,7 @@ export function Press({ style, ...p }: Omit<PressableProps, 'style'> & { style?:
 }
 
 /** Dokunsal geri bildirim (telefonda). */
-export const haptic = { light: () => {}, medium: () => {}, success: () => {}, tick: () => {} };
+export const haptic = { success: () => {}, error: () => {}, tick: () => {} };
 
 /** Düz sürüm: PanResponder (dev-web'de fareyle). Eylem rengi zemin olur, simge zeminle görünür. */
 export function SwipeRow({ enabled, right, left, children }: SwipeProps) {

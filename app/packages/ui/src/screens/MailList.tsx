@@ -7,6 +7,7 @@ import { fmtShort, freshOtp, nameOf, people } from '../format';
 import { Avatar, Chip, Empty, Icon, IconButton } from '../ui';
 import { copyText } from '../clipboard';
 import { Blur, Dot, List, SwipeRow, type SwipeAct } from '../motion';
+import { nativeChrome, useNavHeader } from '../nav';
 import type { Account, Counts, Draft, KumruClient, Thread } from '../api';
 import { CATS, type Route } from '../App';
 
@@ -15,7 +16,7 @@ type Props = {
   openId: number | null; onOpen: (id: number) => void; onOpenDraft: (d: Draft) => void; onMenu?: () => void;
   act: (action: string, ids: number[]) => void; reloadKey: number; touch: boolean; phone: boolean; notify: (s: string) => void;
   /** Telefon: alt sekme düzeni. Hamburger yerine "Kutular", basılı tutunca önizleme, kaydırarak erteleme, açık listenin sırası. */
-  tabs?: { search: boolean; onBoxes?: () => void; onPeek: (th: Thread) => void; onSnooze: (id: number) => void; onThreads: (ids: number[]) => void };
+  tabs?: { search: boolean; onBoxes?: () => void; onCompose?: () => void; onPeek: (th: Thread) => void; onSnooze: (id: number) => void; onThreads: (ids: number[]) => void };
 };
 export type SwipeKind = 'read' | 'unread' | 'snooze' | 'archive' | 'trash';
 
@@ -80,17 +81,35 @@ export function MailList({ client, route, go, counts, accounts, openId, onOpen, 
   const endSel = () => { setSel(new Set()); setPicking(false); };
   const anyUnread = threads.some((x) => sel.has(x.id) && x.unread);
 
-  const showFind = !tabs || tabs.search || findOpen || !!q;
+  const native = nativeChrome && !!tabs;   // iOS: başlık, arama, Seç/Yeni posta ve toplu eylemler sistemin üst çubuğunda
+  const showFind = !native && (!tabs || tabs.search || findOpen || !!q);
   const bigTitle = tabs?.search ? t('search') : title(route);
+  useNavHeader(native ? {
+    title: selMode ? t('sel.count', { n: sel.size }) : bigTitle, large: !selMode,
+    search: selMode ? undefined : { placeholder: t('search.ph'), onChange: setQ, autoFocus: tabs!.search },
+    right: selMode ? [
+      { key: 'acts', label: t('sel.actions'), sf: 'ellipsis.circle', menu: [
+        ...(route.box === 'inbox' ? [{ label: t('act.archive'), sf: 'archivebox', run: () => bulk('archive') }] : []),
+        { label: t(anyUnread ? 'act.read' : 'act.unread'), sf: anyUnread ? 'envelope.open' : 'envelope.badge', run: () => bulk(anyUnread ? 'read' : 'unread') },
+        { label: t('act.star'), sf: 'star', run: () => bulk('star') },
+        { label: t('sel.all'), sf: 'checkmark.circle', run: () => setSel(new Set(threads.map((x) => x.id))) },
+        ...(route.box !== 'trash' ? [{ label: t('act.trash'), sf: 'trash', danger: true, run: () => bulk('trash') }] : []),
+      ] },
+      { key: 'done', label: t('ok'), onPress: endSel, prominent: true },
+    ] : [
+      ...(threads.length ? [{ key: 'sel', label: t('m.select'), onPress: () => setPicking(true) }] : []),
+      ...(tabs!.onCompose ? [{ key: 'compose', label: t('compose'), sf: 'square.and.pencil', onPress: tabs!.onCompose }] : []),
+    ],
+  } : null);
   const header = (
     <View>
-      {tabs ? <View style={{ height: 44 }} /> : onMenu ? (
+      {native ? null : tabs ? <View style={{ height: 44 }} /> : onMenu ? (
         <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, paddingHorizontal: 6 }}>
           <IconButton name="menu" label={t('nav')} onPress={onMenu} />
         </View>
       ) : <View style={{ height: 16 }} />}
-      <Text accessibilityRole="header" numberOfLines={1}
-        style={{ fontSize: phone ? 34 : 30, fontWeight: '700', letterSpacing: phone ? -0.75 : -0.66, color: c.text, paddingHorizontal: 16, paddingBottom: 8 }}>{bigTitle}</Text>
+      {native ? null : <Text accessibilityRole="header" numberOfLines={1}
+        style={{ fontSize: phone ? 34 : 30, fontWeight: '700', letterSpacing: phone ? -0.75 : -0.66, color: c.text, paddingHorizontal: 16, paddingBottom: 8 }}>{bigTitle}</Text>}
       {showFind ? <View style={{ marginHorizontal: 16, marginBottom: 10, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 10, borderRadius: 11, backgroundColor: c.surface2 }}>
         <Icon name="search" size={18} color={c.text3} />
         <TextInput value={q} onChangeText={setQ} placeholder={t('search.ph')} placeholderTextColor={c.text3} accessibilityLabel={t('search')}
@@ -115,7 +134,7 @@ export function MailList({ client, route, go, counts, accounts, openId, onOpen, 
     </View>
   );
 
-  const bulkBar = selMode ? (
+  const bulkBar = selMode && !native ? (
     <View style={{ backgroundColor: c.base, borderBottomWidth: hair, borderBottomColor: c.line, paddingHorizontal: 8, paddingVertical: 4 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center' }}>
         <IconButton name="close" label={t('sel.clear')} onPress={endSel} />
@@ -142,19 +161,19 @@ export function MailList({ client, route, go, counts, accounts, openId, onOpen, 
   if (drafts) {
     return (
       <View style={{ flex: 1, backgroundColor: c.base }}>
-        <FlatList data={drafts} keyExtractor={(d) => `d${d.id}`} ListHeaderComponent={header} ListFooterComponent={footer ?? undefined}
+        <FlatList data={drafts} keyExtractor={(d) => `d${d.id}`} ListHeaderComponent={native ? undefined : header} contentInsetAdjustmentBehavior={native ? 'automatic' : undefined} ListFooterComponent={footer ?? undefined}
           renderItem={({ item: d }) => <DraftRow d={d} onPress={() => onOpenDraft(d)} phone={phone} />} />
       </View>
     );
   }
   // Telefon üst çubuğu: en üstte saydam (büyük başlık görünür), kaydırınca buzlu cam + küçük başlık. Durum yalnız eşik
   // geçilince değişir (karede bir değil). Çok az aşağı çekmek aramayı açar; daha çok çekmek yenilemedir.
-  const onScroll = tabs ? (e: { nativeEvent: { contentOffset: { y: number } } }) => {
+  const onScroll = tabs && !native ? (e: { nativeEvent: { contentOffset: { y: number } } }) => {
     const y = e.nativeEvent.contentOffset.y;
     if ((y > 40) !== scrolled) setScrolled(y > 40);
     if (y < -40 && !findOpen && !tabs.search) setFindOpen(true);
   } : undefined;
-  const topBar = tabs && !selMode ? (
+  const topBar = tabs && !selMode && !native ? (
     <View pointerEvents="box-none" style={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 5 }}>
       {scrolled ? <Blur dark={dark} fallback={c.barBg} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, borderBottomWidth: hair, borderBottomColor: c.line }} /> : null}
       <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, paddingHorizontal: 4 }}>
@@ -187,8 +206,8 @@ export function MailList({ client, route, go, counts, accounts, openId, onOpen, 
       {bulkBar}
       {topBar}
       <List
-        onScroll={onScroll} scrollEventThrottle={16} keyboardDismissMode="on-drag"
-        data={gone.size ? threads.filter((x) => !gone.has(x.id)) : threads} keyExtractor={(x) => String(x.id)} ListHeaderComponent={selMode ? undefined : header} ListFooterComponent={footer ?? undefined}
+        onScroll={onScroll} scrollEventThrottle={16} keyboardDismissMode="on-drag" contentInsetAdjustmentBehavior={native ? 'automatic' : undefined}
+        data={gone.size ? threads.filter((x) => !gone.has(x.id)) : threads} keyExtractor={(x) => String(x.id)} ListHeaderComponent={selMode || (native && !(route.box === 'inbox' && !route.q)) ? undefined : header} ListFooterComponent={footer ?? undefined}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(false); }} tintColor={c.text3} />}
         onEndReachedThreshold={0.5} onEndReached={() => { if (cursor && !loading) load(true); }}
         renderItem={({ item }) => (

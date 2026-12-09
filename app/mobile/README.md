@@ -73,22 +73,9 @@ planlarında var ("Expo Update Code Signing is only available to accounts subscr
 plans", docs.expo.dev/eas-update/code-signing, 2026-12-09). Şu an güncellemeler imzasız: güven, Expo hesabının
 güvenliğine dayanır (2FA açık olmalı). Mağazaya çıkmadan önce plan + `codesigning:generate` kararı verilmeli.
 
-## Hareket
-`@kumru/ui` hareketi `src/motion.tsx` (düz: masaüstü, dev-web, Jest) / `src/motion.mobile.tsx` (iOS + Android:
-Reanimated + Gesture Handler + expo-haptics) üzerinden alır; Metro `.ios` / `.android` uzantısıyla seçer. Bu dört
-yerel bağımlılık bu yüzden burada kurulu.
-
-## Google ile giriş, ev sunucusu bildirimi, OpenRouter (telefon yetenekleri: `telefon.ts`)
-`telefon.ts` `@kumru/ui-ayarlar`'ın `PhoneKit`'ini uygular (`cihaz.ts` -> `DeviceKit.phone`). Yerel modülü olmayan eski
-derlemede ilgili düğmeler görünmez. Yeni yerel modüller: expo-auth-session, expo-web-browser, expo-crypto, expo-camera
-(yeni derleme ister; OTA ile eski derlemeye gönderilmez).
-- **Google (yalnız iOS):** iOS OAuth istemcisiyle PKCE, kod `POST /api/oauth/google/exchange`'e (docs/API.md OAuth §3b).
-  İstemci kimliği depoda yok: `GOOGLE_IOS_CLIENT_ID` EAS `preview` ortamında (plaintext; eas.json preview
-  `"environment": "preview"`). Yerelde: `GOOGLE_IOS_CLIENT_ID=<id> npx expo start --dev-client`. Kimlik yoksa düğme yok.
-  app.config.js kimliğin tersini (`com.googleusercontent.apps.<..>`) URL şeması olarak ekler. Google projesi "Testing"
-  kipinde: yalnız test kullanıcıları girebilir, yenileme anahtarı 7 günde düşer (hesap "Yeniden giriş yap" der).
-- **Ev sunucusu eşleştirme (Ayarlar > Bildirimler):** QR (expo-camera) -> bildirim izni + Expo belirteci ->
-  `POST <sunucu>/api/pair`, hassas alanlar HKDF-SHA256 + AES-256-GCM zarfında (AES expo-crypto'da yerel; HMAC/HKDF
-  `ui-ayarlar/src/phone.ts`, Node'un hkdfSync'iyle sınanır). Cihaz sırrı expo-secure-store'da. Push için iOS derlemesinde
-  `aps-environment` yetkisi var: dağıtım profilinde Push özelliği ve EAS'ta APNs anahtarı gerekir.
-- **OpenRouter:** `kumru://openrouter` dönüşlü PKCE, kod `POST /api/ai/openrouter/exchange`'e.
+## Gezinme ve hareket
+iOS'ta gezinme sistemin (`@kumru/ui` `src/nav.ios.tsx`, react-native-screens): sekmeler UITabBarController (Liquid Glass,
+rozet, kaydırınca küçülür), her sekmede UINavigationController yığını (Kutular -> liste -> konuşma; büyük başlık, yerel
+arama, kenardan geri), seçenekler formSheet, yazma pageSheet. Android/masaüstü/dev-web/Jest `src/nav.tsx` (düz, ekran içi
+başlık). Kalan özel hareket `src/motion.mobile.tsx` (Reanimated + Gesture Handler + expo-haptics): kaydırma eylemleri,
+basma, okunmadı noktası. Bu yerel bağımlılıklar (react-native-screens dahil) bu yüzden burada kurulu.

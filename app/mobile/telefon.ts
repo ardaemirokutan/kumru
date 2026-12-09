@@ -6,6 +6,8 @@ import { Platform, StyleSheet } from 'react-native';
 import { requireOptionalNativeModule } from 'expo';
 import Constants from 'expo-constants';
 import type { PairCrypto, Pairing, PhoneKit } from '@kumru/ui';
+// Saf JS Ed25519 (yerel modül değil; OTA ile gidebilir). SHA-512 expo-crypto'dan (Hermes'te crypto.subtle yok).
+import * as ed from '@noble/ed25519';
 
 const has = (...m: string[]) => m.every((x) => requireOptionalNativeModule(x));
 const web = has('ExpoWebBrowser', 'ExpoCrypto');
@@ -50,6 +52,10 @@ const crypto: PairCrypto = {
   },
   gcmOpen: async (key, nonce, data, aad) =>
     Crypto!.aesDecryptAsync(Crypto!.AESSealedData.fromParts(nonce, data, 16), await Crypto!.AESEncryptionKey.import(key), { additionalData: aad }),
+  ed25519Verify: (pub, msg, sig) => {
+    ed.hashes.sha512Async = async (m) => new Uint8Array(await Crypto!.digest(Crypto!.CryptoDigestAlgorithm.SHA512, m as Uint8Array<ArrayBuffer>));
+    return ed.verifyAsync(sig, msg, pub);
+  },
 };
 
 const KEY = 'kumru.eslesme';   // {server, device_id, device_secret, privacy}; cihaz sırrı yalnız güvenli depoda

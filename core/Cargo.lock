@@ -872,6 +872,7 @@ dependencies = [
  "hyper-util",
  "kumru-mail",
  "regex",
+ "ring",
  "rusqlite",
  "scrypt",
  "serde_json",

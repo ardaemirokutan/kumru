@@ -249,13 +249,7 @@ fn lan_request(req: &Request<Incoming>, remote: SocketAddr) -> bool {
     if ["x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "forwarded", "cf-connecting-ip", "cf-ray"].iter().any(|k| req.headers().contains_key(*k)) {
         return false;
     }
-    match remote.ip() {
-        IpAddr::V4(a) => a.is_private() || a.is_loopback() || a.is_link_local(),
-        IpAddr::V6(a) => match a.to_ipv4_mapped() {
-            Some(v4) => v4.is_private() || v4.is_loopback() || v4.is_link_local(),
-            None => a.is_loopback() || (a.segments()[0] & 0xfe00) == 0xfc00 || (a.segments()[0] & 0xffc0) == 0xfe80,
-        },
-    }
+    crate::push::local_ip(remote.ip())
 }
 
 fn header<'a>(req: &'a Request<Incoming>, k: &str) -> &'a str {
@@ -325,7 +319,7 @@ async fn handle_inner(st: &Arc<State>, remote: SocketAddr, req: Request<Incoming
         return Ok(st.serve_static(&p).await);
     }
 
-    // Telefon eşleştirmesi (push.rs): çerez ve Origin yerine tek kullanımlık kod ya da cihaz sırrı; yalnız yerel ağdan ve vekilsiz.
+    // Telefon eşleştirmesi (push.rs): çerez ve Origin yerine tek kullanımlık kod ya da cihaz sırrıyla imzalı istek; yalnız yerel ağdan ve vekilsiz.
     if p == "/api/pair" {
         if !lan_request(&req, remote) {
             return Err(err(403, "lan_only", "Eşleştirme yalnız yerel ağdan yapılabilir"));
@@ -337,7 +331,7 @@ async fn handle_inner(st: &Arc<State>, remote: SocketAddr, req: Request<Incoming
             Ok(J::Object(o)) => o,
             _ => return Err(err(400, "bad_json", "Gövde geçerli bir JSON nesnesi değil")),
         };
-        return Ok(send_json(&crate::push::pair_endpoint(&st.app, &method, &auth, &b).await?, &[]));
+        return Ok(send_json(&crate::push::pair_endpoint(&st.app, &method, &auth, &body, &b).await?, &[]));
     }
 
     // --- API: Origin denetimi (CSRF) ---
