@@ -14,7 +14,9 @@ appId: dev.ardaemiro.kumru
     end: 85%, 50%
     duration: 400
 - waitForAnimationToEnd
-- tapOn: "Gelen Kutusu.*"
+- tapOn:
+    text: "Gelen Kutusu.*"
+    index: 0   # Kutular listesindeki satır (sekme çubuğundaki değil)
 - waitForAnimationToEnd
 - scrollUntilVisible:
     element: ".*Cumartesi kahvaltı.*"

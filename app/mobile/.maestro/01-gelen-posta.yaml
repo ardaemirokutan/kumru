@@ -7,6 +7,11 @@ appId: dev.ardaemiro.kumru
 - tapOn: "Bülten.*"   # erişilebilirlik adı "Bülten, 3"
 - waitForAnimationToEnd
 - takeScreenshot: ${TEMA}-02-bulten
+# Satır yüzen sekme çubuğunun altında kalabilir: önce ortaya kaydır.
+- scrollUntilVisible:
+    element: ".*Kışın gidilecek.*"
+    centerElement: true
+    timeout: 10000
 - tapOn: ".*Kışın gidilecek.*"
 # Geçiş anı (Arda: geri yazısı ile başlık iç içe giriyordu): hemen çek; ara kareler videoda.
 - takeScreenshot: ${TEMA}-03a-acilis-ani

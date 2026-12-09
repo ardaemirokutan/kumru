@@ -13,7 +13,6 @@ appId: dev.ardaemiro.kumru
 - takeScreenshot: ${TEMA}-09-yazma
 - tapOn: "Posta metni.*"
 - inputText: "Merhaba, cuma uygun."
-- hideKeyboard
 - takeScreenshot: ${TEMA}-10-yazma-metin
 - tapOn: "Taslağı kaydet ve kapat"
 - extendedWaitUntil:
