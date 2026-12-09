@@ -76,6 +76,23 @@ async fn api(c: &Ctx, method: &str, path: &str, body: &str) -> (u16, J, String) 
     let (ck, o) = (c.cookie.clone(), c.srv.origin());
     http(&c.srv, method, path, &[("Cookie", &ck), ("Origin", &o), ("Content-Type", "application/json")], body).await
 }
+/// (kod, QR'daki sır)
+async fn code_key(c: &Ctx) -> (String, Vec<u8>) {
+    let (st, v, _) = api(c, "POST", "/api/push/pair-code", "").await;
+    assert_eq!(st, 200, "{v}");
+    let qr: J = serde_json::from_str(v["qr"].as_str().unwrap()).unwrap();
+    use base64::Engine;
+    let key = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(qr["key"].as_str().unwrap()).unwrap();
+    assert_eq!(key.len(), 32);
+    (v["code"].as_str().unwrap().to_string(), key)
+}
+/// Telefonun yapacağı: hassas alanları QR sırrından türetilen anahtarla şifreler.
+fn sealed(code: &str, key: &[u8], inner: J) -> J {
+    kumru_core::push::seal(&kumru_core::push::pair_key(key, "request"), &code.to_uppercase(), &inner)
+}
+fn unseal(code: &str, key: &[u8], v: &J) -> J {
+    kumru_core::push::open(&kumru_core::push::pair_key(key, "response"), code, &v["sealed"]).expect("yanıt zarfı")
+}
 async fn code(c: &Ctx) -> String {
     let (st, v, _) = api(c, "POST", "/api/push/pair-code", "").await;
     assert_eq!(st, 200, "{v}");
@@ -108,27 +125,44 @@ async fn eslestirme_kod_kurallari() {
     let good = code(&c).await;
     c.clock.fetch_add(5 * 60 * 1000 + 1, Ordering::SeqCst);
     assert_eq!(pair(&c, json!({ "code": good, "expo_token": TOKEN })).await.1["error"]["code"], "bad_pair_code");
-    // Geçersiz gövde kodu harcamaz; hesap varsa açık onay şart.
-    let good = code(&c).await;
+    // Geçersiz gövde kodu harcamaz. Hassas alan düz metinde reddedilir (zarf şart).
+    let (good, key) = code_key(&c).await;
     assert_eq!(pair(&c, json!({ "code": good, "expo_token": "kotu" })).await.0, 400);
-    assert_eq!(pair(&c, json!({ "code": good, "expo_token": TOKEN, "accounts": [account()] })).await.1["error"]["code"], "consent_required");
+    for extra in [json!({ "accounts": [account()], "credentials_consent": true }), json!({ "copy_ai": true })] {
+        let mut b = json!({ "code": good, "expo_token": TOKEN });
+        b.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        assert_eq!(pair(&c, b).await.1["error"]["code"], "sealed_required");
+    }
     // Yerel ağ dışı (vekil/tünel başlığı) reddedilir.
     let (st, v, _) = http(&c.srv, "POST", "/api/pair", &[("CF-Connecting-IP", "203.0.113.9")], &json!({ "code": good, "expo_token": TOKEN }).to_string()).await;
     assert_eq!((st, v["error"]["code"].as_str()), (403, Some("lan_only")));
-    // Başarılı eşleşme (kod hâlâ geçerli); tek kullanımlık.
-    let (st, v, text) = pair(&c, json!({ "code": good.to_lowercase(), "expo_token": TOKEN, "name": "iPhone", "credentials_consent": true, "accounts": [account(), { "provider": "other", "email": "deniz@example.com", "password": "x", "imap": account()["imap"], "smtp": account()["smtp"] }] })).await;
+    // Zarfın içinde de açık onay şart (kod tüketilir).
+    let z = sealed(&good, &key, json!({ "accounts": [account()] }));
+    assert_eq!(pair(&c, json!({ "code": good, "expo_token": TOKEN, "sealed": z })).await.1["error"]["code"], "consent_required");
+    // Yanlış sırla şifrelenmiş zarf çözülemez.
+    let (good, _) = code_key(&c).await;
+    let z = sealed(&good, &[7u8; 32], json!({ "credentials_consent": true, "accounts": [account()] }));
+    assert_eq!(pair(&c, json!({ "code": good, "expo_token": TOKEN, "sealed": z })).await.1["error"]["code"], "bad_sealed");
+    // Başarılı eşleşme; istek ve yanıtta düz metin şifre/adres/cihaz sırrı yok; tek kullanımlık.
+    let (good, key) = code_key(&c).await;
+    let inner = json!({ "credentials_consent": true, "accounts": [account(), { "provider": "other", "email": "deniz@example.com", "password": "x", "imap": account()["imap"], "smtp": account()["smtp"] }] });
+    let req = json!({ "code": good.to_lowercase(), "expo_token": TOKEN, "name": "iPhone", "sealed": sealed(&good, &key, inner) });
+    assert!(!req.to_string().contains("uydurma-sifre") && !req.to_string().contains("yeni@example.com"));
+    let (st, v, text) = pair(&c, req).await;
     assert_eq!(st, 200, "{v}");
-    assert!(!text.contains("uydurma-sifre") && !text.contains("yeni@example.com") && !text.contains(TOKEN), "yanıtta kimlik/belirteç yok");
+    assert!(!text.contains("uydurma-sifre") && !text.contains("yeni@example.com") && !text.contains(TOKEN) && !text.contains("device_secret"), "yanıtta kimlik/belirteç/sır yok: {text}");
     assert_eq!(v["accounts"][0]["created"], true);
     assert_eq!((v["accounts"][1]["created"].clone(), v["accounts"][1]["account_id"].clone()), (json!(false), json!(1))); // var olan hesap bağlanır
-    assert_eq!(v["ai"], J::Null);
+    let inner = unseal(&good, &key, &v);
+    assert_eq!(inner["ai"], J::Null);
+    assert!(kumru_core::push::open(&kumru_core::push::pair_key(&[7u8; 32], "response"), &good, &v["sealed"]).is_err(), "yanlış sırla yanıt çözülemez");
     assert_eq!(pair(&c, json!({ "code": good, "expo_token": TOKEN })).await.0, 401);
     // Liste belirteç ve sır içermez.
     let (_, l, text) = api(&c, "GET", "/api/push/devices", "").await;
     assert_eq!(l["devices"].as_array().unwrap().len(), 1);
     assert!(!text.contains("ExponentPushToken") && !text.contains("secret"));
     // Cihaz sırrıyla gizlilik değişir; yanlış sır reddedilir; kaldırınca eşleştirmeyle eklenen hesap silinir, var olan kalır.
-    let secret = v["device_secret"].as_str().unwrap();
+    let secret = inner["device_secret"].as_str().unwrap();
     let auth = format!("Bearer {secret}");
     assert_eq!(http(&c.srv, "PATCH", "/api/pair", &[("Authorization", "Bearer yanlis")], r#"{"privacy":"minimal"}"#).await.0, 401);
     let (st, p, _) = http(&c.srv, "PATCH", "/api/pair", &[("Authorization", &auth)], r#"{"privacy":"minimal"}"#).await;
@@ -148,10 +182,17 @@ async fn eslestirme_kod_kurallari() {
 async fn ai_kopyasi_yalniz_istenince() {
     let c = start(expo()).await;
     kumru_core::settings::patch(&c.app, &c.app.db(), json!({ "ai_provider": "anthropic", "ai_api_key": "sk-uydurma" }).as_object().unwrap()).unwrap();
+    let (k, key) = code_key(&c).await;
+    let (_, v, text) = pair(&c, json!({ "code": k, "expo_token": TOKEN, "sealed": sealed(&k, &key, json!({ "copy_ai": true })) })).await;
+    assert!(!text.contains("sk-uydurma"), "yanıt düz metinde anahtar içermez");
+    let inner = unseal(&k, &key, &v);
+    assert_eq!(inner["ai"]["provider"], "anthropic");
+    assert_eq!(inner["ai"]["api_key"], "sk-uydurma");
+    // Elle girilen kodla (sırsız) düz eşleşme: yalnız cihaz kaydı, AI/hesap yok.
     let k = code(&c).await;
-    let (_, v, _) = pair(&c, json!({ "code": k, "expo_token": TOKEN, "copy_ai": true })).await;
-    assert_eq!(v["ai"]["provider"], "anthropic");
-    assert_eq!(v["ai"]["api_key"], "sk-uydurma");
+    let (st, v, text) = pair(&c, json!({ "code": k, "expo_token": TOKEN })).await;
+    assert_eq!(st, 200);
+    assert!(v["device_secret"].is_string() && v.get("ai").is_none() && !text.contains("sk-uydurma"));
 }
 
 #[tokio::test]
@@ -159,8 +200,9 @@ async fn push_gonderimi() {
     let c = start(expo()).await;
     let mut devs = Vec::new();
     for (tok, privacy) in [(TOKEN, "sender_subject"), ("ExponentPushToken[Olu1]", "minimal")] {
-        let k = code(&c).await;
-        let (_, v, _) = pair(&c, json!({ "code": k, "expo_token": tok, "privacy": privacy, "credentials_consent": true, "accounts": [{ "provider": "other", "email": "deniz@example.com", "password": "x", "imap": account()["imap"], "smtp": account()["smtp"] }] })).await;
+        let (k, key) = code_key(&c).await;
+        let inner = json!({ "credentials_consent": true, "accounts": [{ "provider": "other", "email": "deniz@example.com", "password": "x", "imap": account()["imap"], "smtp": account()["smtp"] }] });
+        let (_, v, _) = pair(&c, json!({ "code": k, "expo_token": tok, "privacy": privacy, "sealed": sealed(&k, &key, inner) })).await;
         devs.push(v);
     }
     let ev = |id: i64, account: i64| json!({ "message_id": id, "account_id": account, "from": { "name": "Elif Kaya", "email": "elif@example.net" }, "subject": "Yarın?" });

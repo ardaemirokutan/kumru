@@ -3,7 +3,7 @@
 // hesapları gönderir -> hesaplar bu sunucuya olağan hesap olarak eklenir (mevcut IMAP IDLE arka ucu izler) -> yeni "Önemli" postada
 // (mail.rs on_new_inbox_message) eşleşmiş cihazlara https://exp.host üzerinden bildirim gider.
 // Güvenlik: kod 5 dk, tek kullanımlık, 5 hatalı denemede silinir; belirteç ve cihaz kayıtları diskte şifreli (settings.push_devices_enc);
-// belirteç, hesap bilgisi ve sırlar günlüğe ve yanıtlara yazılmaz (eşleştirme yanıtındaki kopyalanan AI anahtarı dışında, yalnız onayla).
+// belirteç, hesap bilgisi ve sırlar günlüğe yazılmaz; ağda yalnız QR'daki sırla şifreli zarfta (sealed) taşınır.
 use crate::app::App;
 use crate::db::{exec, row};
 use crate::secret::{decrypt, encrypt, hmac_sha256};
@@ -24,6 +24,8 @@ const STORE_KEY: &str = "push_devices_enc";
 
 struct Code {
     code: String,
+    /// QR'daki eşleştirme sırrı (32 bayt): hassas alanların şifreleme anahtarı bundan türetilir. Kodla birlikte silinir.
+    key: [u8; 32],
     expires: i64,
     fails: u32,
 }
@@ -59,8 +61,10 @@ pub fn new_code(app: &App, origin: &str) -> Res<J> {
     const ALPHA: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // 32 harf: karışan 0/O, 1/I yok; 8 harf = 40 bit
     let code: String = random(8).iter().map(|b| ALPHA[(*b & 31) as usize] as char).collect();
     let expires = app.now() + CODE_MS;
-    *app.push.code.guard() = Some(Code { code: code.clone(), expires, fails: 0 });
-    let qr = json!({ "kumru_pair": 1, "server": origin, "code": code }).to_string();
+    let key: [u8; 32] = random(32).try_into().expect("32");
+    *app.push.code.guard() = Some(Code { code: code.clone(), key, expires, fails: 0 });
+    // Sır yalnız QR'da (kamerayla okunur); elle girilen 8 harfli kodla sır yoktur: hesap ve AI aktarımı kapalı kalır.
+    let qr = json!({ "kumru_pair": 1, "server": origin, "code": code, "key": b64url(&key) }).to_string();
     Ok(json!({ "code": code, "expires_at": expires, "server": origin, "qr": qr }))
 }
 pub fn list(app: &App) -> Res<J> {
@@ -105,7 +109,7 @@ fn privacy_of(b: &Obj) -> Res<String> {
     }
 }
 /// Kodu doğrular ve tüketir. Hatalı denemeler sayılır; 5.'de kod silinir (yenisi arayüzden üretilmeli).
-fn take_code(app: &App, given: &str) -> Res<()> {
+fn take_code(app: &App, given: &str) -> Res<[u8; 32]> {
     let mut slot = app.push.code.guard();
     let now = app.now();
     let Some(c) = slot.as_mut().filter(|c| now <= c.expires) else {
@@ -113,8 +117,9 @@ fn take_code(app: &App, given: &str) -> Res<()> {
         return Err(err(401, "bad_pair_code", "Eşleştirme kodu yok ya da süresi dolmuş; arayüzden yeni kod üretin"));
     };
     if ct_eq(given.to_uppercase().as_bytes(), c.code.as_bytes()) {
-        *slot = None;
-        return Ok(());
+        let key = c.key;
+        *slot = None; // kod ve sır tek kullanımlık
+        return Ok(key);
     }
     c.fails += 1;
     if c.fails >= CODE_TRIES {
@@ -172,19 +177,34 @@ async fn pair(app: &Arc<App>, b: &Obj) -> Res<J> {
     }
     let privacy = privacy_of(b)?;
     let name = cut(gs(b, "name").trim(), 60).replace(['\r', '\n'], " ");
-    let accounts = match g(b, "accounts") {
+    // Hassas alanlar yalnız şifreli zarfta (sealed) kabul edilir: düz HTTP'de yerel ağ dinleyicisi okuyamasın.
+    if ["accounts", "copy_ai", "credentials_consent", "ai"].iter().any(|k| !g(b, k).is_null()) {
+        return Err(err(400, "sealed_required", "Hesap bilgileri ve AI kopyası yalnız şifreli zarfla (sealed, QR'daki sır) gönderilebilir"));
+    }
+    let sealed = g(b, "sealed");
+    if !sealed.is_null() && !sealed.is_object() {
+        return Err(bad("sealed nesne olmalı"));
+    }
+    if load(app, &app.db())?.len() >= MAX_DEVICES {
+        return Err(err(409, "too_many_devices", format!("En çok {MAX_DEVICES} cihaz eşleşebilir; önce birini kaldırın")));
+    }
+    let code = gs(b, "code").to_uppercase();
+    let key = take_code(app, &code)?;
+    let inner = if sealed.is_null() { Obj::new() } else {
+        match open(&pair_key(&key, "request"), &code, sealed)? {
+            J::Object(o) => o,
+            _ => return Err(err(400, "bad_sealed", "Şifreli zarf çözülemedi")),
+        }
+    };
+    let accounts = match g(&inner, "accounts") {
         J::Null => Vec::new(),
         J::Array(a) if a.len() <= MAX_ACCOUNTS && a.iter().all(|x| x.is_object()) => a.clone(),
         _ => return Err(bad(format!("accounts en çok {MAX_ACCOUNTS} hesap nesnesi içeren dizi olmalı"))),
     };
     // Kimlik aktarımı yalnız açık onayla.
-    if !accounts.is_empty() && g(b, "credentials_consent") != &J::Bool(true) {
+    if !accounts.is_empty() && g(&inner, "credentials_consent") != &J::Bool(true) {
         return Err(err(400, "consent_required", "Hesap bilgileri yalnız credentials_consent: true ile gönderilebilir"));
     }
-    if load(app, &app.db())?.len() >= MAX_DEVICES {
-        return Err(err(409, "too_many_devices", format!("En çok {MAX_DEVICES} cihaz eşleşebilir; önce birini kaldırın")));
-    }
-    take_code(app, gs(b, "code"))?;
 
     let (mut watched, mut created, mut results) = (Vec::<i64>::new(), Vec::<i64>::new(), Vec::new());
     for a in &accounts {
@@ -209,7 +229,7 @@ async fn pair(app: &Arc<App>, b: &Obj) -> Res<J> {
     }
     let secret = b64url(&random(32));
     let id = hex(&random(8));
-    let ai = if g(b, "copy_ai") == &J::Bool(true) { ai_copy(app)? } else { J::Null };
+    let ai = if g(&inner, "copy_ai") == &J::Bool(true) { ai_copy(app)? } else { J::Null };
     {
         let db = app.db();
         let mut all = load(app, &db)?;
@@ -218,7 +238,34 @@ async fn pair(app: &Arc<App>, b: &Obj) -> Res<J> {
         save(app, &db, &all)?;
     }
     app.log(&format!("telefon eşleşti ({} hesap izleniyor)", watched.len()));
-    Ok(json!({ "device_id": id, "device_secret": secret, "accounts": results, "ai": ai }))
+    if sealed.is_null() {
+        // Elle girilen kodla düz eşleşme: hesap/AI aktarımı yok; cihaz sırrı düz döner (bkz. API.md §18.2 risk notu).
+        return Ok(json!({ "device_id": id, "device_secret": secret, "accounts": results }));
+    }
+    Ok(json!({ "device_id": id, "accounts": results, "sealed": seal(&pair_key(&key, "response"), &code, &json!({ "device_secret": secret, "ai": ai })) }))
+}
+
+// ---- eşleştirme zarfı: HKDF-SHA256(sır, tuz "kumru-pair-v1", bilgi "request"|"response") -> AES-256-GCM, 12 bayt nonce, AAD = kod ----
+/// RFC 5869 HKDF-SHA256, 32 bayt çıktı (tek blok): PRK = HMAC(tuz, IKM); OKM = HMAC(PRK, bilgi || 0x01).
+pub fn pair_key(secret: &[u8], info: &str) -> [u8; 32] {
+    let prk = hmac_sha256(b"kumru-pair-v1", secret);
+    hmac_sha256(&prk, &[info.as_bytes(), &[1u8]].concat()).try_into().expect("32")
+}
+/// {"nonce": b64url(12 bayt), "data": b64url(şifreli metin || 16 bayt etiket)}
+pub fn seal(key: &[u8; 32], aad: &str, plain: &J) -> J {
+    use aes_gcm::aead::{Aead, KeyInit, Payload};
+    let nonce: [u8; 12] = random(12).try_into().expect("12");
+    let data = aes_gcm::Aes256Gcm::new(key.into()).encrypt((&nonce).into(), Payload { msg: plain.to_string().as_bytes(), aad: aad.as_bytes() }).expect("AES-GCM");
+    json!({ "nonce": b64url(&nonce), "data": b64url(&data) })
+}
+pub fn open(key: &[u8; 32], aad: &str, sealed: &J) -> Res<J> {
+    use aes_gcm::aead::{Aead, KeyInit, Payload};
+    let bad_s = || err(400, "bad_sealed", "Şifreli zarf çözülemedi (sır ya da kod uyuşmuyor)");
+    let dec = |k: &str| sealed[k].as_str().and_then(|s| base64::Engine::decode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, s).ok());
+    let nonce: [u8; 12] = dec("nonce").and_then(|n| n.try_into().ok()).ok_or_else(bad_s)?;
+    let data = dec("data").ok_or_else(bad_s)?;
+    let plain = aes_gcm::Aes256Gcm::new(key.into()).decrypt((&nonce).into(), Payload { msg: &data, aad: aad.as_bytes() }).map_err(|_| bad_s())?;
+    serde_json::from_slice(&plain).map_err(|_| bad_s())
 }
 
 /// Sunucudaki AI ayarının telefona kopyası (yalnız istekte copy_ai: true ise). Sahte/yerel olmayan bulut sağlayıcısı yoksa null.

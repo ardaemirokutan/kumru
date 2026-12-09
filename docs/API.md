@@ -792,7 +792,7 @@ curl -s -b cj -H "Origin: $B" -H 'content-type: application/json' -d '{"thread_i
 
 ## 18. Telefon eşleştirme, push bildirimi, AI harcama sınırı (yalnız Rust motoru)
 
-Node motoru bu uçlara `501 not_implemented` döner. Yeni hata kodları: `401 bad_pair_code`, `400 consent_required`, `403 lan_only`,
+Node motoru bu uçlara `501 not_implemented` döner. Yeni hata kodları: `401 bad_pair_code`, `400 consent_required`, `400 sealed_required`, `400 bad_sealed`, `403 lan_only`,
 `409 too_many_devices`, `409 ai_budget_exceeded`. Yeni SSE olayı: `ai_budget` `{"exceeded": true, "limit_usd": 2, "spent_usd": 2.01}`.
 
 Amaç: telefon kapalıyken de yeni **Önemli** posta bildirimi. Ev sunucusu eşleşen hesapları izler (olağan hesap olarak eklenir, IMAP IDLE)
@@ -803,8 +803,9 @@ screener'daki postada gitmez). Cihaz başına dakikada en çok 5 bildirim (fazla
 Cihaz kayıtları (belirteç dahil) diskte şifreli durur; belirteç, cihaz sırrı ve hesap bilgisi hiçbir yanıtta ve günlükte görünmez.
 
 ### 18.1 Arayüz (oturumlu)
-- `POST /api/push/pair-code` → `{"code": "K7MZ2QXA", "expires_at": 1796671690683, "server": "http://192.168.1.20:8094", "qr": "{\"kumru_pair\":1,\"server\":\"...\",\"code\":\"K7MZ2QXA\"}"}`.
-  Kod 8 harf, **5 dakika**, tek kullanımlık; yeni kod öncekini geçersiz kılar; 5 hatalı denemede silinir. `server` isteğin geldiği adrestir:
+- `POST /api/push/pair-code` → `{"code": "K7MZ2QXA", "expires_at": 1796671690683, "server": "http://192.168.1.20:8094", "qr": "{\"kumru_pair\":1,\"server\":\"...\",\"code\":\"K7MZ2QXA\",\"key\":\"<43 karakter base64url>\"}"}`.
+  Kod 8 harf, **5 dakika**, tek kullanımlık; yeni kod öncekini geçersiz kılar; 5 hatalı denemede silinir. `key` 32 baytlık rastgele
+  eşleştirme sırrıdır (base64url, dolgusuz); **yalnız QR'da** bulunur (arayüz onu metin olarak göstermez), kodla birlikte tek kullanımdan sonra silinir. `server` isteğin geldiği adrestir:
   arayüz yerel ağ adresiyle açılmış olmalı (tünel/alan adı adresi telefondan eşleştirme için kullanılamaz). Arayüz `qr` metnini QR olarak gösterir.
 - `GET /api/push/devices` → `{"devices": [{"id": "9f2c...", "name": "iPhone", "accounts": [1, 3], "privacy": "sender_subject", "active": true, "created_at": 1796671690683}]}`
 - `DELETE /api/push/devices/:id` → `{"ok": true}`. Eşleştirmeyle eklenmiş ve başka cihazın izlemediği hesaplar (yerel postalarıyla) silinir.
@@ -812,17 +813,31 @@ Cihaz kayıtları (belirteç dahil) diskte şifreli durur; belirteç, cihaz sır
 ### 18.2 Telefon (`/api/pair`, çerez ve Origin istemez)
 Yalnız yerel ağdan: kaynak adres özel/bağlantı-yerel/loopback olmalı ve istek vekil başlığı (`X-Forwarded-*`, `Forwarded`, `CF-*`)
 taşımamalı; aksi `403 lan_only`. Gövde en çok 256 KB.
-- `POST /api/pair`:
+- `POST /api/pair`. Bağlantı düz HTTP olduğundan hassas alanlar **şifreli zarfta** (`sealed`) gider; düz gövdede `accounts`, `copy_ai`,
+  `credentials_consent` ya da `ai` varsa `400 sealed_required`.
   ```json
   {"code": "K7MZ2QXA", "expo_token": "ExponentPushToken[xxxx]", "name": "iPhone", "privacy": "sender_subject",
-   "credentials_consent": true, "accounts": [<POST /api/accounts gövdesi>, ...], "copy_ai": false}
+   "sealed": {"nonce": "<12 bayt base64url>", "data": "<şifreli metin + 16 bayt etiket, base64url>"}}
   ```
+  Zarfın düz metni (UTF-8 JSON): `{"credentials_consent": true, "accounts": [<POST /api/accounts gövdesi>, ...], "copy_ai": true}`.
+  **Zarf biçimi (telefon bunu uygular):**
+  - Anahtar: `K = HKDF-SHA256(IKM = QR'daki key'in 32 baytı, salt = "kumru-pair-v1", info = "request" | "response", L = 32)` (RFC 5869).
+    İstek `info = "request"`, yanıt `info = "response"` ile türetilen anahtarı kullanır.
+  - Şifre: AES-256-GCM, her zarfta yeni rastgele 12 baytlık nonce, 16 bayt etiket şifreli metnin sonuna eklenir.
+    Ek doğrulanmış veri (AAD): kodun BÜYÜK harfli ASCII hâli (ör. `K7MZ2QXA`).
+  - Kodlama: `nonce` ve `data` base64url, dolgusuz. Rust motorunda hazır işlevler: `kumru_core::push::{pair_key, seal, open}`.
+  - Zarf çözülemezse (yanlış sır, kod ya da bozuk veri) `400 bad_sealed`; kod bu noktada tüketilmiştir, yeni kod gerekir.
+
   `privacy`: `sender_subject` (varsayılan; başlık gönderen adı, gövde konu) ya da `minimal` (başlık "Kumru", gövde "Yeni önemli posta").
-  `accounts` (en çok 10) yalnız `credentials_consent: true` ile gönderilebilir (`400 consent_required`); her biri sunucuda sınanıp eklenir,
+  `accounts` (en çok 10) yalnız zarfta ve `credentials_consent: true` ile (`400 consent_required`); her biri sunucuda sınanıp eklenir,
   aynı adres zaten ekliyse ona bağlanır. Şimdilik yalnız şifreli (uygulama şifresi) hesaplar; OAuth hesapları aktarılamaz.
-  `copy_ai: true` ise sunucudaki AI ayarı (anahtar dahil) yanıtta döner, telefon kendi `PATCH /api/settings` ile kaydeder.
-  Yanıt: `{"device_id": "9f2c...", "device_secret": "<sakla>", "accounts": [{"ok": true, "account_id": 3, "created": true}, {"ok": false, "error": {"code": "connection_failed", "message": "..."}}], "ai": null | {"provider", "model", "base_url", "api_key"}}`
-  (`accounts` istekteki sırayla). Gövde geçersizse kod harcanmaz. Hatalar: `401 bad_pair_code`, `429 too_many_attempts`, `409 too_many_devices` (en çok 10).
+  `copy_ai: true` ise sunucudaki AI ayarı (anahtar dahil) yanıt zarfında döner, telefon kendi `PATCH /api/settings` ile kaydeder.
+  Yanıt (zarflı istek): `{"device_id": "9f2c...", "accounts": [{"ok": true, "account_id": 3, "created": true}, {"ok": false, "error": {"code": "connection_failed", "message": "..."}}], "sealed": {"nonce", "data"}}`;
+  yanıt zarfının düz metni `{"device_secret": "<sakla>", "ai": null | {"provider", "model", "base_url", "api_key"}}` (`accounts` istekteki sırayla).
+  **Elle girilen kod (QR yok, sır yok):** yalnız düz eşleşme (hesap ve AI aktarımı kapalı); yanıt `{"device_id", "device_secret", "accounts": []}`
+  düz döner. Risk: aynı ağdaki dinleyici bu cihaz sırrını görebilir (bildirim gizlilik ayarını değiştirebilir ya da eşleşmeyi kaldırabilir);
+  sunucuda hesap ya da AI anahtarı açığa çıkmaz. Böyle eşleşen cihaz hesap izlemez (hesap aktarımı zarf ister).
+  Gövde geçersizse kod harcanmaz. Hatalar: `401 bad_pair_code`, `429 too_many_attempts`, `409 too_many_devices` (en çok 10).
 - `PATCH /api/pair` (`Authorization: Bearer <device_secret>`): `{"privacy": "minimal"}` ve/veya `{"expo_token": "..."}` → `{"ok": true, "device": {...}}`.
 - `DELETE /api/pair` (aynı başlık) → `{"ok": true}`: eşleşme kaldırılır (bkz. 18.1 DELETE).
 
