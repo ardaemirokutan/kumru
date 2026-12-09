@@ -1,0 +1,14 @@
+# Temiz açılış: demo motoru yeni tohumla başlar, gelen kutusu görünene kadar bekler.
+appId: dev.ardaemiro.kumru
+---
+- launchApp:
+    clearState: true
+    permissions:
+      all: allow
+- tapOn:
+    text: "İzin Ver"
+    optional: true
+- extendedWaitUntil:
+    visible: "Gelen Kutusu"
+    timeout: 90000
+- waitForAnimationToEnd
