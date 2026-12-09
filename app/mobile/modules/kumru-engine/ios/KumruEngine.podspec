@@ -1,4 +1,6 @@
 # Gömülü Rust motoru. libkumru_ffi.a, kumru.h ve rust-libs.txt derlemeden önce scripts/motor.sh ile üretilir (depoya girmez).
+# Kitaplık yoksa CocoaPods sessizce bağlamadan geçer (EAS 40878d20: "Undefined symbols _kumru_start"): baştan dur.
+raise 'KumruEngine: libkumru_ffi.a yok; önce scripts/motor.sh ios|ios-sim' unless File.exist?(File.join(__dir__, 'libkumru_ffi.a'))
 rust_libs = File.read(File.join(__dir__, 'rust-libs.txt')).split rescue []
 frameworks = rust_libs.each_cons(2).select { |a, _| a == '-framework' }.map(&:last)
 libraries = rust_libs.select { |a| a.start_with?('-l') }.map { |a| a[2..] }

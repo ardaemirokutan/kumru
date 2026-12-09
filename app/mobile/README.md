@@ -17,7 +17,8 @@ kaydedilince değişmez: ad kesinleşmeden App Store Connect / Developer hesabı
   - iOS: `libkumru_ffi.a` + `kumru.h` + `rust-libs.txt` -> `modules/kumru-engine/ios/` (podspec bunları bağlar).
   - Android: arm64-v8a + x86_64 için `android/rust/<abi>/` -> CMake JNI köprüsü (`kumru_jni.c`) ile `libkumru_engine.so`.
   - Bağlama kitaplıkları rustc'nin `native-static-libs` notundan okunur (tahmin edilmez).
-- EAS'ta `eas-build-post-install` kancası `motor.sh`'i çalıştırır: Rust yoksa rustup kurar; iOS'ta `MOTOR_IOS`
+- EAS'ta kanca `motor.sh`'i çalıştırır (iOS `eas-build-pre-install`: pod install post-install'dan önce koşar;
+  Android `eas-build-post-install`): Rust yoksa rustup kurar; iOS'ta `MOTOR_IOS`
   (eas.json: `ios` cihaz, `ios-sim` simülatör), Android'de NDK `ANDROID_NDK_HOME` ya da `ANDROID_HOME/ndk`.
 - Veri: iOS `Application Support/motor/veri`, Android `filesDir/motor/veri`. Motor açılışta `web/index.html` istediği için
   yanına boş bir sayfa yazılır (yerel arayüz web dosyası kullanmaz).

@@ -1,6 +1,7 @@
 #!/bin/bash
 # Rust motorunu (ios/kumru-ffi -> core/kumru-core) yerel modül için statik kitaplık olarak derler.
-# EAS'ta derlemeden önce kendiliğinden çalışır (package.json: eas-build-pre-install). Elle: scripts/motor.sh ios|ios-sim|android
+# EAS kancaları (package.json): iOS eas-build-pre-install (pod install post-install kancasından önce koşar ve .a o anda
+# var olmalı; EAS 40878d20), Android eas-build-post-install (NDK sürümü node_modules/react-native'den okunur). Elle: scripts/motor.sh ios|ios-sim|android
 #   ios      -> aarch64-apple-ios          (cihaz)          çıktı: modules/kumru-engine/ios/
 #   ios-sim  -> aarch64-apple-ios-sim + x86_64-apple-ios (simülatör, lipo ile tek .a)
 #   android  -> aarch64-linux-android + x86_64-linux-android  çıktı: modules/kumru-engine/android/rust/<abi>/
