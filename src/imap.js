@@ -3,9 +3,12 @@ import { ImapFlow } from 'imapflow';
 import nodemailer from 'nodemailer';
 import net from 'node:net';
 import { decrypt } from './secret.js';
-import { ingest, deleteMessages, STALE_COPIES } from './store.js';
+import { prepareIngest, deleteMessages, STALE_COPIES } from './store.js';
 import { tx } from './db.js';
 import { onNewInboxMessage } from './mail.js';
+
+// Tek FETCH komutundaki posta sayısı (her parti 2 gidiş-dönüş; büyük ekler tembel). Rust: kumru_mail::FETCH_CHUNK.
+const FETCH_CHUNK = 100;
 
 const ROLE_BY_FLAG = { '\\Inbox': 'inbox', '\\Sent': 'sent', '\\Drafts': 'drafts', '\\Trash': 'trash', '\\Junk': 'spam', '\\Archive': 'archive', '\\All': 'archive' };
 const ROLE_BY_NAME = [
@@ -380,8 +383,8 @@ export class ImapBackend {
   async fetchInto(c, folder, uids, gmail, arrived = []) {
     const { app } = this;
     const threshold = app.settings.get().attachment_lazy_bytes;
-    for (let i = 0; i < uids.length; i += 20) {
-      const metas = await c.fetchAll(uids.slice(i, i + 20).join(','), { uid: true, flags: true, size: true, bodyStructure: true, ...(gmail ? { threadId: true } : {}) }, { uid: true });
+    for (let i = 0; i < uids.length; i += FETCH_CHUNK) {
+      const metas = await c.fetchAll(uids.slice(i, i + FETCH_CHUNK).join(','), { uid: true, flags: true, size: true, bodyStructure: true, ...(gmail ? { threadId: true } : {}) }, { uid: true });
       const full = [], lazy = [];
       for (const m of metas) {
         const skip = (m.size || 0) > threshold ? lazyParts(m.bodyStructure, threshold) : [];
@@ -400,14 +403,20 @@ export class ImapBackend {
           sources.set(x.m.uid, (await c.fetchOne(String(x.m.uid), { uid: true, source: true }, { uid: true }))?.source);
         }
       }
+      const writes = [];
       for (const { m, lazy: isLazy } of [...full, ...lazy].sort((a, b) => a.m.uid - b.m.uid)) {
         const raw = sources.get(m.uid);
         if (!raw) continue;
-        const before = app.db.prepare('SELECT MAX(id) n FROM messages').get().n || 0;
-        const id = await ingest(app, { accountId: this.accountId, folderId: folder.id, uid: m.uid, raw, flags: m.flags || new Set(), gmThrid: m.threadId ? String(m.threadId) : null,
-          gmMsgid: gmail && m.emailId ? String(m.emailId) : null, lazy: !!isLazy });
-        if (id > before && folder.role === 'inbox') arrived.push(id);
+        writes.push(await prepareIngest(app, { accountId: this.accountId, folderId: folder.id, uid: m.uid, raw, flags: m.flags || new Set(), gmThrid: m.threadId ? String(m.threadId) : null,
+          gmMsgid: gmail && m.emailId ? String(m.emailId) : null, lazy: !!isLazy }));
       }
+      // Parti tek işlemde yazılır (posta başına commit yerine); yarıda hata olursa parti geri alınır, varışa yalnız commit'lenen girer.
+      const added = tx(app.db, () => writes.map((write) => {
+        const before = app.db.prepare('SELECT MAX(id) n FROM messages').get().n || 0;
+        const id = write();
+        return id > before ? id : null;
+      })).filter(Boolean);
+      if (folder.role === 'inbox') arrived.push(...added);
     }
     return uids.length > 0;
   }

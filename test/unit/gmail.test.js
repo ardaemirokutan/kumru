@@ -329,3 +329,18 @@ test('eylem yanıtında affected postaları sayar (aynı postanın etiket kopyal
   assert.equal(r.affected, 1);
   await app.close();
 });
+
+test('Eşitleme partisi tek işlemdir: ortada yazım hatası partiyi geri alır, sonraki eşitleme kaldığı yerden tamamlar', async () => {
+  const server = new FakeImapServer({ gmail: false, boxes: [{ path: 'INBOX', name: 'INBOX', label: 'INBOX' }] });
+  const { app, sync } = await setup(server);
+  for (const n of [1, 2, 3, 4, 5]) await server.deliver({ subject: `Posta ${n}`, text: `metin ${n}` });
+  app.db.exec("CREATE TEMP TRIGGER boz BEFORE INSERT ON messages WHEN NEW.subject = 'Posta 3' BEGIN SELECT RAISE(ABORT, 'test'); END;");
+  const counts = () => [app.db.prepare('SELECT COUNT(*) n FROM messages').get().n, app.db.prepare('SELECT COUNT(*) n FROM messages_fts').get().n];
+  await assert.rejects(sync());
+  assert.deepEqual(counts(), [0, 0], 'Posta 1 ve 2 de geri alındı (yarım parti yok)');
+  app.db.exec('DROP TRIGGER temp.boz');
+  await sync();
+  assert.deepEqual(counts(), [5, 5]);
+  assert.equal(app.db.prepare("SELECT COUNT(*) n FROM messages_fts WHERE messages_fts MATCH 'metin'").get().n, 5);
+  await app.close();
+});

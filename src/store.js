@@ -66,7 +66,12 @@ export function userRules(db) {
 }
 
 /** Parses and stores one message. Returns the new message id (or existing id if already stored). */
-export async function ingest(app, { accountId, folderId, uid = null, raw, flags = new Set(), gmThrid = null, gmMsgid = null, lazy = false }) {
+export async function ingest(app, args) {
+  return (await prepareIngest(app, args))();
+}
+
+/** Ayrıştırma ve sınıflandırma (eşzamansız); dönen işlev yazımı yapar. Eşitleme bir partinin yazımlarını tek işlemde toplar. */
+export async function prepareIngest(app, { accountId, folderId, uid = null, raw, flags = new Set(), gmThrid = null, gmMsgid = null, lazy = false }) {
   const db = app.db;
   const parsed = await simpleParser(raw, { skipImageLinks: true, skipTextToHtml: true, skipTextLinks: true, skipHtmlToText: true });
   const h = rawHeaders(parsed);
@@ -96,7 +101,7 @@ export async function ingest(app, { accountId, folderId, uid = null, raw, flags 
   const rule = userRules(db).find((r) => r.category && ruleMatches(r, { from_email: from.email, subject: parsed.subject, text, to: [...to, ...cc] }));
   if (rule) { cls.category = rule.category; cls.source = 'user_rule'; if (cls.category !== 'important') cls.needs_reply = 0; }
 
-  return tx(db, () => {
+  return () => tx(db, () => {
     if (uid != null) {
       const ex = db.prepare('SELECT id FROM messages WHERE folder_id = ? AND uid = ?').get(folderId, uid);
       if (ex) return ex.id;

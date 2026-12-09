@@ -169,25 +169,51 @@ async fn parti_hatasinda_onceki_partilerin_varis_islemleri_calisir() {
     let app = plain_app();
     let id = add_account(&app, srv.port, "password", "custom");
     let b = backend(&app, id);
+    const K: u32 = kumru_mail::FETCH_CHUNK as u32; // parti boyu
     b.sync_all(&app).await.unwrap(); // ilk eşitleme: kurallar çalışmaz (canlı değil)
     exec(&app.db(), "INSERT INTO rules (description, rule, created_at, position) VALUES ('oku', ?, 0, 1)", [json!({ "match": { "from_domain": "example.net" }, "actions": { "mark_read": true } }).to_string()]).unwrap();
     {
         let mut st = m.lock().unwrap();
-        st.boxes[0].2.extend((2..=26).map(|uid| Msg { uid, gm: None, seen: false }));
-        st.fail_uid = Some(22); // ikinci parti (22..26) başarısız
+        st.boxes[0].2.extend((2..=K + 6).map(|uid| Msg { uid, gm: None, seen: false }));
+        st.fail_uid = Some(K + 2); // ikinci parti (K+2..K+6) başarısız
     }
     let r = b.sync_all(&app).await;
     assert!(r.is_err(), "{:?} {:#?} {:?}", r.map(|_| ()).err().map(|e| e.code), srv.commands(), seen_of(&app));
     let s = seen_of(&app);
-    assert_eq!(s.len(), 21, "ilk parti (2..21) yerelde");
+    assert_eq!(s.len(), K as usize + 1, "ilk parti (2..K+1) yerelde");
     assert!(s[1..].iter().all(|(_, seen)| *seen == 1), "kural ilk partiye uygulanmalı: {s:?}");
     assert!(srv.commands().iter().any(|c| c.starts_with("UID STORE") && c.contains("\\Seen")), "okundu sunucuya da yazılır");
     // Yeniden deneme: kalanlar gelir, kural onlara da uygulanır.
     m.lock().unwrap().fail_uid = None;
     b.sync_all(&app).await.unwrap();
     let s = seen_of(&app);
-    assert_eq!(s.len(), 26);
+    assert_eq!(s.len(), K as usize + 6);
     assert!(s[1..].iter().all(|(_, seen)| *seen == 1), "{s:?}");
+}
+
+// Eşitleme partisi tek SQLite işlemine yazılır: partinin ortasında yazım hatası olursa parti bütünüyle geri alınır (yarım parti,
+// FTS'siz posta kalmaz), hata giderilince sonraki eşitleme kaldığı yerden tamamlar.
+#[tokio::test]
+async fn parti_ortasinda_yazim_hatasi_partiyi_geri_alir() {
+    let m = mbox(vec![("INBOX", "\\HasNoChildren", vec![1])]);
+    let srv = server(m.clone()).await;
+    let app = plain_app();
+    let id = add_account(&app, srv.port, "password", "custom");
+    let b = backend(&app, id);
+    b.sync_all(&app).await.unwrap();
+    m.lock().unwrap().boxes[0].2.extend((2..=6).map(|uid| Msg { uid, gm: None, seen: false }));
+    app.db().execute_batch("CREATE TEMP TRIGGER boz BEFORE INSERT ON messages WHEN NEW.subject = 'Posta 4' BEGIN SELECT RAISE(ABORT, 'test'); END;").unwrap();
+    let counts = |app: &App| {
+        let db = app.db();
+        (kumru_core::db::int(&db, "SELECT COUNT(*) n FROM messages", []).unwrap(), kumru_core::db::int(&db, "SELECT COUNT(*) n FROM messages_fts", []).unwrap())
+    };
+    assert!(b.sync_all(&app).await.is_err());
+    assert_eq!(counts(&app), (1, 1), "Posta 2 ve 3 de geri alındı: {:?}", seen_of(&app));
+    app.db().execute_batch("DROP TRIGGER temp.boz").unwrap();
+    b.sync_all(&app).await.unwrap();
+    assert_eq!(counts(&app), (6, 6));
+    let hit = kumru_core::db::int(&app.db(), "SELECT COUNT(*) n FROM messages_fts WHERE messages_fts MATCH 'metin'", []).unwrap();
+    assert_eq!(hit, 6, "FTS dizini her postayı buluyor");
 }
 
 fn count(srv: &Fake, prefix: &str) -> usize {
