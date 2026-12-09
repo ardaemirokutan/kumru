@@ -12,7 +12,7 @@ export const DEFAULTS = {
   sync_limit: 500,
   attachment_lazy_bytes: 1048576, // bundan büyük ekler ilk eşitlemede indirilmez (0 = hepsi hemen indirilir)
   notify: true, // yeni "Önemli" posta bildirimi (arayüz ayrıca tarayıcı izni ister)
-  ai_provider: null, // null | anthropic | openai | ollama | mock
+  ai_provider: null, // null | anthropic | openai | openrouter | ollama | mock
   ai_model: '',
   ai_base_url: '',
   ai_mask: true,
@@ -25,7 +25,7 @@ export const DEFAULTS = {
   avatar_logos_notice: false,
   ai_features: { summary: true, draft: true, classify: false, ask: true, rules: true, today: true, rewrite: true, translate: true },
 };
-const ENUMS = { language: ['auto', 'tr', 'en'], theme: ['auto', 'light', 'dark'], ai_provider: [null, 'anthropic', 'openai', 'ollama', 'mock'] };
+const ENUMS = { language: ['auto', 'tr', 'en'], theme: ['auto', 'light', 'dark'], ai_provider: [null, 'anthropic', 'openai', 'openrouter', 'ollama', 'mock'] };
 
 export function createSettings(db, key) {
   const read = (k) => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value;

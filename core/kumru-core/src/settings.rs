@@ -65,7 +65,7 @@ pub fn patch(app: &App, db: &Connection, body: &Obj) -> Res<J> {
         let enums: Option<Vec<J>> = match k.as_str() {
             "language" => Some(vec![json!("auto"), json!("tr"), json!("en")]),
             "theme" => Some(vec![json!("auto"), json!("light"), json!("dark")]),
-            "ai_provider" => Some(vec![J::Null, json!("anthropic"), json!("openai"), json!("ollama"), json!("mock")]),
+            "ai_provider" => Some(vec![J::Null, json!("anthropic"), json!("openai"), json!("openrouter"), json!("ollama"), json!("mock")]),
             _ => None,
         };
         if let Some(e) = enums {

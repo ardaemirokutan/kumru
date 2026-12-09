@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makeApp } from './helpers.js';
-import { summarize, draftReply, classifyMessages, ask, ruleFromText, dataBlock, plain, parseJson, validate } from '../../src/ai/index.js';
+import { openrouterExchange, modelList, summarize, draftReply, classifyMessages, ask, ruleFromText, dataBlock, plain, parseJson, validate } from '../../src/ai/index.js';
 import { makeProvider } from '../../src/ai/providers.js';
 
 // Sahte sağlayıcı: isteği kaydeder, verilen yanıtı döndürür.
@@ -198,4 +198,61 @@ test('OpenAI uyumlu ve Ollama istekleri', async () => {
   assert.deepEqual(calls[1].body, { model: 'llama3.2', stream: false, format: schema, messages: [{ role: 'system', content: 'S' }, { role: 'user', content: 'U' }] });
   assert.deepEqual(await ol.test(), { ok: true });
   await assert.rejects(makeProvider({ provider: 'ollama', model: 'yok' }, fetchFn).test(), { code: 'ai_model_not_found' });
+});
+
+test('OpenRouter: sabit adres, Bearer, /key ile sınama, anahtarsız kurulmaz', async () => {
+  const calls = [];
+  const fetchFn = async (url, init) => { calls.push({ url: String(url), headers: init.headers, body: init.body && JSON.parse(init.body) }); return new Response(String(url).endsWith('/key') ? '{"data":{}}' : '{"choices":[{"message":{"content":"or yanıt"}}]}'); };
+  const p = makeProvider({ provider: 'openrouter', api_key: 'sk-or-v1-x', model: 'acme/m1', base_url: 'https://kotu.example.com' }, fetchFn);
+  assert.equal(await p.complete({ system: 'S', user: 'U' }), 'or yanıt');
+  assert.equal(calls[0].url, 'https://openrouter.ai/api/v1/chat/completions'); // base_url yok sayılır
+  assert.equal(calls[0].headers.authorization, 'Bearer sk-or-v1-x');
+  assert.equal(calls[0].body.model, 'acme/m1');
+  assert.deepEqual(await p.test(), { ok: true });
+  assert.equal(calls[1].url, 'https://openrouter.ai/api/v1/key');
+  assert.throws(() => makeProvider({ provider: 'openrouter', model: 'm' }), { code: 'ai_config' });
+  assert.throws(() => makeProvider({ provider: 'openrouter', api_key: 'k' }), { code: 'ai_config' });
+});
+
+test('OpenRouter PKCE değişimi: anahtar şifreli kaydolur, yanıtta dönmez', async () => {
+  const calls = [];
+  const fetchFn = async (url, init) => { calls.push({ url: String(url), body: JSON.parse(init.body) }); return new Response(JSON.stringify(calls.length === 1 ? { key: 'sk-or-v1-gizli' } : { error: { message: 'Invalid code or code_verifier' } }), { status: calls.length === 1 ? 200 : 403 }); };
+  const { app } = await makeApp({ fetch: fetchFn });
+  const out = await openrouterExchange(app, { code: 'abc', code_verifier: 'v'.repeat(50) });
+  assert.deepEqual(out, { ok: true, provider: 'openrouter' });
+  assert.deepEqual(calls[0], { url: 'https://openrouter.ai/api/v1/auth/keys', body: { code: 'abc', code_verifier: 'v'.repeat(50), code_challenge_method: 'S256' } });
+  assert.equal(app.settings.aiKey(), 'sk-or-v1-gizli');
+  const pub = app.settings.public();
+  assert.deepEqual([pub.ai_provider, pub.ai_has_key], ['openrouter', true]);
+  assert.ok(!JSON.stringify(pub).includes('gizli'));
+  await assert.rejects(openrouterExchange(app, { code: 'x', code_verifier: 'y' }), { code: 'ai_auth' });
+  await assert.rejects(openrouterExchange(app, { code: 'x' }), { code: 'bad_request' });
+  assert.equal(app.settings.aiKey(), 'sk-or-v1-gizli'); // hata kayıtlı anahtarı bozmaz
+});
+
+test('model listesi: openrouter 1 saat önbellekli; anahtarsız sağlayıcılar boş + manual', async () => {
+  const urls = [];
+  const fetchFn = async (url, init) => {
+    urls.push([String(url), init.headers]);
+    if (String(url).includes('openrouter')) return new Response(JSON.stringify({ data: [{ id: 'acme/m1', name: 'Acme M1', context_length: 8000, pricing: { prompt: '0.000001', completion: '0.000002' } }, { id: 'auto', name: 'Auto', pricing: { prompt: '-1', completion: '-1' } }] }));
+    if (String(url).includes('anthropic')) return new Response('{"data":[{"id":"claude-x","display_name":"Claude X"}]}');
+    return new Response('{"data":[{"id":"gpt-x"}]}');
+  };
+  const { app } = await makeApp({ fetch: fetchFn });
+  const or = await modelList(app, 'openrouter');
+  assert.deepEqual(or.models, [{ id: 'acme/m1', name: 'Acme M1', context: 8000, price_in: 1, price_out: 2 }, { id: 'auto', name: 'Auto', context: null, price_in: null, price_out: null }]);
+  assert.equal(or.manual, false);
+  await modelList(app, 'openrouter');
+  assert.equal(urls.length, 1); // önbellek
+  assert.deepEqual(await modelList(app, 'anthropic'), { provider: 'anthropic', models: [], manual: true, recommended: [] }); // anahtar yok
+  assert.equal((await modelList(app, 'gemini')).manual, true);
+  await assert.rejects(modelList(app, 'x'), { code: 'bad_request' });
+  app.settings.patch({ ai_provider: 'anthropic', ai_api_key: 'sk-ant-k' });
+  const an = await modelList(app, 'anthropic');
+  assert.deepEqual(an.models, [{ id: 'claude-x', name: 'Claude X' }]);
+  assert.equal(urls.at(-1)[1]['x-api-key'], 'sk-ant-k');
+  assert.equal((await modelList(app, 'openai')).manual, true); // anthropic anahtarı OpenAI'a gitmez
+  app.settings.patch({ ai_provider: 'openai', ai_base_url: 'https://llm.example.com/v1', ai_api_key: 'sk-o' });
+  assert.equal((await modelList(app, 'openai')).models[0].id, 'gpt-x');
+  assert.equal(urls.at(-1)[0], 'https://llm.example.com/v1/models');
 });

@@ -255,3 +255,76 @@ async fn ceviri_geri_acilabilir_maske() {
     assert_eq!(out["text"], "Code: 482913");
     assert!(!calls.lock().unwrap()[0].body.to_string().contains("482913"));
 }
+
+#[tokio::test]
+async fn openrouter_istek_butce_ve_sinama() {
+    let (app, calls) = app_with(
+        reply(|c| Some((200, if c.url.ends_with("/key") { r#"{"data":{}}"#.into() } else { json!({ "choices": [{ "message": { "content": "or yanıt" } }], "usage": { "prompt_tokens": 10, "completion_tokens": 5, "cost": 0.0042 } }).to_string() }))),
+        json!({ "ai_provider": "openrouter", "ai_base_url": "https://kotu.example.com", "ai_model": "acme/m1", "ai_api_key": "sk-or-v1-x" }),
+    );
+    let id = gi(&row(&app.db(), "SELECT id FROM messages WHERE text LIKE 'Doğrulama kodunuz: 482913%'", []).unwrap().unwrap(), "id");
+    assert_eq!(ai::draft_reply(&app, &obj(json!({ "message_id": id, "instruction": "teşekkür et" }))).await.unwrap()["text"], "or yanıt");
+    let c = calls.lock().unwrap()[0].clone();
+    assert_eq!(c.url, "https://openrouter.ai/api/v1/chat/completions"); // ai_base_url yok sayılır
+    assert_eq!((c.header("authorization"), c.body["model"].as_str()), (Some("Bearer sk-or-v1-x"), Some("acme/m1")));
+    let b = kumru_core::budget::status(&app, &app.db()).unwrap();
+    assert_eq!((b["spent_usd"].as_f64(), b["estimated"].as_bool()), (Some(0.0042), Some(false)), "usage.cost kesin harcama");
+    assert_eq!(ai::test(&app, &Obj::new()).await.unwrap(), json!({ "ok": true }));
+    assert_eq!(calls.lock().unwrap().last().unwrap().url, "https://openrouter.ai/api/v1/key");
+    // usage.cost yoksa yukarı yuvarlanan tahmin; sınır aşılınca istek atılmaz.
+    let (app, calls) = app_with(reply(|_| Some((200, r#"{"choices":[{"message":{"content":"x"}}]}"#.into()))), json!({ "ai_provider": "openrouter", "ai_model": "m", "ai_api_key": "k" }));
+    kumru_core::budget::set_limit(&app, &app.db(), &obj(json!({ "limit_usd": 0.0 }))).unwrap();
+    let e = ai::draft_reply(&app, &obj(json!({ "message_id": id, "instruction": "a" }))).await.unwrap_err();
+    assert_eq!((e.status, e.code.as_str(), calls.lock().unwrap().len()), (409, "ai_budget_exceeded", 0));
+    kumru_core::budget::set_limit(&app, &app.db(), &obj(json!({ "limit_usd": 5.0 }))).unwrap();
+    ai::draft_reply(&app, &obj(json!({ "message_id": id, "instruction": "a" }))).await.unwrap();
+    assert_eq!(kumru_core::budget::status(&app, &app.db()).unwrap()["estimated"], true);
+    // Model/anahtar eksikse kurulmaz.
+    let (app, _) = app_with(reply(|_| None), json!({ "ai_provider": "openrouter", "ai_model": "m" }));
+    assert_eq!(ai::test(&app, &Obj::new()).await.unwrap()["error"]["code"], "ai_config");
+}
+
+#[tokio::test]
+async fn openrouter_pkce_degisimi_anahtari_dondurmez() {
+    let (app, calls) = app_with(
+        reply(|c| if c.body["code"] == "iyi" { Some((200, r#"{"key":"sk-or-v1-gizli"}"#.into())) } else { Some((403, r#"{"error":{"message":"Invalid code or code_verifier"}}"#.into())) }),
+        json!({}),
+    );
+    let out = ai::openrouter_exchange(&app, &obj(json!({ "code": "iyi", "code_verifier": "v".repeat(50) }))).await.unwrap();
+    assert_eq!(out, json!({ "ok": true, "provider": "openrouter" }));
+    let c = calls.lock().unwrap()[0].clone();
+    assert_eq!((c.method.as_str(), c.url.as_str()), ("POST", "https://openrouter.ai/api/v1/auth/keys"));
+    assert_eq!(c.body, json!({ "code": "iyi", "code_verifier": "v".repeat(50), "code_challenge_method": "S256" }));
+    let st = kumru_core::settings::get(&app, &app.db()).unwrap();
+    assert_eq!(st["ai_provider"], "openrouter");
+    assert_eq!(kumru_core::settings::ai_key(&app, &app.db()).unwrap().as_deref(), Some("sk-or-v1-gizli"));
+    assert!(!kumru_core::settings::public(&app, &app.db()).unwrap().to_string().contains("gizli"));
+    assert_eq!(ai::openrouter_exchange(&app, &obj(json!({ "code": "kotu", "code_verifier": "y" }))).await.unwrap_err().code, "ai_auth");
+    assert_eq!(ai::openrouter_exchange(&app, &obj(json!({ "code": "x" }))).await.unwrap_err().status, 400);
+    assert_eq!(kumru_core::settings::ai_key(&app, &app.db()).unwrap().as_deref(), Some("sk-or-v1-gizli"), "hata kayıtlı anahtarı bozmaz");
+}
+
+#[tokio::test]
+async fn model_listesi() {
+    let (app, calls) = app_with(
+        reply(|c| Some((200, if c.url.contains("openrouter") {
+            r#"{"data":[{"id":"acme/m1","name":"Acme M1","context_length":8000,"pricing":{"prompt":"0.000001","completion":"0.000002"}},{"id":"auto","pricing":{"prompt":"-1","completion":"-1"}}]}"#
+        } else if c.url.contains("anthropic") { r#"{"data":[{"id":"claude-x","display_name":"Claude X"}]}"# } else { r#"{"data":[{"id":"gpt-x"}]}"# }.into()))),
+        json!({}),
+    );
+    let or = ai::models(&app, "openrouter").await.unwrap();
+    assert_eq!(or["models"], json!([{ "id": "acme/m1", "name": "Acme M1", "context": 8000, "price_in": 1.0, "price_out": 2.0 }, { "id": "auto", "name": "auto", "context": null, "price_in": null, "price_out": null }]));
+    assert_eq!(or["manual"], false);
+    ai::models(&app, "openrouter").await.unwrap();
+    assert_eq!(calls.lock().unwrap().len(), 1, "1 saat önbellek");
+    assert_eq!(ai::models(&app, "anthropic").await.unwrap(), json!({ "provider": "anthropic", "models": [], "manual": true, "recommended": [] }));
+    assert_eq!(ai::models(&app, "gemini").await.unwrap()["manual"], true);
+    assert_eq!(ai::models(&app, "x").await.unwrap_err().status, 400);
+    kumru_core::settings::patch(&app, &app.db(), &obj(json!({ "ai_provider": "anthropic", "ai_api_key": "sk-ant-k" }))).unwrap();
+    assert_eq!(ai::models(&app, "anthropic").await.unwrap()["models"], json!([{ "id": "claude-x", "name": "Claude X" }]));
+    assert_eq!(calls.lock().unwrap().last().unwrap().header("x-api-key"), Some("sk-ant-k"));
+    assert_eq!(ai::models(&app, "openai").await.unwrap()["manual"], true, "anthropic anahtarı OpenAI'a gitmez");
+    kumru_core::settings::patch(&app, &app.db(), &obj(json!({ "ai_provider": "openai", "ai_base_url": "https://llm.example.com/v1", "ai_api_key": "sk-o" }))).unwrap();
+    assert_eq!(ai::models(&app, "openai").await.unwrap()["models"][0]["id"], "gpt-x");
+    assert_eq!(calls.lock().unwrap().last().unwrap().url, "https://llm.example.com/v1/models");
+}

@@ -47,7 +47,7 @@ const TABLE: &[(&str, &str)] = &[
     ("GET", "/api/searches"), ("POST", "/api/searches"), ("PATCH", "/api/searches/:id"), ("DELETE", "/api/searches/:id"),
     ("GET", "/api/ai/status"), ("POST", "/api/ai/test"), ("POST", "/api/ai/summary"), ("POST", "/api/ai/draft"), ("POST", "/api/ai/classify"), ("POST", "/api/ai/ask"),
     ("POST", "/api/ai/today"), ("POST", "/api/ai/rewrite"), ("POST", "/api/ai/translate"), ("POST", "/api/ai/rule"),
-    ("GET", "/api/ai/budget"), ("PATCH", "/api/ai/budget"),
+    ("GET", "/api/ai/budget"), ("PATCH", "/api/ai/budget"), ("GET", "/api/ai/models"), ("POST", "/api/ai/openrouter/exchange"),
     ("POST", "/api/push/pair-code"), ("GET", "/api/push/devices"), ("DELETE", "/api/push/devices/:id"),
 ];
 
@@ -182,6 +182,8 @@ pub async fn handle(app: &Arc<App>, rq: &Req<'_>) -> Res<Reply> {
         ("POST", "/api/unsubscribe") => mail::unsubscribe(app, &json()?).await?,
         // AI uçları ağa çıkar: veritabanı kilidi istek boyunca tutulmaz.
         ("POST", "/api/ai/test") => ai::test(app, &json()?).await?,
+        ("GET", "/api/ai/models") => ai::models(app, rq.query.iter().find(|(k, _)| k == "provider").map(|(_, v)| v.as_str()).unwrap_or("")).await?,
+        ("POST", "/api/ai/openrouter/exchange") => ai::openrouter_exchange(app, &json()?).await?,
         ("POST", "/api/ai/summary") => ai::summarize(app, &json()?).await?,
         ("POST", "/api/ai/draft") => ai::draft_reply(app, &json()?).await?,
         ("POST", "/api/ai/classify") => ai::classify_messages(app, &J::Object(json()?)).await?,
