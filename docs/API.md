@@ -832,9 +832,10 @@ taşımamalı; aksi `403 lan_only`. Gövde en çok 256 KB.
   `accounts` (en çok 10) yalnız zarfta ve `credentials_consent: true` ile (`400 consent_required`); her biri sunucuda sınanıp eklenir,
   aynı adres zaten ekliyse ona bağlanır. Şimdilik yalnız şifreli (uygulama şifresi) hesaplar; OAuth hesapları aktarılamaz.
   `copy_ai: true` ise sunucudaki AI ayarı (anahtar dahil) yanıt zarfında döner, telefon kendi `PATCH /api/settings` ile kaydeder.
-  Yanıt (zarflı istek): `{"device_id": "9f2c...", "accounts": [{"ok": true, "account_id": 3, "created": true}, {"ok": false, "error": {"code": "connection_failed", "message": "..."}}], "sealed": {"nonce", "data"}}`;
-  yanıt zarfının düz metni `{"device_secret": "<sakla>", "ai": null | {"provider", "model", "base_url", "api_key"}}` (`accounts` istekteki sırayla).
-  **Elle girilen kod (QR yok, sır yok):** yalnız düz eşleşme (hesap ve AI aktarımı kapalı); yanıt `{"device_id", "device_secret", "accounts": []}`
+  Yanıt (zarflı istek): `{"device_id": "9f2c...", "summary": {"ok": 1, "failed": 1}, "sealed": {"nonce", "data"}}` (düz kısımda yalnız sayılar);
+  yanıt zarfının düz metni `{"device_secret": "<sakla>", "accounts": [{"ok": true, "account_id": 3, "created": true}, {"ok": false, "error": {"code": "connection_failed", "message": "..."}}], "ai": null | {"provider", "model", "base_url", "api_key"}}`
+  (`accounts` istekteki sırayla).
+  **Elle girilen kod (QR yok, sır yok):** yalnız düz eşleşme (hesap ve AI aktarımı kapalı); yanıt `{"device_id", "device_secret", "summary": {"ok": 0, "failed": 0}}`
   düz döner. Risk: aynı ağdaki dinleyici bu cihaz sırrını görebilir (bildirim gizlilik ayarını değiştirebilir ya da eşleşmeyi kaldırabilir);
   sunucuda hesap ya da AI anahtarı açığa çıkmaz. Böyle eşleşen cihaz hesap izlemez (hesap aktarımı zarf ister).
   Gövde geçersizse kod harcanmaz. Hatalar: `401 bad_pair_code`, `429 too_many_attempts`, `409 too_many_devices` (en çok 10).

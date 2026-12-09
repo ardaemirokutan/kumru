@@ -151,9 +151,11 @@ async fn eslestirme_kod_kurallari() {
     let (st, v, text) = pair(&c, req).await;
     assert_eq!(st, 200, "{v}");
     assert!(!text.contains("uydurma-sifre") && !text.contains("yeni@example.com") && !text.contains(TOKEN) && !text.contains("device_secret"), "yanıtta kimlik/belirteç/sır yok: {text}");
-    assert_eq!(v["accounts"][0]["created"], true);
-    assert_eq!((v["accounts"][1]["created"].clone(), v["accounts"][1]["account_id"].clone()), (json!(false), json!(1))); // var olan hesap bağlanır
+    assert!(!text.contains("@") && v.get("accounts").is_none(), "düz yanıtta e-posta/hesap sonucu yok: {text}");
+    assert_eq!(v["summary"], json!({ "ok": 2, "failed": 0 }));
     let inner = unseal(&good, &key, &v);
+    assert_eq!(inner["accounts"][0]["created"], true);
+    assert_eq!((inner["accounts"][1]["created"].clone(), inner["accounts"][1]["account_id"].clone()), (json!(false), json!(1))); // var olan hesap bağlanır
     assert_eq!(inner["ai"], J::Null);
     assert!(kumru_core::push::open(&kumru_core::push::pair_key(&[7u8; 32], "response"), &good, &v["sealed"]).is_err(), "yanlış sırla yanıt çözülemez");
     assert_eq!(pair(&c, json!({ "code": good, "expo_token": TOKEN })).await.0, 401);
@@ -167,7 +169,7 @@ async fn eslestirme_kod_kurallari() {
     assert_eq!(http(&c.srv, "PATCH", "/api/pair", &[("Authorization", "Bearer yanlis")], r#"{"privacy":"minimal"}"#).await.0, 401);
     let (st, p, _) = http(&c.srv, "PATCH", "/api/pair", &[("Authorization", &auth)], r#"{"privacy":"minimal"}"#).await;
     assert_eq!((st, p["device"]["privacy"].as_str()), (200, Some("minimal")));
-    let new_id = v["accounts"][0]["account_id"].as_i64().unwrap();
+    let new_id = inner["accounts"][0]["account_id"].as_i64().unwrap();
     assert_eq!(http(&c.srv, "DELETE", "/api/pair", &[("Authorization", &auth)], "").await.0, 200);
     let db = c.app.db();
     assert!(!kumru_core::db::exists(&db, "SELECT 1 FROM accounts WHERE id = ?", [new_id]).unwrap());

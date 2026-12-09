@@ -240,9 +240,12 @@ async fn pair(app: &Arc<App>, b: &Obj) -> Res<J> {
     app.log(&format!("telefon eşleşti ({} hesap izleniyor)", watched.len()));
     if sealed.is_null() {
         // Elle girilen kodla düz eşleşme: hesap/AI aktarımı yok; cihaz sırrı düz döner (bkz. API.md §18.2 risk notu).
-        return Ok(json!({ "device_id": id, "device_secret": secret, "accounts": results }));
+        return Ok(json!({ "device_id": id, "device_secret": secret, "summary": { "ok": 0, "failed": 0 } }));
     }
-    Ok(json!({ "device_id": id, "accounts": results, "sealed": seal(&pair_key(&key, "response"), &code, &json!({ "device_secret": secret, "ai": ai })) }))
+    // Hesap sonuçları (hata iletileri dahil) zarfta; düz yanıtta yalnız sayılar.
+    let ok = results.iter().filter(|r| r["ok"] == true).count();
+    let summary = json!({ "ok": ok, "failed": results.len() - ok });
+    Ok(json!({ "device_id": id, "summary": summary, "sealed": seal(&pair_key(&key, "response"), &code, &json!({ "device_secret": secret, "accounts": results, "ai": ai })) }))
 }
 
 // ---- eşleştirme zarfı: HKDF-SHA256(sır, tuz "kumru-pair-v1", bilgi "request"|"response") -> AES-256-GCM, 12 bayt nonce, AAD = kod ----
