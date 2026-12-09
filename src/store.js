@@ -203,21 +203,21 @@ function threadSummary(db, threadId, box, sortKey) {
     category: lead.category,
     // Yanıt bekliyor: son gelen posta soru soruyor, yanıtlanmamış ve konuşmada son sözü kullanıcı söylememiş.
     needs_reply: !!lead.needs_reply && !lead.answered && !myEmails(db).has(latest.from_email), snoozed_until: Math.max(0, ...uniq.map((m) => m.snoozed_until || 0)) || null,
-    woke: !!lead.woke_at, folder_roles: [...new Set(uniq.map((m) => m.role).filter(Boolean))],
+    woke: !!lead.woke_at, folder_roles: [...new Set(msgs.map((m) => m.role).filter(Boolean))],
     muted: !!t?.muted, reminded: !!t?.reminded_at,
     // Doğrulama kodu: konuşmadaki en yeni kodlu posta ("Kodu kopyala"); arayüz eski kodu (ör. 1 saatten eski) göstermeyebilir.
     otp: coded ? { code: coded.otp, message_id: coded.id, date: coded.date } : null,
   };
 }
 
-// Same Message-ID in several folders (Gmail labels): keep one, prefer a non-archive copy.
+// Same Message-ID in several folders (Gmail labels): keep one, prefer the inbox copy, then a non-archive copy.
 function dedupe(msgs) {
   const byId = new Map(), out = [];
   for (const m of msgs) {
     if (!m.msgid) { out.push(m); continue; }
     const prev = byId.get(m.msgid);
     if (!prev) { byId.set(m.msgid, m); out.push(m); }
-    else if (prev.role === 'archive' && m.role !== 'archive') { out[out.indexOf(prev)] = m; byId.set(m.msgid, m); }
+    else if ((prev.role === 'archive' && m.role !== 'archive') || (m.role === 'inbox' && prev.role !== 'inbox')) { out[out.indexOf(prev)] = m; byId.set(m.msgid, m); }
   }
   return out;
 }

@@ -460,6 +460,13 @@ impl Backend {
                     }
                     fresh.push(*u);
                 }
+                // Aynı Gmail postası iki satırken biri taşınırken uid alamadıysa (kendine gönderilen posta çöpe): uid'siz kopya hayalettir.
+                let ghosts: Vec<i64> = rows(&db, "SELECT id FROM messages g WHERE g.folder_id = ? AND g.uid IS NULL AND g.gm_msgid IS NOT NULL AND EXISTS
+                    (SELECT 1 FROM messages o WHERE o.folder_id = g.folder_id AND o.gm_msgid = g.gm_msgid AND o.uid IS NOT NULL)", [folder_id])?.iter().map(|r| gi(r, "id")).collect();
+                if !ghosts.is_empty() {
+                    delete_messages(&db, &ghosts)?;
+                    changed = true;
+                }
                 fresh
             };
             live = !first_sync;
