@@ -4,7 +4,7 @@ appId: dev.ardaemiro.kumru
 ---
 - runFlow: ortak/ac.yaml
 - takeScreenshot: ${TEMA}-01-gelen-kutusu
-- tapOn: "Bülten"
+- tapOn: "Bülten.*"   # erişilebilirlik adı "Bülten, 3"
 - waitForAnimationToEnd
 - takeScreenshot: ${TEMA}-02-bulten
 - tapOn: ".*Kışın gidilecek.*"

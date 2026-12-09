@@ -4,10 +4,14 @@ appId: dev.ardaemiro.kumru
 - runFlow: ortak/ac.yaml
 - tapOn: "Yeni posta"
 - extendedWaitUntil:
-    visible: "Posta metni"
+    visible: "Posta metni.*"   # ad yer tutucuyu da içerir
     timeout: 10000
+# iOS 27 ilk klavyede "kaydırarak yaz" tanıtımı açar; alttaki alanları örter.
+- tapOn:
+    text: "Continue"
+    optional: true
 - takeScreenshot: ${TEMA}-09-yazma
-- tapOn: "Posta metni"
+- tapOn: "Posta metni.*"
 - inputText: "Merhaba, cuma uygun."
 - hideKeyboard
 - takeScreenshot: ${TEMA}-10-yazma-metin

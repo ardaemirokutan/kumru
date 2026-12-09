@@ -7,10 +7,10 @@ appId: dev.ardaemiro.kumru
 - takeScreenshot: ${TEMA}-13-cekmece
 - tapOn: "Ayarlar"
 - extendedWaitUntil:
-    visible: "Hesaplar"
+    visible: "Hesaplar.*"   # ad "Hesaplar, 2"
     timeout: 10000
 - takeScreenshot: ${TEMA}-14-ayarlar
-- tapOn: "Hesaplar"
+- tapOn: "Hesaplar.*"
 - tapOn: "Hesap ekle"
 - waitForAnimationToEnd
 - takeScreenshot: ${TEMA}-15-sihirbaz
