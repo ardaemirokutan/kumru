@@ -1,0 +1,11 @@
+# Arama: "Kapadokya" yaz, sonuçlar gelsin.
+appId: dev.ardaemiro.kumru
+---
+- runFlow: ortak/ac.yaml
+- tapOn: "Ara"
+- inputText: "Kapadokya"
+- extendedWaitUntil:
+    visible: ".*Kapadokya gezisi.*"
+    timeout: 10000
+- hideKeyboard
+- takeScreenshot: ${TEMA}-12-arama

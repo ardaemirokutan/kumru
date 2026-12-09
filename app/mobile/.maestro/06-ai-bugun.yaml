@@ -1,0 +1,12 @@
+# Çekmece -> Araçlar -> Bugün (demo kipinde sahte model).
+appId: dev.ardaemiro.kumru
+---
+- runFlow: ortak/ac.yaml
+- tapOn: "Klasörler"
+- waitForAnimationToEnd
+- tapOn: "Bugün"
+- extendedWaitUntil:
+    visible: ".*Bugünün önemlileri.*"
+    timeout: 20000
+- waitForAnimationToEnd
+- takeScreenshot: ${TEMA}-17-ai-bugun

@@ -1,0 +1,18 @@
+# Yazma ekranını aç (sağ alttaki düğme), metin yaz, taslağı kaydedip kapat.
+appId: dev.ardaemiro.kumru
+---
+- runFlow: ortak/ac.yaml
+- tapOn: "Yeni posta"
+- extendedWaitUntil:
+    visible: "Posta metni"
+    timeout: 10000
+- takeScreenshot: ${TEMA}-09-yazma
+- tapOn: "Posta metni"
+- inputText: "Merhaba, cuma uygun."
+- hideKeyboard
+- takeScreenshot: ${TEMA}-10-yazma-metin
+- tapOn: "Taslağı kaydet ve kapat"
+- extendedWaitUntil:
+    visible: "Gelen Kutusu"
+    timeout: 10000
+- takeScreenshot: ${TEMA}-11-yazma-kapandi

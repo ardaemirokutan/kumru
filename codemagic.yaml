@@ -1,0 +1,51 @@
+# iOS simülatör testi (Codemagic, Mac mini M2). GitHub Actions ve EAS kotası kullanılmaz; yalnız REST API ile başlatılır:
+#   app/mobile/.maestro/codemagic.sh   (belirteç CODEMAGIC_TOKEN ortam değişkeninden; depoya yazılmaz)
+# Uygulama imzasız Release olarak (JS gömülü) simülatör için derlenir, demo posta kutusuyla (APP_DEMO=1, motorun --demo verisi,
+# ağ yok) açılır, Maestro akışları açık + koyu temada koşar. Çıktı test.zip: ekran görüntüleri, akış başına video, log, durum.txt.
+workflows:
+  kumru-ios-test:
+    name: Kumru iOS simülatör testi
+    instance_type: mac_mini_m2
+    max_build_duration: 75
+    environment:
+      xcode: latest
+      node: 22
+      vars:
+        APP_DEMO: "1"
+    scripts:
+      - name: Bağımlılıklar ve Rust motoru
+        working_directory: app/mobile
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          npm ci
+          bash scripts/motor.sh ios-sim
+      - name: Prebuild
+        working_directory: app/mobile
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          npx expo prebuild -p ios --no-install
+          # Test derlemesi OTA indirmesin (u.expo.dev'deki bir dalın JS'i gömülü JS'in yerine geçmesin).
+          PL=$(find ios -name Expo.plist -not -path "*/Pods/*" | head -1)
+          /usr/libexec/PlistBuddy -c "Set :EXUpdatesEnabled false" "$PL" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :EXUpdatesEnabled bool false" "$PL"
+          cd ios && pod install
+      - name: Derleme
+        working_directory: app/mobile/ios
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          WS=$(ls -d *.xcworkspace | head -1); SCHEME="${WS%.xcworkspace}"
+          xcodebuild -workspace "$WS" -scheme "$SCHEME" -configuration Release -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$CM_BUILD_DIR/dd" CODE_SIGNING_ALLOWED=NO build | tail -40
+          find "$CM_BUILD_DIR/dd/Build/Products" -maxdepth 2 -name "*.app" -type d | head -1 > /tmp/app_yolu
+          cat /tmp/app_yolu
+      - name: Simülatör ve Maestro
+        working_directory: app/mobile
+        script: |
+          #!/usr/bin/env bash
+          set -uo pipefail
+          bash .maestro/calistir.sh "$(cat /tmp/app_yolu)" "$CM_BUILD_DIR/out"
+          cd "$CM_BUILD_DIR/out" && zip -qr "$CM_BUILD_DIR/test.zip" .
+    artifacts:
+      - test.zip

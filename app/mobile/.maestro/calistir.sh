@@ -1,0 +1,40 @@
+#!/bin/bash
+# Codemagic Mac'inde: simülatör kur, uygulamayı yükle, her akışı açık + koyu temada video kaydıyla koştur.
+# Kullanım: calistir.sh <Uygulama.app> <çıktı klasörü>. Bir akış düşse de diğerleri koşar; sonuç durum.txt'de.
+set -uo pipefail
+APP=$1; OUT=$2; AKIS=$(cd "$(dirname "$0")" && pwd)
+mkdir -p "$OUT"
+curl -fsSL "https://get.maestro.mobile.dev" | bash
+export PATH="$PATH:$HOME/.maestro/bin" MAESTRO_CLI_NO_ANALYTICS=true MAESTRO_DRIVER_STARTUP_TIMEOUT=240000
+
+RUNTIME=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; r=[x for x in json.load(sys.stdin)['runtimes'] if x['platform']=='iOS' and x['isAvailable']]; print(sorted(r,key=lambda x:[int(p) for p in x['version'].split('.')])[-1]['identifier'])")
+# iPhone 17 Pro yoksa en yeni iPhone Pro (ad listesi Xcode sürümüne göre değişir).
+CIHAZ=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys; d=[x['name'] for x in json.load(sys.stdin)['devicetypes'] if x['name'].startswith('iPhone') and x['name'].endswith(' Pro')]; print('iPhone 17 Pro' if 'iPhone 17 Pro' in d else d[-1])")
+echo "cihaz: $CIHAZ $RUNTIME" | tee "$OUT/durum.txt"
+UDID=$(xcrun simctl create Test "$CIHAZ" "$RUNTIME")
+xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
+xcrun simctl spawn "$UDID" defaults write -g AppleLanguages -array tr-TR
+xcrun simctl spawn "$UDID" defaults write -g AppleLocale -string tr_TR
+xcrun simctl shutdown "$UDID"; xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
+xcrun simctl status_bar "$UDID" override --time 9:41 --batteryLevel 100 --batteryState charged 2>/dev/null || true
+xcrun simctl install "$UDID" "$APP"
+xcrun simctl spawn "$UDID" log stream --level error --predicate 'process == "Kumru"' > "$OUT/log.txt" 2>&1 &
+
+cd "$OUT"   # takeScreenshot göreli yolları buraya yazar
+for tema in ${TEMALAR:-light dark}; do
+  xcrun simctl ui "$UDID" appearance "$tema"
+  for f in "$AKIS"/[0-9]*.yaml; do
+    ad="$tema-$(basename "$f" .yaml)"
+    xcrun simctl io "$UDID" recordVideo --codec h264 --force "$OUT/$ad.mp4" > /dev/null 2>&1 &
+    KAYIT=$!; sleep 2
+    if maestro --device "$UDID" test -e TEMA="$tema" --debug-output "$OUT/debug/$ad" --test-output-dir "$OUT/debug/$ad" "$f"; then
+      echo "$ad ok" >> "$OUT/durum.txt"
+    else
+      echo "$ad HATA" >> "$OUT/durum.txt"
+      maestro --device "$UDID" hierarchy > "$OUT/$ad-agac.json" 2>/dev/null || true
+      xcrun simctl io "$UDID" screenshot "$OUT/$ad-hata.png"
+    fi
+    kill -INT "$KAYIT"; wait "$KAYIT" 2>/dev/null
+  done
+done
+cat "$OUT/durum.txt"
