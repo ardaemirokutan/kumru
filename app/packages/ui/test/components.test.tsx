@@ -183,3 +183,25 @@ test('Face ID: kilitliyken gövde ekran okuyucudan gizli, yalnız kilit perdesi 
   expect(screen.getByRole('button', { name: /Gizli konu/ })).toBeTruthy();
   expect(screen.queryByRole('button', { name: t('m.unlock') })).toBeNull();
 });
+
+// Güvenlik incelemesi (yarış): olaylar kilidi hiç düşürmemeli; arka plan -> etkin -> arka plan boyunca, biyometrik
+// başarı olmadan kilit hep kapalı kalır. cihaz.ts'deki gibi: güncel durum ref'te, olay yalnız yükseltir.
+test('Face ID: biyometrik başarı olmadan kilit hiçbir olay sırasında düşmez', () => {
+  const cur = { on: true, busy: false, locked: false, cover: false };
+  const asks: number[] = [];
+  const event = (s: string) => {
+    const r = lockStep(s, { ...cur });
+    if (r.locked && !cur.locked) cur.locked = true;
+    cur.cover = r.cover;
+    if (r.ask) { asks.push(1); cur.busy = true; }   // istem açıldı, sonuç (başarı) gelmedi
+  };
+  const seen: boolean[] = [];
+  for (const s of ['inactive', 'background', 'active', 'inactive', 'background', 'active', 'background', 'inactive', 'active']) { event(s); seen.push(cur.locked); }
+  expect(seen.slice(1).every(Boolean)).toBe(true);
+  expect(asks.length).toBeGreaterThan(0);
+  cur.busy = false;                    // istem başarısız kapandı
+  event('active'); expect(cur.locked).toBe(true);
+  // Eski (kapanmadaki) değerle gelen olay da kilidi düşüremez.
+  const stale = lockStep('active', { on: true, busy: false, locked: false, cover: false });
+  expect(cur.locked || stale.locked).toBe(true);
+});

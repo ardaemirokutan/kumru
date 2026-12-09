@@ -20,23 +20,29 @@ export function useDevice(): DeviceKit | null {
     if (!Store) return null;
     try { return { lock: false, badge: false, ...JSON.parse(Store.getItem(KEY) || '{}') }; } catch { return { lock: false, badge: false }; }
   });
-  const [locked, setLocked] = useState(!!prefs?.lock);
-  const [cover, setCover] = useState(false);   // gizlilik kapağı: uygulama değiştirici görüntüsü için ('inactive')
+  const [locked, setLockedState] = useState(!!prefs?.lock);
+  const [cover, setCoverState] = useState(false);   // gizlilik kapağı: uygulama değiştirici görüntüsü için ('inactive')
   const busy = useRef(false);   // kimlik sorulurken uygulama 'inactive' olur; onu arka plana gitmek sanma
+  // Dinleyici her zaman güncel değeri okusun (kapanmadaki eski değer kilidi düşürebiliyordu).
+  const st = useRef({ locked, cover, on: !!prefs?.lock });
+  st.current.on = !!prefs?.lock;
+  const setCover = (v: boolean) => { st.current.cover = v; setCoverState(v); };
+  const setLocked = (v: boolean) => { st.current.locked = v; setLockedState(v); };
 
   const unlock = useCallback(async () => {
     if (!Auth || busy.current) return;
     busy.current = true;
-    try { if ((await Auth.authenticateAsync({ promptMessage: 'Kumru' })).success) setLocked(false); } finally { busy.current = false; }
+    try { if ((await Auth.authenticateAsync({ promptMessage: 'Kumru' })).success) setLocked(false); } finally { busy.current = false; }   // kilidi açan TEK yer
   }, []);
 
   useEffect(() => { if (prefs?.lock) unlock(); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => AppState.addEventListener('change', (s) => {
-    const r = lockStep(s, { on: !!prefs?.lock, busy: busy.current, locked, cover });
-    setLocked(r.locked); setCover(r.cover);
+    const r = lockStep(s, { on: st.current.on, busy: busy.current, locked: st.current.locked, cover: st.current.cover });
+    if (r.locked && !st.current.locked) setLocked(true);   // olaylar kilidi yalnız yükseltir
+    setCover(r.cover);
     if (r.ask) unlock();
-  }).remove, [prefs, locked, cover, unlock]);
+  }).remove, [unlock]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const lastBadge = useRef(0);
   const setBadge = useCallback((n: number) => {

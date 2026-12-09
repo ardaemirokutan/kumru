@@ -32,6 +32,7 @@ export function lockStep(s: string, st: { on: boolean; busy: boolean; locked: bo
   if (!st.on || st.busy) return keep;
   if (s === 'inactive') return { ...keep, cover: true };
   if (s === 'background') return { locked: true, cover: true, ask: false };
+  // Kilit burada asla düşmez: yalnız biyometrik başarı açar (cihaz.ts unlock).
   if (s === 'active') return { locked: st.locked, cover: false, ask: st.locked };
   return keep;
 }
