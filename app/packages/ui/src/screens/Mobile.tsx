@@ -41,6 +41,11 @@ export function lockStep(s: string, st: { on: boolean; busy: boolean; locked: bo
   return keep;
 }
 
+/** Cihaz tercihi (güvenli depodaki JSON). Yok = kilitsiz; okuma hatası/bozuk JSON = kilitli (hata içeriği açığa çıkarmaz, kimlik doğrulanınca kalkar). */
+export function readPrefs(get: () => string | null | undefined): { prefs: { lock: boolean; badge: boolean }; failed: boolean } {
+  try { return { prefs: { lock: false, badge: false, ...JSON.parse(get() || '{}') }, failed: false }; } catch { return { prefs: { lock: true, badge: false }, failed: true }; }
+}
+
 /** Kilit perdesi: içeriği tümüyle örter (uygulama değiştiricideki görüntü de dahil). */
 export function LockCover({ onUnlock }: { onUnlock: () => void }) {
   const { c } = useTheme();

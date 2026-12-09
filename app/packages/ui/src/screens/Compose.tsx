@@ -38,10 +38,11 @@ export function Compose({ client, req, accounts, onClose, onSent, notify, ai, cl
   const [busy, setBusy] = useState(false);
   // Arayüzün düzenlemediği alanlar da (gizli alıcı, ekler, iletilen ekler) taslakla birlikte korunur.
   const extra = useRef<Partial<ComposeBody>>({ account_id: d?.account_id ?? accounts[0]?.id, reply_to_message_id: d?.reply_to_message_id,
-    bcc: d?.bcc, attachments: d?.attachments, forward_attachment_ids: d?.forward_attachment_ids });
+    bcc: d?.bcc, attachments: d?.attachments, forward_attachment_ids: d?.forward_attachment_ids, remind_days: d?.remind_days });
   const draftId = useRef<number | null>(d?.id ?? null);
   const dirty = useRef(false);
   const saving = useRef<Promise<unknown> | null>(null);
+  const sending = useRef(false);   // gönderim sürerken otomatik kayıt taslak üretmez (gönderim draft_id'siz gidebilir)
   const [rw, setRw] = useState<null | { mode?: RwMode; src?: string; out?: string; err?: Error; busy?: boolean }>(null);
 
   useEffect(() => {
@@ -74,7 +75,7 @@ export function Compose({ client, req, accounts, onClose, onSent, notify, ai, cl
   };
   useEffect(() => {
     if (!ready || !dirty.current) return;
-    const h = setTimeout(() => { save().catch(() => {}); }, 2000);
+    const h = setTimeout(() => { if (!sending.current) save().catch(() => {}); }, 2000);
     return () => clearTimeout(h);
   }, [f]);
   const set = (k: keyof typeof f) => (v: string) => { dirty.current = true; setF((o) => ({ ...o, [k]: v })); };
@@ -93,11 +94,16 @@ export function Compose({ client, req, accounts, onClose, onSent, notify, ai, cl
   const send = async () => {
     if (!f.to.trim()) { notify(t('compose.norecipient')); return; }
     setBusy(true);
+    sending.current = true;
     try {
       await saving.current?.catch(() => {});
       const r = await client.send({ ...body(), draft_id: draftId.current ?? undefined });
       onSent(r.id);
-    } catch (e) { notify(e instanceof ApiError ? errText(e) : t('send.failed')); } finally { setBusy(false); }
+    } catch (e) {
+      notify(e instanceof ApiError ? errText(e) : t('send.failed'));
+      sending.current = false;
+      if (dirty.current) setTimeout(() => { save().catch(() => {}); }, 2000);   // gönderim düştü: otomatik kayıt sürer
+    } finally { setBusy(false); }
   };
 
   const rewrite = async (mode: RwMode) => {

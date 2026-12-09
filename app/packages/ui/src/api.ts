@@ -26,10 +26,10 @@ export type Folder = { id: number; account_id: number; path: string; name: strin
 export type Counts = { inbox: Partial<Record<Category, number>>; screener?: number; snoozed?: number; starred?: number; outbox?: number; drafts?: number; unread?: number };
 export type Account = { id: number; email: string; name?: string; status?: { state?: string; error?: { code: string; message: string } | null; last_sync?: number | null } };
 export type Session = { authenticated: boolean; password_login: boolean; demo: boolean; version: string };
-export type Draft = { id: number; updated_at: number; account_id?: number; to?: (string | Addr)[]; cc?: (string | Addr)[]; bcc?: (string | Addr)[]; subject?: string; text?: string; reply_to_message_id?: number; attachments?: number[]; forward_attachment_ids?: number[] };
+export type Draft = { id: number; updated_at: number; account_id?: number; to?: (string | Addr)[]; cc?: (string | Addr)[]; bcc?: (string | Addr)[]; subject?: string; text?: string; reply_to_message_id?: number; attachments?: number[]; forward_attachment_ids?: number[]; remind_days?: number };
 export type ComposeBody = {
   account_id?: number; to: (string | Addr)[]; cc?: (string | Addr)[]; bcc?: (string | Addr)[];
-  subject: string; text: string; reply_to_message_id?: number; forward_attachment_ids?: number[]; attachments?: number[];
+  subject: string; text: string; reply_to_message_id?: number; forward_attachment_ids?: number[]; attachments?: number[]; remind_days?: number;
 };
 export type Prefill = ComposeBody & { signature?: string; forward_attachments?: { id: number; filename: string; size: number }[] };
 export type AiToday = { empty: boolean; summary?: string; items: { text: string; kind: 'waiting' | 'date' | 'important'; group?: 'reply' | 'important' | 'info'; thread_id: number; message_id?: number; subject?: string; from?: Addr; date?: number }[] };

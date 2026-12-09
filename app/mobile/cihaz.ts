@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { requireOptionalNativeModule } from 'expo';
-import { lockStep, type DeviceKit } from '@kumru/ui';
+import { lockStep, readPrefs, type DeviceKit } from '@kumru/ui';
 import { phone } from './telefon';
 
 const yerel = ['ExpoLocalAuthentication', 'ExpoBadgeModule', 'ExpoSecureStore'].every((m) => requireOptionalNativeModule(m));
@@ -25,7 +25,7 @@ export function useDevice(): DeviceKit | null {
   // Açılışta eşzamanlı okunur: kilit açıksa ilk karede bile içerik görünmez.
   const [prefs, setPrefs] = useState<Prefs | null>(() => {
     if (!Store) return null;
-    try { return { lock: false, badge: false, ...JSON.parse(Store.getItem(KEY) || '{}') }; } catch { return { lock: false, badge: false }; }
+    return readPrefs(() => Store.getItem(KEY)).prefs;   // okunamazsa kilitli başlar (kimlik doğrulanınca açılır)
   });
   const [locked, setLockedState] = useState(!!prefs?.lock);
   const [cover, setCoverState] = useState(false);   // gizlilik kapağı: uygulama değiştirici görüntüsü için ('inactive')

@@ -3,9 +3,9 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { Row } from '../src/screens/MailList';
 import { MailBody, allowLoad } from '../src/screens/MailBody';
 import { KumruApp } from '../src/App';
-import { lockStep } from '../src/screens/Mobile';
+import { lockStep, readPrefs } from '../src/screens/Mobile';
 import { setLang, t } from '../src/i18n';
-import { fmtSize, initials, freshOtp } from '../src/format';
+import { fmtSize, initials, freshOtp, openRouterCallback } from '../src/format';
 import { copied } from './mocks/clipboard';
 import { last as webview, navigate, opened } from './mocks/webview';
 import type { Thread } from '../src/api';
@@ -269,6 +269,51 @@ test('yazma: üst üste otomatik kayıtlar sıraya girer (ikinci kayıt ilk kayd
     expect(saves).toHaveLength(2);
     expect(saves[1].args[1]).toBe(7);
     expect(saves[1].args[0].text).toBe('ab');
+  } finally { jest.useRealTimers(); }
+});
+
+test('OpenRouter dönüş adresi: şema dizi olsa da birincil şema (kumru) seçilir', () => {
+  expect(openRouterCallback(['kumru', 'com.googleusercontent.apps.123'])).toBe('kumru://openrouter');
+  expect(openRouterCallback('kumru')).toBe('kumru://openrouter');
+  expect(openRouterCallback(undefined)).toBe('kumru://openrouter');
+});
+
+test('cihaz tercihi: yok kilitsiz sayılır, okuma hatası ya da bozuk JSON kilitli kalır', () => {
+  expect(readPrefs(() => null)).toEqual({ prefs: { lock: false, badge: false }, failed: false });
+  expect(readPrefs(() => '{"lock":true,"badge":true}')).toEqual({ prefs: { lock: true, badge: true }, failed: false });
+  expect(readPrefs(() => '{bozuk').prefs.lock).toBe(true);
+  expect(readPrefs(() => { throw new Error('okunamadı'); })).toEqual({ prefs: { lock: true, badge: false }, failed: true });
+});
+
+test('yazma: gönderirken bekleyen otomatik kayıt iptal edilir; gönderim düşerse sürdürülür', async () => {
+  jest.useFakeTimers();
+  try {
+    let fail: (e: Error) => void = () => {};
+    const { client, calls } = fakeClient();
+    client.send = (...args: any[]) => { calls.push({ fn: 'send', args }); return new Promise((_, rej) => { fail = rej; }); };
+    render(<Compose client={client} req={{ mode: 'new', draft }} accounts={[{ id: 1, email: 'deniz@example.com' }]} onClose={() => {}} onSent={() => {}} notify={() => {}} />);
+    fireEvent.change(screen.getByLabelText(t('compose.body')), { target: { value: 'yeni metin' } });
+    fireEvent.click(screen.getByRole('button', { name: t('send') }));
+    await act(async () => { jest.advanceTimersByTime(2100); });
+    expect(calls.some((c) => c.fn === 'send')).toBe(true);
+    expect(calls.filter((c) => c.fn === 'saveDraft')).toHaveLength(0);   // gönderim sürerken zamanlayıcı taslak yazmaz
+    await act(async () => { fail(new Error('x')); });
+    await act(async () => { jest.advanceTimersByTime(2100); });
+    expect(calls.filter((c) => c.fn === 'saveDraft')).toHaveLength(1);   // gönderim düştü: otomatik kayıt sürer
+  } finally { jest.useRealTimers(); }
+});
+
+test('yazma: taslaktaki remind_days kayıtta ve gönderimde korunur', async () => {
+  jest.useFakeTimers();
+  try {
+    const { client, calls } = fakeClient();
+    render(<Compose client={client} req={{ mode: 'new', draft: { ...draft, remind_days: 3 } }} accounts={[{ id: 1, email: 'deniz@example.com' }]} onClose={() => {}} onSent={() => {}} notify={() => {}} />);
+    fireEvent.change(screen.getByLabelText(t('compose.body')), { target: { value: 'yeni metin' } });
+    await act(async () => { jest.advanceTimersByTime(2100); });
+    expect(calls.find((c) => c.fn === 'saveDraft')!.args[0].remind_days).toBe(3);
+    fireEvent.click(screen.getByRole('button', { name: t('send') }));
+    await act(async () => { jest.advanceTimersByTime(10); });
+    expect(calls.find((c) => c.fn === 'send')!.args[0].remind_days).toBe(3);
   } finally { jest.useRealTimers(); }
 });
 
