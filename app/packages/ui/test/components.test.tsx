@@ -112,3 +112,43 @@ test('KumruApp: anahtarla girer, gelen kutusunu ve sekmeleri gösterir, konuşma
   await screen.findByText('Selam Deniz');
   await waitFor(() => expect(reqs).toContain('POST http://127.0.0.1:9/api/actions'));   // açılınca okundu
 });
+
+// Telefon düzeni (Arda, 2026-12-09: "mobil odaklı durmuyor"): alt sekmeler + rozet, Diğer -> Ertele zinciri, hızlı yanıt önerisi gönderMEZ.
+test('KumruApp telefon: sekme rozeti, Ara sekmesi, Diğer -> Ertele, AI önerisi yalnız kutuya yazar', async () => {
+  const reqs: { m: string; u: string; b?: any }[] = [];
+  const msg = { id: 1, account_id: 1, folder_id: 1, folder_role: 'inbox', from: { name: 'Elif Kaya', email: 'elif@example.net' }, to: [{ name: 'Deniz', email: 'deniz@example.com' }], cc: [], reply_to: [], subject: 'Kahvaltı', date: Date.now(), seen: true, flagged: false, answered: false, text: 'Selam Deniz', html_view: null, remote_images: 0, trackers: 0, images_shown: false, attachments: [], otp: null, warning: null, category: 'important' };
+  const reply = (u: string): unknown => {
+    if (u.endsWith('/api/session')) return { authenticated: true, password_login: false, demo: true, version: '0.3.0' };
+    if (u.endsWith('/api/settings')) return { language: 'tr', theme: 'light' };
+    if (u.endsWith('/api/folders')) return { folders: [], counts: { inbox: { important: 3 } } };
+    if (u.endsWith('/api/accounts')) return { accounts: [{ id: 1, email: 'deniz@example.com' }] };
+    if (u.endsWith('/api/ai/status')) return { configured: true, features: { today: true, draft: true } };
+    if (u.includes('/api/threads?')) return { threads: [th({ id: 9, subject: 'Kahvaltı', unread: false, otp: null })], next_cursor: null };
+    if (u.endsWith('/api/threads/9')) return { thread: th({ id: 9, subject: 'Kahvaltı', unread: false }), messages: [msg] };
+    if (u.endsWith('/api/ai/draft')) return { text: 'Olur, gelirim.' };
+    if (u.endsWith('/api/snooze')) return { ok: true, undo_token: 'u' };
+    return {};
+  };
+  (globalThis as any).fetch = jest.fn(async (u: string, init: any) => {
+    reqs.push({ m: init.method, u, b: init.body ? JSON.parse(init.body) : undefined });
+    return { ok: true, status: 200, headers: { get: () => null }, json: async () => reply(u) };
+  });
+  const w = window.innerWidth;
+  (window as any).innerWidth = 390; window.dispatchEvent(new Event('resize'));
+  try {
+    render(<KumruApp engine={{ baseUrl: 'http://127.0.0.1:9', token: 'k' }} platform="ios" />);
+    await screen.findByText('Kahvaltı');
+    expect(screen.getByRole('tab', { name: 'Gelen Kutusu, 3 okunmamış' })).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Bugün' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: t('m.boxes') })).toBeTruthy();   // hamburger yerine "Kutular"
+    fireEvent.click(screen.getByText('Kahvaltı'));
+    await screen.findByText('Selam Deniz');
+    fireEvent.click(screen.getByText(t('ai.intent.accept')));
+    await waitFor(() => expect((screen.getByLabelText(t('m.quick.ph')) as HTMLTextAreaElement).value).toBe('Olur, gelirim.'));
+    expect(reqs.some((r) => r.u.includes('/api/send'))).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: t('m.more') }));
+    fireEvent.click(await screen.findByText(t('act.snooze')));
+    fireEvent.click(await screen.findByText(t('time.tomorrow')));
+    await waitFor(() => expect(reqs.find((r) => r.u.endsWith('/api/snooze'))?.b).toEqual({ thread_ids: [9], until: expect.any(Number) }));
+  } finally { (window as any).innerWidth = w; }
+});

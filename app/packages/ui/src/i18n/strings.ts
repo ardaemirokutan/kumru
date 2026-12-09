@@ -329,7 +329,7 @@ export const D: Record<string, [string, string]> = {
   "style.keskin": ["Keskin", "Sharp"],
   "style.keskin.h": ["Soğuk gri ve kobalt, küçük köşeler, sıkı satırlar.", "Cool gray and cobalt, small corners, tight rows."],
   // telefon (yalnız @kumru/ui telefon düzeni; web/ sözlüğünde yok)
-  'm.today': ['Bugün', 'Today'], 'm.select': ['Seç', 'Select'], 'm.more': ['Diğer eylemler', 'More actions'],
+  'm.today': ['Bugün', 'Today'], 'm.boxes': ['Kutular', 'Mailboxes'], 'm.select': ['Seç', 'Select'], 'm.more': ['Diğer eylemler', 'More actions'],
   'm.quick.ph': ['Yanıt yaz', 'Write a reply'], 'm.quick.suggest': ['Öneri yaz', 'Suggest'], 'm.quick.sent': ['Yanıt gönderiliyor...', 'Sending reply...'],
   'm.prev': ['Önceki konuşma', 'Previous conversation'], 'm.next': ['Sonraki konuşma', 'Next conversation'],
   'm.phone': ['Bu telefon', 'This phone'],

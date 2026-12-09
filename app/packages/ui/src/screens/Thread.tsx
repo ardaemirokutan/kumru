@@ -1,11 +1,12 @@
 // Konuşma okuma: konu, çipler, güvenlik uyarısı, postalar (eski kapalı, son/okunmamış açık), ekler, doğrulama kodu, eylemler.
 import React, { useEffect, useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { t } from '../i18n';
 import { useTheme, hair } from '../theme';
 import { fmtFull, fmtShort, fmtSize, nameOf } from '../format';
 import { Avatar, Chip, Empty, Icon, IconButton } from '../ui';
-import { haptic } from '../motion';
+import { haptic, Pager } from '../motion';
+import { QuickReply } from './Mobile';
 import { MailBody } from './MailBody';
 import { copyText } from '../clipboard';
 import { ApiError, type Account, type KumruClient, type Message, type Thread as Th } from '../api';
@@ -13,9 +14,11 @@ import { ApiError, type Account, type KumruClient, type Message, type Thread as 
 type Props = {
   client: KumruClient; id: number; phone: boolean; accounts: Account[]; backLabel?: string; onBack?: () => void;
   act: (action: string, ids: number[]) => void; onReply: (mode: 'reply' | 'reply_all' | 'forward', m: Message) => void; notify: (s: string) => void; reloadKey: number;
+  /** Telefon: alttan hızlı yanıt, "Diğer eylemler" alt sayfası, yana kaydırarak önceki/sonraki konuşma. */
+  mobile?: { aiDraft: boolean; onMore: (th: Th) => void; onSent: (id: number) => void; onPrev?: () => void; onNext?: () => void };
 };
 
-export function ThreadView({ client, id, phone, accounts, backLabel, onBack, act, onReply, notify, reloadKey }: Props) {
+export function ThreadView({ client, id, phone, accounts, backLabel, onBack, act, onReply, notify, reloadKey, mobile }: Props) {
   const { c } = useTheme();
   const [data, setData] = useState<{ thread: Th; messages: Message[] } | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -43,7 +46,8 @@ export function ThreadView({ client, id, phone, accounts, backLabel, onBack, act
     th.folder_roles.includes('inbox') ? { icon: 'archive', label: t('act.archive'), run: () => { haptic.light(); act('archive', [id]); } } : null,
     { icon: 'trash', label: t('act.trash'), run: () => { haptic.medium(); act('trash', [id]); } },
     { icon: 'mail', label: t('act.unread'), run: () => act('unread', [id]) },
-    last ? { icon: 'reply', label: t('act.reply'), run: () => onReply('reply', last) } : null,
+    mobile ? { icon: 'more', label: t('m.more'), run: () => mobile.onMore(th) }
+      : last ? { icon: 'reply', label: t('act.reply'), run: () => onReply('reply', last) } : null,
   ].filter(Boolean) as { icon: string; label: string; run: () => void }[] : [];
 
   return (
@@ -56,10 +60,11 @@ export function ThreadView({ client, id, phone, accounts, backLabel, onBack, act
           </Pressable>
         ) : null}
         <View style={{ flex: 1 }} />
-        {!phone ? tools.map((x) => <IconButton key={x.icon} name={x.icon} label={x.label} onPress={x.run} />) : null}
+        {!phone || mobile ? tools.map((x) => <IconButton key={x.icon} name={x.icon} label={x.label} onPress={x.run} />) : null}
       </View>
       {err ? <Empty title={err} /> : !data ? <Text style={{ color: c.text3, textAlign: 'center', padding: 32 }}>{t('loading')}</Text> : (
-        <ScrollView contentContainerStyle={{ padding: phone ? 12 : 24, paddingBottom: phone ? 110 : 72, maxWidth: 800, width: '100%', alignSelf: 'center' }}>
+        <Pager onPrev={mobile?.onPrev} onNext={mobile?.onNext}>
+        <ScrollView keyboardDismissMode="interactive" contentContainerStyle={{ padding: phone ? 12 : 24, paddingBottom: mobile ? 24 : phone ? 110 : 72, maxWidth: 800, width: '100%', alignSelf: 'center' }}>
           <Text accessibilityRole="header" selectable style={{ fontSize: phone ? 24 : 26, fontWeight: '700', letterSpacing: -0.5, color: c.text, paddingHorizontal: 4 }}>{th!.subject || t('nosubject')}</Text>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 12, marginBottom: 6, paddingHorizontal: 2 }}>
             {th!.category ? <Chip text={t(`cat.${th!.category}`)} /> : null}
@@ -73,8 +78,14 @@ export function ThreadView({ client, id, phone, accounts, backLabel, onBack, act
               alwaysImages={() => client.allowImages(m.from.email).then(() => { notify(t('img.always.done', { who: nameOf(m.from) })); load(); }).catch(() => notify(t('err.internal')))} />
           ))}
         </ScrollView>
+        </Pager>
       )}
-      {phone && data ? (
+      {mobile && last ? (
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <QuickReply key={last.id} client={client} last={last} aiDraft={mobile.aiDraft} onSent={mobile.onSent} notify={notify} />
+        </KeyboardAvoidingView>
+      ) : null}
+      {phone && !mobile && data ? (
         <View style={{ position: 'absolute', left: 16, right: 16, bottom: 12, flexDirection: 'row', justifyContent: 'space-around', borderRadius: 99, backgroundColor: c.glass,
           borderWidth: hair, borderColor: c.line, shadowColor: '#000', shadowOpacity: 0.16, shadowRadius: 14, shadowOffset: { width: 0, height: 8 }, elevation: 6 }}>
           {tools.map((x) => <IconButton key={x.icon} name={x.icon} label={x.label} onPress={x.run} size={25} style={{ minHeight: 56 }} />)}

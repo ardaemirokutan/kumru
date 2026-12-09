@@ -6,7 +6,7 @@ import { useTheme, accDot, hair } from '../theme';
 import { fmtShort, freshOtp, nameOf, people } from '../format';
 import { Avatar, Chip, Empty, Icon, IconButton } from '../ui';
 import { copyText } from '../clipboard';
-import { Dot, List, SwipeRow } from '../motion';
+import { Blur, Dot, List, SwipeRow, type SwipeAct } from '../motion';
 import type { Account, Counts, Draft, KumruClient, Thread } from '../api';
 import { CATS, type Route } from '../App';
 
@@ -14,7 +14,10 @@ type Props = {
   client: KumruClient; route: Route; go: (r: Partial<Route>) => void; counts: Counts; accounts: Account[];
   openId: number | null; onOpen: (id: number) => void; onOpenDraft: (d: Draft) => void; onMenu?: () => void;
   act: (action: string, ids: number[]) => void; reloadKey: number; touch: boolean; phone: boolean; notify: (s: string) => void;
+  /** Telefon: alt sekme düzeni. Hamburger yerine "Kutular", basılı tutunca önizleme, kaydırarak erteleme, açık listenin sırası. */
+  tabs?: { search: boolean; onBoxes?: () => void; onPeek: (th: Thread) => void; onSnooze: (id: number) => void; onThreads: (ids: number[]) => void };
 };
+export type SwipeKind = 'read' | 'unread' | 'snooze' | 'archive' | 'trash';
 
 export function title(r: Route, folderName?: string) {
   if (r.q) return t('search.results');
@@ -22,8 +25,8 @@ export function title(r: Route, folderName?: string) {
   return t(`box.${r.box}`);
 }
 
-export function MailList({ client, route, go, counts, accounts, openId, onOpen, onOpenDraft, onMenu, act, reloadKey, touch, phone, notify }: Props) {
-  const { c } = useTheme();
+export function MailList({ client, route, go, counts, accounts, openId, onOpen, onOpenDraft, onMenu, act, reloadKey, touch, phone, notify, tabs }: Props) {
+  const { c, dark } = useTheme();
   const [threads, setThreads] = useState<Thread[]>([]);
   const [drafts, setDrafts] = useState<Draft[] | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -34,6 +37,9 @@ export function MailList({ client, route, go, counts, accounts, openId, onOpen, 
   // Kaydırarak arşivlenen/silinen satır sunucu yanıtını beklemeden düşer; liste yeniden yüklenince sıfırlanır.
   const [gone, setGone] = useState<Set<number>>(new Set());
   const [q, setQ] = useState(route.q);
+  const [picking, setPicking] = useState(false);    // telefon "Seç": hiçbiri işaretli değilken de seçim kipi
+  const [scrolled, setScrolled] = useState(false);  // büyük başlık üst çubuğa küçüldü mü
+  const [findOpen, setFindOpen] = useState(false);  // telefon gelen kutusunda arama aşağı çekince açılır
   const mine = new Set(accounts.map((a) => a.email.toLowerCase()));
   const key = JSON.stringify(route);
   const seq = useRef(0);
@@ -58,35 +64,39 @@ export function MailList({ client, route, go, counts, accounts, openId, onOpen, 
     } catch { if (my === seq.current) setError(t('list.error')); } finally { if (my === seq.current) { setLoading(false); setRefreshing(false); } }
   }, [client, params, cursor]);
 
-  useEffect(() => { setLoading(true); setSel(new Set()); setQ(route.q); load(false); }, [key]);
+  useEffect(() => { setLoading(true); setSel(new Set()); setPicking(false); setQ(route.q); load(false); }, [key]);
+  useEffect(() => { tabs?.onThreads(threads.filter((x) => !gone.has(x.id)).map((x) => x.id)); }, [threads, gone]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (reloadKey) load(false); }, [reloadKey]);
   // Arama: yazmayı 350 ms bekler; arama "her yerde" (box=all) yapılır, web ile aynı.
   useEffect(() => {
     if (q === route.q) return;
-    const h = setTimeout(() => go(q.trim() ? { box: 'all', q: q.trim(), folderId: undefined } : { box: 'inbox', q: '' }), 350);
+    const h = setTimeout(() => go(q.trim() ? { box: 'all', q: q.trim(), folderId: undefined } : tabs?.search ? { box: 'all', q: '' } : { box: 'inbox', q: '' }), 350);
     return () => clearTimeout(h);
   }, [q]);
 
   const toggle = (id: number) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
-  const bulk = (a: string) => { const ids = [...sel]; setSel(new Set()); act(a, ids); };
-  const selMode = sel.size > 0;
+  const bulk = (a: string) => { const ids = [...sel]; setSel(new Set()); setPicking(false); act(a, ids); };
+  const selMode = sel.size > 0 || picking;
+  const endSel = () => { setSel(new Set()); setPicking(false); };
   const anyUnread = threads.some((x) => sel.has(x.id) && x.unread);
 
+  const showFind = !tabs || tabs.search || findOpen || !!q;
+  const bigTitle = tabs?.search ? t('search') : title(route);
   const header = (
     <View>
-      {onMenu ? (
+      {tabs ? <View style={{ height: 44 }} /> : onMenu ? (
         <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, paddingHorizontal: 6 }}>
           <IconButton name="menu" label={t('nav')} onPress={onMenu} />
         </View>
       ) : <View style={{ height: 16 }} />}
       <Text accessibilityRole="header" numberOfLines={1}
-        style={{ fontSize: phone ? 34 : 30, fontWeight: '700', letterSpacing: phone ? -0.75 : -0.66, color: c.text, paddingHorizontal: 16, paddingBottom: 8 }}>{title(route)}</Text>
-      <View style={{ marginHorizontal: 16, marginBottom: 10, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 10, borderRadius: 11, backgroundColor: c.surface2 }}>
+        style={{ fontSize: phone ? 34 : 30, fontWeight: '700', letterSpacing: phone ? -0.75 : -0.66, color: c.text, paddingHorizontal: 16, paddingBottom: 8 }}>{bigTitle}</Text>
+      {showFind ? <View style={{ marginHorizontal: 16, marginBottom: 10, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 10, borderRadius: 11, backgroundColor: c.surface2 }}>
         <Icon name="search" size={18} color={c.text3} />
         <TextInput value={q} onChangeText={setQ} placeholder={t('search.ph')} placeholderTextColor={c.text3} accessibilityLabel={t('search')}
-          returnKeyType="search" autoCorrect={false} autoCapitalize="none" onSubmitEditing={() => go(q.trim() ? { box: 'all', q: q.trim() } : { box: 'inbox', q: '' })}
+          returnKeyType="search" autoCorrect={false} autoCapitalize="none" autoFocus={!!tabs && findOpen && !q} onSubmitEditing={() => go(q.trim() ? { box: 'all', q: q.trim() } : { box: 'inbox', q: '' })}
           style={{ flex: 1, minHeight: 38, fontSize: phone ? 17 : 15.5, color: c.text, outlineStyle: 'none' } as never} />
-      </View>
+      </View> : null}
       {route.box === 'inbox' && !route.q ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityRole="tablist" contentContainerStyle={{ gap: 8, paddingHorizontal: 16, paddingBottom: 10 }}>
           {CATS.map((cat) => {
@@ -108,7 +118,7 @@ export function MailList({ client, route, go, counts, accounts, openId, onOpen, 
   const bulkBar = selMode ? (
     <View style={{ backgroundColor: c.base, borderBottomWidth: hair, borderBottomColor: c.line, paddingHorizontal: 8, paddingVertical: 4 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-        <IconButton name="close" label={t('sel.clear')} onPress={() => setSel(new Set())} />
+        <IconButton name="close" label={t('sel.clear')} onPress={endSel} />
         <Text style={{ flex: 1, fontSize: 19, fontWeight: '700', color: c.text }}>{t('sel.count', { n: sel.size })}</Text>
         <Pressable accessibilityRole="button" onPress={() => setSel(new Set(threads.map((x) => x.id)))} hitSlop={8}>
           <Text style={{ color: c.accent, fontSize: 15, paddingHorizontal: 8 }}>{t('sel.all')}</Text>
@@ -137,18 +147,55 @@ export function MailList({ client, route, go, counts, accounts, openId, onOpen, 
       </View>
     );
   }
+  // Telefon üst çubuğu: en üstte saydam (büyük başlık görünür), kaydırınca buzlu cam + küçük başlık. Durum yalnız eşik
+  // geçilince değişir (karede bir değil). Çok az aşağı çekmek aramayı açar; daha çok çekmek yenilemedir.
+  const onScroll = tabs ? (e: { nativeEvent: { contentOffset: { y: number } } }) => {
+    const y = e.nativeEvent.contentOffset.y;
+    if ((y > 40) !== scrolled) setScrolled(y > 40);
+    if (y < -40 && !findOpen && !tabs.search) setFindOpen(true);
+  } : undefined;
+  const topBar = tabs && !selMode ? (
+    <View pointerEvents="box-none" style={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 5 }}>
+      {scrolled ? <Blur dark={dark} fallback={c.barBg} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, borderBottomWidth: hair, borderBottomColor: c.line }} /> : null}
+      <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, paddingHorizontal: 4 }}>
+        <View style={{ flex: 1, alignItems: 'flex-start' }}>
+          {tabs.onBoxes ? (
+            <Pressable accessibilityRole="button" onPress={tabs.onBoxes} hitSlop={8} style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44 }}>
+              <Icon name="back" size={24} color={c.accent} />
+              <Text style={{ fontSize: 17, color: c.accent }}>{t('m.boxes')}</Text>
+            </Pressable>
+          ) : null}
+        </View>
+        <Text numberOfLines={1} style={{ fontSize: 17, fontWeight: '600', color: c.text, opacity: scrolled ? 1 : 0, maxWidth: '50%' }}>{bigTitle}</Text>
+        <View style={{ flex: 1, alignItems: 'flex-end' }}>
+          {threads.length ? (
+            <Pressable accessibilityRole="button" onPress={() => setPicking(true)} hitSlop={8} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 }}>
+              <Text style={{ fontSize: 17, color: c.accent }}>{t('m.select')}</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      </View>
+    </View>
+  ) : null;
+  const swiped = (th: Thread, k: SwipeKind) => {
+    if (k === 'snooze') { tabs?.onSnooze(th.id); return; }
+    if (k === 'archive' || k === 'trash') setGone((g) => new Set(g).add(th.id));
+    act(k, [th.id]);
+  };
   return (
     <View style={{ flex: 1, backgroundColor: c.base }}>
       {bulkBar}
+      {topBar}
       <List
+        onScroll={onScroll} scrollEventThrottle={16} keyboardDismissMode="on-drag"
         data={gone.size ? threads.filter((x) => !gone.has(x.id)) : threads} keyExtractor={(x) => String(x.id)} ListHeaderComponent={selMode ? undefined : header} ListFooterComponent={footer ?? undefined}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(false); }} tintColor={c.text3} />}
         onEndReachedThreshold={0.5} onEndReached={() => { if (cursor && !loading) load(true); }}
         renderItem={({ item }) => (
           <Row th={item} route={route} mine={mine} accounts={accounts} phone={phone} open={openId === item.id} picked={sel.has(item.id)} selMode={selMode}
             swipe={touch && !selMode} notify={notify}
-            onPress={() => (selMode ? toggle(item.id) : onOpen(item.id))} onLongPress={() => toggle(item.id)}
-            onSwipe={(dir) => { setGone((g) => new Set(g).add(item.id)); act(dir === 'left' ? 'archive' : 'trash', [item.id]); }} />
+            onPress={() => (selMode ? toggle(item.id) : onOpen(item.id))} onLongPress={() => (tabs && !selMode ? tabs.onPeek(item) : toggle(item.id))}
+            onSwipe={(k) => swiped(item, k)} />
         )} />
     </View>
   );
@@ -175,7 +222,7 @@ function DraftRow({ d, onPress, phone }: { d: Draft; onPress: () => void; phone:
 
 type RowProps = {
   th: Thread; route: Route; mine: Set<string>; accounts: Account[]; phone: boolean; open: boolean; picked: boolean; selMode: boolean; swipe: boolean;
-  onPress: () => void; onLongPress: () => void; onSwipe: (dir: 'left' | 'right') => void; notify: (s: string) => void;
+  onPress: () => void; onLongPress: () => void; onSwipe: (k: SwipeKind) => void; notify: (s: string) => void;
 };
 
 export function Row({ th, route, mine, accounts, phone, open, picked, selMode, swipe, onPress, onLongPress, onSwipe, notify }: RowProps) {
@@ -191,15 +238,17 @@ export function Row({ th, route, mine, accounts, phone, open, picked, selMode, s
     th.needs_reply ? <Chip key="r" text={t('row.needs_reply')} tone="reply" /> : null,
     route.box !== 'inbox' && th.category && th.category !== 'important' && th.category !== 'other' ? <Chip key="c" text={t(`cat.${th.category}`)} /> : null,
   ].filter(Boolean);
+  // Sağa: kısa okundu/okunmadı (mavi), uzun ertele (turuncu, yalnız gelen kutusu). Sola: kısa arşiv (yeşil), uzun sil (kırmızı).
+  const sw = (k: SwipeKind, color: string, icon: string, remove?: boolean): SwipeAct => ({
+    color, label: t(k === 'read' ? 'act.read' : k === 'unread' ? 'act.unread' : `act.${k}`), remove, run: () => onSwipe(k),
+    icon: <View style={{ alignItems: 'center', gap: 2 }}><Icon name={icon} size={24} color="#ffffff" /><Text style={{ color: '#ffffff', fontWeight: '600', fontSize: 13 }}>{t(k === 'read' ? 'act.read' : k === 'unread' ? 'act.unread' : `act.${k}`)}</Text></View>,
+  });
+  const inbox = th.folder_roles.includes('inbox');
+  const right = [sw(th.unread ? 'read' : 'unread', c.swArchive, th.unread ? 'mailOpen' : 'mail'), ...(inbox ? [sw('snooze', c.swSnooze, 'clock')] : [])];
+  const left = route.box === 'trash' ? [] : inbox ? [sw('archive', c.okFill, 'archive', true), sw('trash', c.dangerFill, 'trash', true)] : [sw('trash', c.dangerFill, 'trash', true)];
   const label = `${th.unread ? `${t('unread')}. ` : ''}${p.text}. ${th.subject || t('nosubject')}. ${fmtShort(th.date)}`;
   return (
-    <SwipeRow enabled={swipe} canLeft={route.box === 'inbox'} canRight={route.box !== 'trash'} onCommit={onSwipe} background={(dir) => (
-        <View style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 22, gap: 8,
-          justifyContent: dir === 'left' ? 'flex-end' : 'flex-start', backgroundColor: dir === 'left' ? c.swArchive : c.dangerFill }}>
-          <Icon name={dir === 'left' ? 'archive' : 'trash'} size={22} color="#ffffff" />
-          <Text style={{ color: '#ffffff', fontWeight: '600', fontSize: 14 }}>{t(dir === 'left' ? 'act.archive' : 'act.trash')}</Text>
-        </View>
-      )}>
+    <SwipeRow enabled={swipe} right={right} left={left}>
         <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: picked }} onPress={onPress} onLongPress={onLongPress} delayLongPress={480}
           style={({ pressed }) => ({ flexDirection: 'row', gap: 8, paddingVertical: 10, paddingLeft: phone ? 4 : 2, paddingRight: phone ? 16 : 12,
             marginHorizontal: phone ? 0 : 8, borderRadius: phone ? 0 : 12, backgroundColor: hl ? c.selBg : picked ? c.accentSoft : pressed ? c.surface2 : c.base })}>
