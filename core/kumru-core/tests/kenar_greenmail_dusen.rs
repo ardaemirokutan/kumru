@@ -223,19 +223,6 @@ async fn sync_dene(o: &Ortam) {
     panic!("3 denemede toparlanamadı: {son:?}");
 }
 
-/// Kopuk bağlantıdan sonra ilk eşitleme eski (ölü) bağlantıya çarpıp düşebilir; en çok 3 denemede toparlamalı.
-async fn sync_dene(o: &Ortam) {
-    let backend = o.app.backend(o.account_id).unwrap();
-    let mut son = None;
-    for i in 1..=3 {
-        match tokio::time::timeout(Duration::from_secs(60), backend.sync_all(&o.app)).await.expect("eşitleme kilitlendi") {
-            Ok(()) => { if i > 1 { println!("  eşitleme {i}. denemede toparladı (ilk hata: {son:?})"); } return; }
-            Err(e) => { println!("  eşitleme {i}. deneme düştü: {e:?}"); son = Some(e); tokio::time::sleep(Duration::from_secs(1)).await; }
-        }
-    }
-    panic!("3 denemede toparlanamadı: {son:?}");
-}
-
 // DÜŞEN TEST (gerçek hata): ürün düzeltilince kenar_greenmail.rs içine taşınır.
 /// Aynı postaya aynı anda iki taşıma (arşiv + çöp): son durumda posta tek klasörde, yerel ve sunucu aynı.
 #[tokio::test(flavor = "multi_thread")]
