@@ -70,6 +70,8 @@ pub struct App {
     last_unread: Mutex<Option<i64>>,
     classify_gen: AtomicU64,
     classify_running: AtomicBool,
+    /// Posta eylemleri (taşıma, bayrak, geri alma) tek sırada: bkz. mail::apply_action.
+    pub action_lock: tokio::sync::Mutex<()>,
     /// Son ek budaması (attachment_keep_days), ms.
     pruned_at: std::sync::atomic::AtomicI64,
     pub demo_seq: AtomicU64,
@@ -105,7 +107,7 @@ impl App {
         let app = Arc::new_cyclic(|me| App {
             demo: opts.demo, key, proxy_key: sub("img-proxy"), cookie_key: sub("cookie"), db: Mutex::new(db), settings_cache: Mutex::new(None), models_cache: Mutex::new(None),
             undo: Mutex::new(Vec::new()), loading: Mutex::new(HashMap::new()), bus: broadcast::channel(256).0, last_unread: Mutex::new(None),
-            classify_gen: AtomicU64::new(0), classify_running: AtomicBool::new(false), pruned_at: std::sync::atomic::AtomicI64::new(0), demo_seq: AtomicU64::new(0), closed: AtomicBool::new(false), opts, me: me.clone(),
+            classify_gen: AtomicU64::new(0), classify_running: AtomicBool::new(false), action_lock: tokio::sync::Mutex::new(()), pruned_at: std::sync::atomic::AtomicI64::new(0), demo_seq: AtomicU64::new(0), closed: AtomicBool::new(false), opts, me: me.clone(),
             backends: Mutex::new(HashMap::new()), sending: tokio::sync::Mutex::new(()), oauth: Default::default(), push: Default::default(),
             google_default, avatars: Default::default(),
         });

@@ -132,6 +132,12 @@ export async function ingest(app, { accountId, folderId, uid = null, raw, flags 
   });
 }
 
+/** Tam eşitlemeden sonra uzlaştırma (Gmail dışı; Gmail'in kendi hayalet temizliği var): uid'siz yerel kopya, aynı Message-ID'li
+ *  sunucuda doğrulanmış (uid'li) kopya BAŞKA klasörde varsa bayattır (ör. aynı postaya eşzamanlı arşiv + çöp). Yanlış silinse de
+ *  posta sunucudaysa sonraki eşitleme onu yeniden indirir. Rust: store.rs STALE_COPIES (aynı metin). */
+export const STALE_COPIES = `SELECT g.id FROM messages g WHERE g.account_id = ? AND g.uid IS NULL AND g.msgid IS NOT NULL
+    AND EXISTS (SELECT 1 FROM messages o WHERE o.account_id = g.account_id AND o.msgid = g.msgid AND o.folder_id <> g.folder_id AND o.uid IS NOT NULL)`;
+
 export function deleteMessages(db, ids) {
   tx(db, () => {
     for (const id of ids) {

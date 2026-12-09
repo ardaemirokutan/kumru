@@ -339,6 +339,14 @@ impl Backend {
                 }
                 self.sync_folder(app, gi(&f, "id")).await?;
             }
+            if !self.is_gmail(app) {
+                let db = app.db();
+                let stale: Vec<i64> = rows(&db, crate::store::STALE_COPIES, [self.account_id])?.iter().map(|r| gi(r, "id")).collect();
+                if !stale.is_empty() {
+                    delete_messages(&db, &stale)?;
+                    app.emit(&db, "mail", json!({}));
+                }
+            }
             Ok(())
         }
         .await;

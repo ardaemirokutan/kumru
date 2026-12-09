@@ -252,3 +252,28 @@ test('AI anahtarları: ana anahtar kapalıyken hiçbir özellik (ve otomatik sı
     assert.equal(provider.requests.length, 0, 'kapalı tek özellik de istek yapmaz');
   } finally { await s.close(); }
 });
+
+// Test mühendisi bulgusu (Rust kenar_greenmail_dusen): aynı postaya aynı anda arşiv + çöp; sunucuda tek kopya kalırken
+// yerelde uid'siz bayat kopya kalıyordu. Eylemler sıraya girer; tam eşitleme uid'siz bayat kopyayı uzlaştırır.
+test('aynı postaya eşzamanlı arşiv + çöp: yerelde ve sunucuda tek kopya, aynı klasör', async () => {
+  const server = new FakeImapServer({ gmail: false, boxes: [{ path: 'INBOX', name: 'INBOX', label: 'INBOX' }, { path: 'Archive', name: 'Archive', specialUse: '\\Archive', label: 'Archive' },
+    { path: 'Trash', name: 'Trash', specialUse: '\\Trash', label: 'Trash' }] });
+  await server.deliver({ subject: 'Eşzamanlı taşıma' });
+  const app = await createApp({ quiet: true, imapClient: () => server.client(), retryMs: 15 });
+  const id = insertAccount(app, { name: 'Ben', email: 'ben@example.com', provider: 'other', imap_host: 'imap.example.com', imap_port: 993, imap_security: 'tls',
+    smtp_host: 'smtp.example.com', smtp_port: 465, smtp_security: 'tls', username: 'ben@example.com', password: 'gizli' });
+  const b = app.backend(id);
+  b.stopped = false;
+  await b.syncAll();
+  const mid = app.db.prepare('SELECT id FROM messages').get().id;
+  const { applyAction } = await import('../../src/mail.js');
+  const r = await Promise.allSettled([applyAction(app, { action: 'archive', message_ids: [mid] }), applyAction(app, { action: 'trash', message_ids: [mid] })]);
+  assert.ok(r.every((x) => x.status === 'fulfilled'), JSON.stringify(r.map((x) => x.reason?.message)));
+  await b.syncAll();
+  const rows = app.db.prepare('SELECT m.uid, f.path FROM messages m JOIN folders f ON f.id = m.folder_id').all();
+  const onServer = server.msgs.filter((m) => [...m.labels].length).map((m) => [...m.labels]).flat();
+  assert.equal(rows.length, 1, JSON.stringify(rows));
+  assert.ok(rows[0].uid != null);
+  assert.deepEqual(onServer, [rows[0].path]);
+  await app.close();
+});
