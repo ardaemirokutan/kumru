@@ -225,21 +225,23 @@ describe('telefon yetenekleri', () => {
   it('eşleştirme: QR okut, hesap + şifre + onay, zarflı istek, kayıt', async () => {
     const util = require('util'); Object.assign(globalThis, { TextEncoder: util.TextEncoder, TextDecoder: util.TextDecoder });
     const nc = require('node:crypto');
-    const { b64u, open, seal } = require('../src/phone');
+    const { b64u, fingerprint, open, seal } = require('../src/phone');
+    const ids = nc.generateKeyPairSync('ed25519'), idPub = new Uint8Array(ids.publicKey.export({ format: 'der', type: 'spki' }).subarray(12));
     const crypto = {
       sha256: async (b: Uint8Array) => new Uint8Array(nc.createHash('sha256').update(b).digest()),
       random: (n: number) => new Uint8Array(nc.randomBytes(n)),
       gcmSeal: async (k: any, n: any, p: any, a: any) => { const c = nc.createCipheriv('aes-256-gcm', k, n); c.setAAD(a); return new Uint8Array(Buffer.concat([c.update(p), c.final(), c.getAuthTag()])); },
       gcmOpen: async (k: any, n: any, d: any, a: any) => { const c = nc.createDecipheriv('aes-256-gcm', k, n); c.setAAD(a); c.setAuthTag(d.subarray(d.length - 16)); return new Uint8Array(Buffer.concat([c.update(d.subarray(0, d.length - 16)), c.final()])); },
+      ed25519Verify: async (pub: Uint8Array, m: Uint8Array, sig: Uint8Array) => nc.verify(null, m, nc.createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: b64u(pub) }, format: 'jwk' }), sig),
     };
     const key = new Uint8Array(32).fill(5), hk = (i: string) => new Uint8Array(nc.hkdfSync('sha256', key, 'kumru-pair-v1', i, 32));
     let inner: any;
     (globalThis as any).fetch = async (_u: string, init: any) => {
       inner = await open(crypto, hk('request'), 'K7MZ2QXA', JSON.parse(init.body).sealed);
-      return { ok: true, status: 200, json: async () => ({ device_id: 'd1', sealed: await seal(crypto, hk('response'), 'K7MZ2QXA', { device_secret: 's1', accounts: [{ ok: true, account_id: 9 }] }) }) };
+      return { ok: true, status: 200, json: async () => ({ device_id: 'd1', server_id: b64u(idPub), sig: b64u(nc.sign(null, Buffer.from('kumru-pair-v1\npair\nK7MZ2QXA\nd1'), ids.privateKey)), sealed: await seal(crypto, hk('response'), 'K7MZ2QXA', { device_secret: 's1', accounts: [{ ok: true, account_id: 9 }] }) }) };
     };
     const saved: any[] = [];
-    const qr = JSON.stringify({ kumru_pair: 1, server: 'http://192.168.1.20:8094', code: 'K7MZ2QXA', key: b64u(key) });
+    const qr = JSON.stringify({ kumru_pair: 1, server: 'http://192.168.1.20:8094', code: 'K7MZ2QXA', key: b64u(key), id: b64u(idPub) });
     const pair = { Scanner: ({ onScan }: any) => <button onClick={() => onScan(qr)}>sahte-tarayici</button>, camera: async () => true, pushToken: async () => 'ExponentPushToken[x]',
       load: () => null, save: (p: any) => saved.push(p), crypto };
     const { api } = mkApi({ 'GET /api/settings': settings, 'GET /api/accounts': accounts });
@@ -247,6 +249,7 @@ describe('telefon yetenekleri', () => {
     fireEvent.click(await screen.findByRole('button', { name: T('pair.scan') }));
     fireEvent.click(await screen.findByText('sahte-tarayici'));
     await screen.findByText(T('pair.found'));
+    expect(screen.getByText(T('pair.found.d', { server: 'http://192.168.1.20:8094', fp: fingerprint(idPub) }), { normalizer: (x) => x })).toBeTruthy();   // adres + parmak izi onaydan önce
     expect(screen.getByText(T('pair.acc.oauth'))).toBeTruthy();   // OAuth hesabı seçilemez
     fireEvent.click(screen.getByLabelText('a@example.com'));
     const go = screen.getByRole('button', { name: T('pair.go') });
@@ -256,6 +259,6 @@ describe('telefon yetenekleri', () => {
     click('pair.go');
     await screen.findByText(T('pair.on'));
     expect(inner).toEqual({ credentials_consent: true, accounts: [{ provider: 'gmail', email: 'a@example.com', password: 'uyg-sifre', name: 'A' }] });
-    expect(saved[0]).toEqual({ server: 'http://192.168.1.20:8094', device_id: 'd1', device_secret: 's1', privacy: 'sender_subject' });
+    expect(saved[0]).toEqual({ server: 'http://192.168.1.20:8094', device_id: 'd1', device_secret: 's1', privacy: 'sender_subject', server_id: b64u(idPub) });
   });
 });

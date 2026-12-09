@@ -829,7 +829,7 @@ curl -s -b cj -H "Origin: $B" -H 'content-type: application/json' -d '{"thread_i
 ## 18. Telefon eşleştirme, push bildirimi, AI harcama sınırı (yalnız Rust motoru)
 
 Node motoru bu uçlara `501 not_implemented` döner. Yeni hata kodları: `401 bad_pair_code`, `400 consent_required`, `400 sealed_required`, `400 bad_sealed`, `403 lan_only`,
-`409 too_many_devices`, `409 ai_budget_exceeded`. Yeni SSE olayı: `ai_budget` `{"exceeded": true, "limit_usd": 2, "spent_usd": 2.01}`.
+`401 stale_request`, `401 replayed_request`, `409 too_many_devices`, `409 ai_budget_exceeded`. Telefon tarafında (sunucu dönmez) `bad_server_sig`: sunucu kimliği doğrulanamadı. Yeni SSE olayı: `ai_budget` `{"exceeded": true, "limit_usd": 2, "spent_usd": 2.01}`.
 
 Amaç: telefon kapalıyken de yeni **Önemli** posta bildirimi. Ev sunucusu eşleşen hesapları izler (olağan hesap olarak eklenir, IMAP IDLE)
 ve yeni Önemli postada Expo Push API'ye (`https://exp.host/--/api/v2/push/send`, başka adrese değil) istek atar. Bildirim, `notify`
@@ -839,10 +839,15 @@ screener'daki postada gitmez). Cihaz başına dakikada en çok 5 bildirim (fazla
 Cihaz kayıtları (belirteç dahil) diskte şifreli durur; belirteç, cihaz sırrı ve hesap bilgisi hiçbir yanıtta ve günlükte görünmez.
 
 ### 18.1 Arayüz (oturumlu)
-- `POST /api/push/pair-code` → `{"code": "K7MZ2QXA", "expires_at": 1796671690683, "server": "http://192.168.1.20:8094", "qr": "{\"kumru_pair\":1,\"server\":\"...\",\"code\":\"K7MZ2QXA\",\"key\":\"<43 karakter base64url>\"}"}`.
+- `POST /api/push/pair-code` → `{"code": "K7MZ2QXA", "expires_at": 1796671690683, "server": "http://192.168.1.20:8094", "fingerprint": "1A2B 3C4D 5E6F 7A8B 9C0D", "qr": "{\"kumru_pair\":1,\"server\":\"...\",\"code\":\"K7MZ2QXA\",\"key\":\"<43 karakter base64url>\",\"id\":\"<43 karakter base64url>\"}"}`.
   Kod 8 harf, **5 dakika**, tek kullanımlık; yeni kod öncekini geçersiz kılar; 5 hatalı denemede silinir. `key` 32 baytlık rastgele
   eşleştirme sırrıdır (base64url, dolgusuz); **yalnız QR'da** bulunur (arayüz onu metin olarak göstermez), kodla birlikte tek kullanımdan sonra silinir. `server` isteğin geldiği adrestir:
-  arayüz yerel ağ adresiyle açılmış olmalı (tünel/alan adı adresi telefondan eşleştirme için kullanılamaz). Arayüz `qr` metnini QR olarak gösterir.
+  arayüz yerel ağ adresiyle açılmış olmalı: `server` yalnız `http(s)://<10/8 | 172.16/12 | 192.168/16 | 169.254/16 | 127/8 | [::1] | [fc00::/7] | [fe80::/10] | *.local>[:port]`
+  olabilir, değilse `403 lan_only` (tünel/alan adı adresiyle kod üretilmez). Telefon aynı kuralı QR'da uygular: yerel olmayan adresli QR reddedilir
+  (kötü niyetli QR hesap kimliklerini internetteki bir sunucuya gönderemez).
+  **Sunucu kimliği:** sunucu ilk kullanımda kalıcı bir Ed25519 anahtarı üretir (`settings.push_identity_enc`, diskte şifreli). `id` açık anahtarın
+  32 baytıdır (base64url); `fingerprint` açık anahtarın ilk 10 baytı, BÜYÜK onaltılık 4'lü gruplar. Arayüz `qr` metnini QR olarak ve `fingerprint`'i
+  yanında gösterir; telefon onay ekranında sunucu adresini ve QR'daki `id`'den hesapladığı parmak izini gösterir (kullanıcı karşılaştırır).
 - `GET /api/push/devices` → `{"devices": [{"id": "9f2c...", "name": "iPhone", "accounts": [1, 3], "privacy": "sender_subject", "active": true, "created_at": 1796671690683}]}`
 - `DELETE /api/push/devices/:id` → `{"ok": true}`. Eşleştirmeyle eklenmiş ve başka cihazın izlemediği hesaplar (yerel postalarıyla) silinir.
 
@@ -868,15 +873,27 @@ taşımamalı; aksi `403 lan_only`. Gövde en çok 256 KB.
   `accounts` (en çok 10) yalnız zarfta ve `credentials_consent: true` ile (`400 consent_required`); her biri sunucuda sınanıp eklenir,
   aynı adres zaten ekliyse ona bağlanır. Şimdilik yalnız şifreli (uygulama şifresi) hesaplar; OAuth hesapları aktarılamaz.
   `copy_ai: true` ise sunucudaki AI ayarı (anahtar dahil) yanıt zarfında döner, telefon kendi `PATCH /api/settings` ile kaydeder.
-  Yanıt (zarflı istek): `{"device_id": "9f2c...", "summary": {"ok": 1, "failed": 1}, "sealed": {"nonce", "data"}}` (düz kısımda yalnız sayılar);
+  Yanıt (zarflı istek): `{"device_id": "9f2c...", "summary": {"ok": 1, "failed": 1}, "server_id": "<id>", "sig": "<imza>", "sealed": {"nonce", "data"}}` (düz kısımda yalnız sayılar);
   yanıt zarfının düz metni `{"device_secret": "<sakla>", "accounts": [{"ok": true, "account_id": 3, "created": true}, {"ok": false, "error": {"code": "connection_failed", "message": "..."}}], "ai": null | {"provider", "model", "base_url", "api_key"}}`
   (`accounts` istekteki sırayla).
+  **Sunucu imzası:** `sig` = base64url(Ed25519(kimlik anahtarı, `"kumru-pair-v1\npair\n" + KOD + "\n" + device_id`)), `\n` tek satır sonu baytı.
+  Telefon `server_id`'nin QR'daki `id` ile aynı olduğunu ve imzayı doğrular, değilse eşleşmeyi kullanmaz; `server_id`'yi saklar (TOFU) ve
+  sonraki yanıtları onunla doğrular.
   **Elle girilen kod (QR yok, sır yok):** yalnız düz eşleşme (hesap ve AI aktarımı kapalı); yanıt `{"device_id", "device_secret", "summary": {"ok": 0, "failed": 0}}`
-  düz döner. Risk: aynı ağdaki dinleyici bu cihaz sırrını görebilir (bildirim gizlilik ayarını değiştirebilir ya da eşleşmeyi kaldırabilir);
+  düz döner (`server_id` ve `sig` de). Risk: aynı ağdaki dinleyici bu cihaz sırrını görebilir (bildirim gizlilik ayarını değiştirebilir ya da eşleşmeyi kaldırabilir);
   sunucuda hesap ya da AI anahtarı açığa çıkmaz. Böyle eşleşen cihaz hesap izlemez (hesap aktarımı zarf ister).
   Gövde geçersizse kod harcanmaz. Hatalar: `401 bad_pair_code`, `429 too_many_attempts`, `409 too_many_devices` (en çok 10).
-- `PATCH /api/pair` (`Authorization: Bearer <device_secret>`): `{"privacy": "minimal"}` ve/veya `{"expo_token": "..."}` → `{"ok": true, "device": {...}}`.
-- `DELETE /api/pair` (aynı başlık) → `{"ok": true}`: eşleşme kaldırılır (bkz. 18.1 DELETE).
+- **İmzalı istek (PATCH/DELETE).** Cihaz sırrı ağda gitmez; her istek imzalanır:
+  `Authorization: Kumru-HMAC <device_id>.<ms>.<nonce>.<imza>`; `ms` Unix milisaniye, `nonce` her istekte yeni 16 rastgele bayt (base64url, 16-64 karakter),
+  `imza` = base64url(HMAC-SHA256(anahtar = device_secret'in UTF-8 baytları, `YÖNTEM + "\n/api/pair\n" + ms + "\n" + nonce + "\n" + hex(SHA-256(ham gövde))`)).
+  Boş gövdenin özeti boş dizenin SHA-256'sıdır. Hatalar: imza yok/yanlış/eski `Bearer`/bilinmeyen cihaz `401 unauthorized`; sunucu saatinden ±5 dakikadan
+  fazla sapma `401 stale_request`; aynı cihazdan aynı nonce ikinci kez `401 replayed_request` (nonce'lar 10 dk bellekte tutulur; yeniden başlatmada unutulur).
+  Bu değişiklikten önce (Bearer ile) eşleşmiş cihazların kaydında sır yoktur: yeniden eşleştirme gerekir.
+  Yanıtta `sig` = base64url(Ed25519(kimlik anahtarı, `"kumru-pair-v1\nresp\n" + YÖNTEM + "\n" + nonce`)); telefon saklı `server_id` ile doğrular.
+- `PATCH /api/pair` gövdesi `{"sealed": {"nonce", "data"}}`: zarf 18.2'deki biçimde, anahtar `HKDF-SHA256(IKM = device_secret'in UTF-8 baytları,
+  salt = "kumru-pair-v1", info = "device")`, AAD = isteğin `nonce`'u. Düz metni `{"privacy": "minimal"}` ve/veya `{"expo_token": "..."}`.
+  Düz gövdede `expo_token` `400 sealed_required`; düz `{"privacy": ...}` de kabul edilir. → `{"ok": true, "device": {...}, "sig": "..."}`.
+- `DELETE /api/pair` (gövdesiz, imzalı) → `{"ok": true, "sig": "..."}`: eşleşme kaldırılır (bkz. 18.1 DELETE).
 
 ### 18.3 Aylık AI harcama sınırı
 Her motorda (sunucu, masaüstü, telefon) bulut AI çağrılarından (Anthropic, OpenAI uyumlu) önce denetlenir; Ollama ve sahte sağlayıcı sayılmaz.

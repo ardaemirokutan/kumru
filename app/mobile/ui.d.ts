@@ -16,12 +16,13 @@ declare module '@kumru/ui' {
     phone?: PhoneKit;
   };
   // @kumru/ui-ayarlar/src/phone.ts ile aynı (paket metro ile bağlandığı için tür burada yinelenir).
-  export type Pairing = { server: string; device_id: string; device_secret: string; privacy: 'sender_subject' | 'minimal' };
+  export type Pairing = { server: string; device_id: string; device_secret: string; privacy: 'sender_subject' | 'minimal'; server_id?: string };
   export interface PairCrypto {
     sha256(b: Uint8Array): Promise<Uint8Array>;
     random(n: number): Uint8Array;
     gcmSeal(key: Uint8Array, nonce: Uint8Array, plain: Uint8Array, aad: Uint8Array): Promise<Uint8Array>;
     gcmOpen(key: Uint8Array, nonce: Uint8Array, data: Uint8Array, aad: Uint8Array): Promise<Uint8Array>;
+    ed25519Verify(publicKey: Uint8Array, msg: Uint8Array, sig: Uint8Array): Promise<boolean>;
   }
   export interface PhoneKit {
     name: string;

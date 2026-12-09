@@ -2,7 +2,7 @@
 import React, { useState } from 'react';
 import { Text, View } from 'react-native';
 import { Btn, Field, Note, P, Row, Screen, Section, Seg, Toggle, errText, useConfirm, useK, useLoad } from './kit';
-import { accountBody, pairRequest, pairWithServer, parseQr, type Pairing, type PhoneKit, type Privacy, type Qr } from './phone';
+import { accountBody, fingerprint, pairRequest, pairWithServer, parseQr, type Pairing, type PhoneKit, type Privacy, type Qr } from './phone';
 
 type Kit = NonNullable<PhoneKit['pair']>;
 type Res = { email: string; ok: boolean; text?: string };
@@ -46,14 +46,14 @@ export function PairPane({ back, kit, name }: { back: () => void; kit: Kit; name
           <Note title={t('pair.on')}>{t('pair.on.d', { server: cur.server })}</Note>
           {privSeg(async (v) => {
             const old = privacy; setPrivacy(v);
-            try { await pairRequest(cur, 'PATCH', { privacy: v }); const n = { ...cur, privacy: v }; kit.save(n); setCur(n); setMsg(null); } catch (e) { setPrivacy(old); err(e); }
+            try { await pairRequest(kit.crypto, cur, 'PATCH', { privacy: v }); const n = { ...cur, privacy: v }; kit.save(n); setCur(n); setMsg(null); } catch (e) { setPrivacy(old); err(e); }
           })}
           {msg ? <Text accessibilityLiveRegion="polite" style={{ color: msg.ok ? th.colors.ok : th.colors.danger, fontSize: 15 }}>{msg.text}</Text> : null}
           {res ? <Section title={t('pair.res')}>{res.map((r) => <Row key={r.email} label={r.email} sub={r.ok ? t('pair.res.ok') : r.text} />)}</Section> : null}
           <Btn kind="danger" label={t('pair.remove')} busy={busy} onPress={async () => {
             if (!await ask({ title: t('pair.remove'), text: t('pair.remove.q'), ok: t('pair.remove'), danger: true })) return;
             setBusy(true);
-            try { await pairRequest(cur, 'DELETE'); }
+            try { await pairRequest(kit.crypto, cur, 'DELETE'); }
             catch (e: any) {
               // Sunucuya ulaşılamazsa yerel kayıt yine silinsin mi? Kullanıcıya sorulur; sunucuda cihaz kalırsa oradan kaldırılır.
               if (!(e?.code === 'unauthorized' || await ask({ title: t('pair.remove'), text: t('pair.remove.offline'), ok: t('pair.remove.local'), danger: true }))) { setBusy(false); return err(e); }
@@ -80,7 +80,7 @@ export function PairPane({ back, kit, name }: { back: () => void; kit: Kit; name
       setRes(chosen.map((a, i) => ({ email: a.email, ok: !!r.accounts[i]?.ok, text: r.accounts[i]?.error?.message })));
     } catch (e: any) {
       // Kod tek kullanımlıktır: zarf/kod hatasında yeni QR gerekir.
-      if (['bad_pair_code', 'too_many_attempts', 'bad_sealed'].includes(e?.code)) setQr(null);
+      if (['bad_pair_code', 'too_many_attempts', 'bad_sealed', 'bad_server_sig'].includes(e?.code)) setQr(null);
       err(e);
     }
     setBusy(false);
@@ -95,7 +95,7 @@ export function PairPane({ back, kit, name }: { back: () => void; kit: Kit; name
         </>
       ) : (
         <>
-          <Note title={t('pair.found')}>{t('pair.found.d', { server: qr.server })}</Note>
+          <Note title={t('pair.found')}>{t('pair.found.d', { server: qr.server, fp: fingerprint(qr.id) })}</Note>
           {privSeg(setPrivacy)}
           <Section title={t('pair.acc')} hint={t('pair.acc.h')}>
             {accounts.map((a) => a.auth === 'oauth'

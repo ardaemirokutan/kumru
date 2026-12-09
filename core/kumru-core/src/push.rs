@@ -4,13 +4,17 @@
 // (mail.rs on_new_inbox_message) eşleşmiş cihazlara https://exp.host üzerinden bildirim gider.
 // Güvenlik: kod 5 dk, tek kullanımlık, 5 hatalı denemede silinir; belirteç ve cihaz kayıtları diskte şifreli (settings.push_devices_enc);
 // belirteç, hesap bilgisi ve sırlar günlüğe yazılmaz; ağda yalnız QR'daki sırla şifreli zarfta (sealed) taşınır.
+// Sunucu kimliği: kalıcı Ed25519 anahtarı (QR'da açık anahtar, telefon ilk eşleşmede saklar, yanıt imzalarını doğrular).
+// Sonraki istekler (PATCH/DELETE) cihaz sırrıyla HMAC imzalı; ±5 dk zaman penceresi, nonce tekrarı reddedilir.
 use crate::app::App;
 use crate::db::{exec, row};
 use crate::secret::{decrypt, encrypt, hmac_sha256};
 use crate::util::*;
 use rusqlite::Connection;
 use serde_json::json;
+use ring::signature::{Ed25519KeyPair, KeyPair};
 use std::collections::{HashMap, HashSet};
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 
 const EXPO_URL: &str = "https://exp.host/--/api/v2/push/send";
@@ -21,6 +25,9 @@ const MAX_ACCOUNTS: usize = 10;
 /// Cihaz başına dakikada en çok bu kadar bildirim; fazlası düşer.
 const RATE_PER_MIN: usize = 5;
 const STORE_KEY: &str = "push_devices_enc";
+const ID_KEY: &str = "push_identity_enc";
+/// İmzalı isteğin zaman damgası sunucu saatinden en çok bu kadar sapabilir.
+const SKEW_MS: i64 = 5 * 60 * 1000;
 
 struct Code {
     code: String,
@@ -35,6 +42,9 @@ type Sent = HashMap<String, (Vec<i64>, HashSet<i64>)>;
 pub struct Push {
     code: Mutex<Option<Code>>,
     sent: Mutex<Sent>,
+    /// "cihaz.nonce" -> görülme anı; 2 x SKEW_MS sonra unutulur (o zamana dek aynı damga zaten pencere dışıdır).
+    // shortcut: bellekte; yeniden başlatmadan sonraki 5 dk içinde eski istek tekrar oynatılabilir. Gerekirse db'ye yazılır.
+    nonces: Mutex<HashMap<String, i64>>,
 }
 
 // ---- kalıcı kayıt (şifreli JSON dizisi) ----
@@ -48,24 +58,69 @@ fn save(app: &App, db: &Connection, list: &[Obj]) -> Res<()> {
     let v = encrypt(&app.key, &serde_json::to_string(list)?);
     exec(db, "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [STORE_KEY, v.as_str()]).map(|_| ())
 }
-fn secret_hash(app: &App, secret: &str) -> String {
-    hex(&hmac_sha256(&app.key, format!("push-device:{secret}").as_bytes()))
+
+// ---- sunucu kimliği (Ed25519, settings.push_identity_enc'te şifreli PKCS#8) ----
+fn identity(app: &App, db: &Connection) -> Res<Ed25519KeyPair> {
+    let pkcs8 = match row(db, "SELECT value FROM settings WHERE key = ?", [ID_KEY])? {
+        Some(r) => b64_decode(&decrypt(&app.key, gs(&r, "value")).map_err(internal)?).ok_or_else(|| internal("kimlik anahtarı bozuk"))?,
+        None => {
+            let k = Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new()).map_err(|_| internal("kimlik anahtarı üretilemedi"))?.as_ref().to_vec();
+            exec(db, "INSERT INTO settings (key, value) VALUES (?, ?)", [ID_KEY, encrypt(&app.key, &b64(&k)).as_str()])?;
+            k
+        }
+    };
+    Ed25519KeyPair::from_pkcs8(&pkcs8).map_err(|_| internal("kimlik anahtarı bozuk"))
+}
+/// İnsanın karşılaştıracağı parmak izi: açık anahtarın ilk 10 baytı, 4'lü onaltılık gruplar ("1A2B 3C4D 5E6F 7A8B 9C0D").
+pub fn fingerprint(public: &[u8]) -> String {
+    hex(&public[..10]).to_uppercase().as_bytes().chunks(4).map(|c| String::from_utf8_lossy(c).into_owned()).collect::<Vec<_>>().join(" ")
+}
+/// Ed25519 imzası: "kumru-pair-v1\n" + parçalar "\n" ile.
+fn sign(kp: &Ed25519KeyPair, parts: &[&str]) -> String {
+    b64url(kp.sign(["kumru-pair-v1"].iter().chain(parts).copied().collect::<Vec<_>>().join("\n").as_bytes()).as_ref())
+}
+
+/// Yerel adres: RFC1918, 169.254/16, 127/8, ::1, fc00::/7, fe80::/10 (server.rs lan_request de bunu kullanır).
+pub fn local_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(a) => a.is_private() || a.is_loopback() || a.is_link_local(),
+        IpAddr::V6(a) => match a.to_ipv4_mapped() {
+            Some(v4) => local_ip(IpAddr::V4(v4)),
+            None => a.is_loopback() || (a.segments()[0] & 0xfe00) == 0xfc00 || (a.segments()[0] & 0xffc0) == 0xfe80,
+        },
+    }
+}
+/// QR'a yazılacak adres yerel mi: http(s)://<yerel IP ya da *.local>[:port]. Telefon (phone.ts parseQr) aynı kuralı uygular.
+pub fn local_origin(origin: &str) -> bool {
+    let Some(rest) = origin.strip_prefix("http://").or_else(|| origin.strip_prefix("https://")) else { return false };
+    let host = match rest.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(""),
+        None => rest.split(':').next().unwrap_or(""),
+    };
+    match host.parse::<IpAddr>() {
+        Ok(ip) => local_ip(ip),
+        Err(_) => host.len() > 6 && host.to_ascii_lowercase().ends_with(".local"),
+    }
 }
 fn view(d: &Obj) -> J {
     json!({ "id": d["id"], "name": d["name"], "accounts": d["accounts"], "privacy": d["privacy"], "active": d["active"], "created_at": d["created_at"] })
 }
 
 // ---- oturumlu uçlar (arayüz) ----
-/// POST /api/push/pair-code: yeni kod (öncekini geçersiz kılar). qr: telefonun okuyacağı metin (sunucu adresi + kod).
+/// POST /api/push/pair-code: yeni kod (öncekini geçersiz kılar). qr: telefonun okuyacağı metin (sunucu adresi + kod + sır + kimlik).
 pub fn new_code(app: &App, origin: &str) -> Res<J> {
+    if !local_origin(origin) {
+        return Err(err(403, "lan_only", "Eşleştirme için arayüzü yerel ağ adresiyle (ör. http://192.168.1.20:8094) açın"));
+    }
+    let public = identity(app, &app.db())?.public_key().as_ref().to_vec();
     const ALPHA: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // 32 harf: karışan 0/O, 1/I yok; 8 harf = 40 bit
     let code: String = random(8).iter().map(|b| ALPHA[(*b & 31) as usize] as char).collect();
     let expires = app.now() + CODE_MS;
     let key: [u8; 32] = random(32).try_into().expect("32");
     *app.push.code.guard() = Some(Code { code: code.clone(), key, expires, fails: 0 });
     // Sır yalnız QR'da (kamerayla okunur); elle girilen 8 harfli kodla sır yoktur: hesap ve AI aktarımı kapalı kalır.
-    let qr = json!({ "kumru_pair": 1, "server": origin, "code": code, "key": b64url(&key) }).to_string();
-    Ok(json!({ "code": code, "expires_at": expires, "server": origin, "qr": qr }))
+    let qr = json!({ "kumru_pair": 1, "server": origin, "code": code, "key": b64url(&key), "id": b64url(&public) }).to_string();
+    Ok(json!({ "code": code, "expires_at": expires, "server": origin, "fingerprint": fingerprint(&public), "qr": qr }))
 }
 pub fn list(app: &App) -> Res<J> {
     Ok(json!({ "devices": load(app, &app.db())?.iter().map(view).collect::<Vec<_>>() }))
@@ -128,20 +183,54 @@ fn take_code(app: &App, given: &str) -> Res<[u8; 32]> {
     }
     Err(err(401, "bad_pair_code", "Eşleştirme kodu hatalı"))
 }
-/// Authorization: Bearer <cihaz sırrı> -> cihaz dizini.
-fn by_secret(app: &App, all: &[Obj], auth: &str) -> Res<usize> {
-    let s = auth.strip_prefix("Bearer ").unwrap_or("").trim();
-    let h = secret_hash(app, s);
-    all.iter().position(|d| !s.is_empty() && ct_eq(gs(d, "secret_hash").as_bytes(), h.as_bytes())).ok_or_else(|| err(401, "unauthorized", "Cihaz sırrı geçersiz"))
+/// İmzalı istek: `Authorization: Kumru-HMAC <cihaz>.<ms>.<nonce>.<imza>`,
+/// imza = b64url(HMAC-SHA256(cihaz sırrı, "YÖNTEM\n/api/pair\n<ms>\n<nonce>\n<hex(SHA-256(gövde))>")). -> (cihaz dizini, nonce)
+fn verify_request(app: &App, all: &[Obj], method: &str, auth: &str, raw: &[u8]) -> Res<(usize, String)> {
+    let unauth = || err(401, "unauthorized", "İstek imzası geçersiz; telefonu yeniden eşleştirin");
+    let parts: Vec<&str> = auth.strip_prefix("Kumru-HMAC ").unwrap_or("").trim().split('.').collect();
+    let [id, ts, nonce, sig] = parts[..] else { return Err(unauth()) };
+    // Eski (Bearer dönemi) kayıtlarda sır yok: yeniden eşleştirme gerekir.
+    let i = all.iter().position(|d| gs(d, "id") == id && !gs(d, "secret").is_empty()).ok_or_else(unauth)?;
+    let digest: [u8; 32] = <sha2::Sha256 as sha2::Digest>::digest(raw).into();
+    let msg = format!("{method}\n/api/pair\n{ts}\n{nonce}\n{}", hex(&digest));
+    if !ct_eq(b64url(&hmac_sha256(gs(&all[i], "secret").as_bytes(), msg.as_bytes())).as_bytes(), sig.as_bytes()) {
+        return Err(unauth());
+    }
+    let now = app.now();
+    if ts.parse::<i64>().map_or(true, |t| (now - t).abs() > SKEW_MS) {
+        return Err(err(401, "stale_request", "İstek zamanı ±5 dakika dışında; telefonun saatini denetleyin"));
+    }
+    if !(16..=64).contains(&nonce.len()) {
+        return Err(unauth());
+    }
+    let mut seen = app.push.nonces.guard();
+    seen.retain(|_, t| now - *t <= 2 * SKEW_MS);
+    if seen.insert(format!("{id}.{nonce}"), now).is_some() {
+        return Err(err(401, "replayed_request", "Bu istek daha önce kullanıldı"));
+    }
+    Ok((i, nonce.to_string()))
 }
 
-pub async fn pair_endpoint(app: &Arc<App>, method: &str, auth: &str, b: &Obj) -> Res<J> {
+pub async fn pair_endpoint(app: &Arc<App>, method: &str, auth: &str, raw: &[u8], b: &Obj) -> Res<J> {
     match method {
         "POST" => pair(app, b).await,
         "PATCH" => {
             let db = app.db();
             let mut all = load(app, &db)?;
-            let i = by_secret(app, &all, auth)?;
+            let (i, nonce) = verify_request(app, &all, method, auth, raw)?;
+            let secret = gs(&all[i], "secret").to_string();
+            // Belirteç düz HTTP'de yalnız zarfta: K = HKDF(cihaz sırrı, "kumru-pair-v1", "device"), AAD = nonce.
+            if b.contains_key("expo_token") {
+                return Err(err(400, "sealed_required", "expo_token yalnız şifreli zarfla (sealed) gönderilebilir"));
+            }
+            let opened;
+            let b = match g(b, "sealed") {
+                J::Null => b,
+                z => match open(&pair_key(secret.as_bytes(), "device"), &nonce, z)? {
+                    J::Object(o) => { opened = o; &opened }
+                    _ => return Err(err(400, "bad_sealed", "Şifreli zarf çözülemedi")),
+                },
+            };
             if b.contains_key("privacy") {
                 all[i].insert("privacy".into(), json!(privacy_of(b)?));
             }
@@ -151,19 +240,19 @@ pub async fn pair_endpoint(app: &Arc<App>, method: &str, auth: &str, b: &Obj) ->
                 all[i].insert("active".into(), json!(true));
             }
             save(app, &db, &all)?;
-            Ok(json!({ "ok": true, "device": view(&all[i]) }))
+            Ok(json!({ "ok": true, "device": view(&all[i]), "sig": sign(&identity(app, &db)?, &["resp", method, &nonce]) }))
         }
         "DELETE" => {
-            let d = {
+            let (d, sig) = {
                 let db = app.db();
                 let mut all = load(app, &db)?;
-                let i = by_secret(app, &all, auth)?;
+                let (i, nonce) = verify_request(app, &all, method, auth, raw)?;
                 let d = all.remove(i);
                 save(app, &db, &all)?;
-                d
+                (d, sign(&identity(app, &db)?, &["resp", method, &nonce]))
             };
             drop_created_accounts(app, &d).await;
-            Ok(json!({ "ok": true }))
+            Ok(json!({ "ok": true, "sig": sig }))
         }
         _ => Err(err(405, "method_not_allowed", "Bu yol için yöntem desteklenmiyor")),
     }
@@ -230,22 +319,25 @@ async fn pair(app: &Arc<App>, b: &Obj) -> Res<J> {
     let secret = b64url(&random(32));
     let id = hex(&random(8));
     let ai = if g(&inner, "copy_ai") == &J::Bool(true) { ai_copy(app)? } else { J::Null };
-    {
+    // Sır kayıtta düz durur (HMAC doğrulaması için gerekir); kayıt listesinin tamamı diskte şifreli.
+    let (server_id, sig) = {
         let db = app.db();
         let mut all = load(app, &db)?;
-        all.push(json!({ "id": id, "name": name, "token": token, "secret_hash": secret_hash(app, &secret), "accounts": watched, "created_accounts": created,
+        all.push(json!({ "id": id, "name": name, "token": token, "secret": secret, "accounts": watched, "created_accounts": created,
             "privacy": privacy, "active": true, "created_at": app.now() }).as_object().cloned().unwrap_or_default());
         save(app, &db, &all)?;
-    }
+        let kp = identity(app, &db)?;
+        (b64url(kp.public_key().as_ref()), sign(&kp, &["pair", &code, &id]))
+    };
     app.log(&format!("telefon eşleşti ({} hesap izleniyor)", watched.len()));
     if sealed.is_null() {
         // Elle girilen kodla düz eşleşme: hesap/AI aktarımı yok; cihaz sırrı düz döner (bkz. API.md §18.2 risk notu).
-        return Ok(json!({ "device_id": id, "device_secret": secret, "summary": { "ok": 0, "failed": 0 } }));
+        return Ok(json!({ "device_id": id, "device_secret": secret, "summary": { "ok": 0, "failed": 0 }, "server_id": server_id, "sig": sig }));
     }
     // Hesap sonuçları (hata iletileri dahil) zarfta; düz yanıtta yalnız sayılar.
     let ok = results.iter().filter(|r| r["ok"] == true).count();
     let summary = json!({ "ok": ok, "failed": results.len() - ok });
-    Ok(json!({ "device_id": id, "summary": summary, "sealed": seal(&pair_key(&key, "response"), &code, &json!({ "device_secret": secret, "accounts": results, "ai": ai })) }))
+    Ok(json!({ "device_id": id, "summary": summary, "server_id": server_id, "sig": sig, "sealed": seal(&pair_key(&key, "response"), &code, &json!({ "device_secret": secret, "accounts": results, "ai": ai })) }))
 }
 
 // ---- eşleştirme zarfı: HKDF-SHA256(sır, tuz "kumru-pair-v1", bilgi "request"|"response") -> AES-256-GCM, 12 bayt nonce, AAD = kod ----

@@ -12,6 +12,7 @@
     "eas-build-post-install": "[ \"$EAS_BUILD_PLATFORM\" != android ] || bash scripts/motor.sh"
   },
   "dependencies": {
+    "@noble/ed25519": "3.3.0",
     "@react-native-clipboard/clipboard": "^1.17.2",
     "expo": "~58.1.2",
     "expo-auth-session": "~58.0.20",

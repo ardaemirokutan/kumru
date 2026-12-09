@@ -76,15 +76,34 @@ async fn api(c: &Ctx, method: &str, path: &str, body: &str) -> (u16, J, String) 
     let (ck, o) = (c.cookie.clone(), c.srv.origin());
     http(&c.srv, method, path, &[("Cookie", &ck), ("Origin", &o), ("Content-Type", "application/json")], body).await
 }
-/// (kod, QR'daki sır)
-async fn code_key(c: &Ctx) -> (String, Vec<u8>) {
+fn unb64(s: &str) -> Vec<u8> {
+    use base64::Engine;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(s).unwrap()
+}
+/// (kod, QR'daki sır, QR'daki sunucu kimliği = Ed25519 açık anahtarı)
+async fn code_qr(c: &Ctx) -> (String, Vec<u8>, Vec<u8>) {
     let (st, v, _) = api(c, "POST", "/api/push/pair-code", "").await;
     assert_eq!(st, 200, "{v}");
     let qr: J = serde_json::from_str(v["qr"].as_str().unwrap()).unwrap();
-    use base64::Engine;
-    let key = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(qr["key"].as_str().unwrap()).unwrap();
-    assert_eq!(key.len(), 32);
-    (v["code"].as_str().unwrap().to_string(), key)
+    let (key, id) = (unb64(qr["key"].as_str().unwrap()), unb64(qr["id"].as_str().unwrap()));
+    assert_eq!((key.len(), id.len()), (32, 32));
+    assert_eq!(v["fingerprint"].as_str().unwrap(), kumru_core::push::fingerprint(&id));
+    (v["code"].as_str().unwrap().to_string(), key, id)
+}
+async fn code_key(c: &Ctx) -> (String, Vec<u8>) {
+    let (code, key, _) = code_qr(c).await;
+    (code, key)
+}
+/// Sunucu imzası (Ed25519) doğru mu: "kumru-pair-v1\n" + parçalar.
+fn sig_ok(id: &[u8], parts: &[&str], sig: &J) -> bool {
+    let msg = ["kumru-pair-v1"].iter().chain(parts).copied().collect::<Vec<_>>().join("\n");
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, id).verify(msg.as_bytes(), &unb64(sig.as_str().unwrap_or(""))).is_ok()
+}
+/// Telefonun yapacağı imzalı istek başlığı (API.md §18.2).
+fn signed(secret: &str, dev: &str, method: &str, ts: i64, nonce: &str, body: &str) -> String {
+    let digest: [u8; 32] = <sha2::Sha256 as sha2::Digest>::digest(body.as_bytes()).into();
+    let msg = format!("{method}\n/api/pair\n{ts}\n{nonce}\n{}", hex(&digest));
+    format!("Kumru-HMAC {dev}.{ts}.{nonce}.{}", b64url(&kumru_core::secret::hmac_sha256(secret.as_bytes(), msg.as_bytes())))
 }
 /// Telefonun yapacağı: hassas alanları QR sırrından türetilen anahtarla şifreler.
 fn sealed(code: &str, key: &[u8], inner: J) -> J {
@@ -144,7 +163,7 @@ async fn eslestirme_kod_kurallari() {
     let z = sealed(&good, &[7u8; 32], json!({ "credentials_consent": true, "accounts": [account()] }));
     assert_eq!(pair(&c, json!({ "code": good, "expo_token": TOKEN, "sealed": z })).await.1["error"]["code"], "bad_sealed");
     // Başarılı eşleşme; istek ve yanıtta düz metin şifre/adres/cihaz sırrı yok; tek kullanımlık.
-    let (good, key) = code_key(&c).await;
+    let (good, key, sid) = code_qr(&c).await;
     let inner = json!({ "credentials_consent": true, "accounts": [account(), { "provider": "other", "email": "deniz@example.com", "password": "x", "imap": account()["imap"], "smtp": account()["smtp"] }] });
     let req = json!({ "code": good.to_lowercase(), "expo_token": TOKEN, "name": "iPhone", "sealed": sealed(&good, &key, inner) });
     assert!(!req.to_string().contains("uydurma-sifre") && !req.to_string().contains("yeni@example.com"));
@@ -153,6 +172,11 @@ async fn eslestirme_kod_kurallari() {
     assert!(!text.contains("uydurma-sifre") && !text.contains("yeni@example.com") && !text.contains(TOKEN) && !text.contains("device_secret"), "yanıtta kimlik/belirteç/sır yok: {text}");
     assert!(!text.contains("@") && v.get("accounts").is_none(), "düz yanıtta e-posta/hesap sonucu yok: {text}");
     assert_eq!(v["summary"], json!({ "ok": 2, "failed": 0 }));
+    // Sunucu kimliği: QR'daki açık anahtar, yanıt bu anahtarla koda ve cihaza bağlı imzalı.
+    let dev = v["device_id"].as_str().unwrap().to_string();
+    assert_eq!(unb64(v["server_id"].as_str().unwrap()), sid);
+    assert!(sig_ok(&sid, &["pair", &good, &dev], &v["sig"]));
+    assert!(!sig_ok(&sid, &["pair", &good, "baska"], &v["sig"]));
     let inner = unseal(&good, &key, &v);
     assert_eq!(inner["accounts"][0]["created"], true);
     assert_eq!((inner["accounts"][1]["created"].clone(), inner["accounts"][1]["account_id"].clone()), (json!(false), json!(1))); // var olan hesap bağlanır
@@ -163,14 +187,39 @@ async fn eslestirme_kod_kurallari() {
     let (_, l, text) = api(&c, "GET", "/api/push/devices", "").await;
     assert_eq!(l["devices"].as_array().unwrap().len(), 1);
     assert!(!text.contains("ExponentPushToken") && !text.contains("secret"));
-    // Cihaz sırrıyla gizlilik değişir; yanlış sır reddedilir; kaldırınca eşleştirmeyle eklenen hesap silinir, var olan kalır.
+    // İmzalı istekler: imzasız/Bearer/yanlış imza/değiştirilmiş gövde/pencere dışı/tekrar reddedilir.
     let secret = inner["device_secret"].as_str().unwrap();
-    let auth = format!("Bearer {secret}");
-    assert_eq!(http(&c.srv, "PATCH", "/api/pair", &[("Authorization", "Bearer yanlis")], r#"{"privacy":"minimal"}"#).await.0, 401);
-    let (st, p, _) = http(&c.srv, "PATCH", "/api/pair", &[("Authorization", &auth)], r#"{"privacy":"minimal"}"#).await;
+    let body = r#"{"privacy":"minimal"}"#;
+    let now = c.clock.load(Ordering::SeqCst);
+    let patch = |auth: String, body: &'static str| { let srv = &c.srv; async move { http(srv, "PATCH", "/api/pair", &[("Authorization", &auth)], body).await } };
+    let code_of = |r: (u16, J, String)| (r.0, r.1["error"]["code"].as_str().unwrap_or("").to_string());
+    assert_eq!(code_of(http(&c.srv, "PATCH", "/api/pair", &[], body).await), (401, "unauthorized".into()));
+    assert_eq!(patch(format!("Bearer {secret}"), body).await.0, 401);
+    assert_eq!(patch(signed("yanlis-sir", &dev, "PATCH", now, "nonce-0000000001", body), body).await.0, 401);
+    assert_eq!(patch(signed(secret, &dev, "DELETE", now, "nonce-0000000002", body), body).await.0, 401, "yöntem imzada");
+    assert_eq!(patch(signed(secret, &dev, "PATCH", now, "nonce-0000000003", body), r#"{"privacy":"sender_subject"}"#).await.0, 401, "gövde imzada");
+    for ts in [now - 5 * 60 * 1000 - 1, now + 5 * 60 * 1000 + 1] {
+        assert_eq!(code_of(patch(signed(secret, &dev, "PATCH", ts, "nonce-0000000004", body), body).await), (401, "stale_request".into()));
+    }
+    let auth = signed(secret, &dev, "PATCH", now - 4 * 60 * 1000, "nonce-0000000005", body);
+    let (st, p, _) = patch(auth.clone(), body).await;
     assert_eq!((st, p["device"]["privacy"].as_str()), (200, Some("minimal")));
+    assert!(sig_ok(&sid, &["resp", "PATCH", "nonce-0000000005"], &p["sig"]), "yanıt sunucu kimliğiyle imzalı");
+    assert_eq!(code_of(patch(auth, body).await), (401, "replayed_request".into()));
+    // Belirteç düz gövdede reddedilir; cihaz sırrından türetilen anahtarla (AAD = nonce) zarfta kabul edilir.
+    let plain = r#"{"expo_token":"ExponentPushToken[yeni1]"}"#;
+    assert_eq!(code_of(patch(signed(secret, &dev, "PATCH", now, "nonce-0000000006", plain), plain).await), (400, "sealed_required".into()));
+    let dk = kumru_core::push::pair_key(secret.as_bytes(), "device");
+    let z: &'static str = Box::leak(json!({ "sealed": kumru_core::push::seal(&dk, "nonce-0000000007", &json!({ "expo_token": "ExponentPushToken[yeni1]" })) }).to_string().into_boxed_str());
+    assert_eq!(patch(signed(secret, &dev, "PATCH", now, "nonce-0000000008", z), z).await.1["error"]["code"], "bad_sealed", "AAD nonce'a bağlı");
+    assert_eq!(patch(signed(secret, &dev, "PATCH", now, "nonce-0000000007", z), z).await.0, 200);
+    let raw = kumru_core::secret::decrypt(&c.app.key, &c.app.db().query_row("SELECT value FROM settings WHERE key = 'push_devices_enc'", [], |r| r.get::<_, String>(0)).unwrap()).unwrap();
+    assert!(raw.contains("ExponentPushToken[yeni1]"));
+    // Kaldırınca eşleştirmeyle eklenen hesap silinir, var olan kalır.
     let new_id = inner["accounts"][0]["account_id"].as_i64().unwrap();
-    assert_eq!(http(&c.srv, "DELETE", "/api/pair", &[("Authorization", &auth)], "").await.0, 200);
+    let (st, d, _) = http(&c.srv, "DELETE", "/api/pair", &[("Authorization", &signed(secret, &dev, "DELETE", now, "nonce-0000000009", ""))], "").await;
+    assert_eq!(st, 200);
+    assert!(sig_ok(&sid, &["resp", "DELETE", "nonce-0000000009"], &d["sig"]));
     let db = c.app.db();
     assert!(!kumru_core::db::exists(&db, "SELECT 1 FROM accounts WHERE id = ?", [new_id]).unwrap());
     assert!(kumru_core::db::exists(&db, "SELECT 1 FROM accounts WHERE id = 1", []).unwrap());
@@ -282,4 +331,27 @@ async fn ai_harcama_siniri() {
         saw |= ev.0 == "ai_budget";
     }
     assert!(saw, "ai_budget olayı yayıldı");
+}
+
+#[test]
+fn yerel_adres_kurali() {
+    use kumru_core::push::local_origin;
+    for ok in ["http://192.168.1.20:8094", "http://10.0.0.5", "https://172.16.3.4:1", "http://169.254.1.1", "http://127.0.0.1:7878", "http://[fd12::1]:80", "http://[fe80::1]", "http://[::1]:9", "http://kumru.local:8094"] {
+        assert!(local_origin(ok), "{ok}");
+    }
+    for bad in ["http://kumru.example.com", "https://203.0.113.9:8094", "http://172.32.0.1", "http://[2001:db8::1]", "http://.local", "http://local", "ftp://192.168.1.2", "http://8.8.8.8"] {
+        assert!(!local_origin(bad), "{bad}");
+    }
+}
+
+#[tokio::test]
+async fn yabanci_adresle_qr_uretilmez() {
+    let app = App::create(AppOptions { demo: true, quiet: true, ..Default::default() }).expect("uygulama");
+    let srv = serve(app, ServerOptions { port: 0, allowed_hosts: vec!["kumru.example.com".into()], ..Default::default() }).await.expect("sunucu");
+    let ck = cookie(&srv).await;
+    let mut s = tokio::net::TcpStream::connect(srv.addr).await.unwrap();
+    s.write_all(format!("POST /api/push/pair-code HTTP/1.1\r\nConnection: close\r\nHost: kumru.example.com\r\nOrigin: http://kumru.example.com\r\nCookie: {ck}\r\nContent-Length: 0\r\n\r\n").as_bytes()).await.unwrap();
+    let mut raw = String::new();
+    s.read_to_string(&mut raw).await.unwrap();
+    assert!(raw.starts_with("HTTP/1.1 403") && raw.contains("lan_only") && !raw.contains("kumru_pair"), "{raw}");
 }
