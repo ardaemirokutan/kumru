@@ -19,8 +19,7 @@ Web görünümü yok: pencere React Native (Fabric, WinAppSDK) ile çizilir, mot
 - `--web` verilmez (yerel arayüz web dosyalarını kullanmaz; motor statik istekte 404 döner).
 
 ## Arayüz
-`App.tsx` şimdilik yer tutucudur (giriş + `/api/session` yanıtı). `@kumru/ui` (`app/packages/ui`) hazır olunca `metro.config.js`
-paketi zaten çözer; `App.tsx`'te yer tutucu yerine `<KumruApp engine={engine} platform="windows" />` döndürülür.
+`App.tsx` motoru başlatır ve `<KumruApp engine={engine} platform="windows" />` gösterir (`@kumru/ui`, `app/packages/ui`; `metro.config.js` paketi ve `@kumru/ui-ayarlar`ı çözer).
 
 ## Komutlar (Windows PC)
 Gerekenler: Visual Studio 2026 (>= 18.6.1; C++ masaüstü, UWP, .NET masaüstü iş yükleri, Windows 11 SDK 22621), .NET SDK 10,

@@ -17,10 +17,12 @@ const rnwPath = fs.realpathSync(
 // @kumru/ui (app/packages/ui) npm bağımlılığı olmadan çözülür; react/react-native bu uygulamanın node_modules'undan gelir.
 const uiPath = path.resolve(__dirname, '..', 'packages', 'ui');
 
+const ayarPath = path.resolve(__dirname, '..', 'packages', 'ui-ayarlar');   // @kumru/ui buna dayanır
+
 const config = {
-  watchFolders: fs.existsSync(uiPath) ? [uiPath] : [],
+  watchFolders: fs.existsSync(uiPath) ? [uiPath, ayarPath] : [],
   resolver: {
-    extraNodeModules: {'@kumru/ui': uiPath},
+    extraNodeModules: {'@kumru/ui': uiPath, '@kumru/ui-ayarlar': ayarPath},
     nodeModulesPaths: [path.resolve(__dirname, 'node_modules')],
     blockList: [
       // This stops "npx @react-native-community/cli run-windows" from causing the metro server to crash if its already running
