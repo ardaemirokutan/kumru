@@ -2,7 +2,7 @@
 # Rust motorunu (ios/kumru-ffi -> core/kumru-core) yerel modül için statik kitaplık olarak derler.
 # EAS'ta derlemeden önce kendiliğinden çalışır (package.json: eas-build-pre-install). Elle: scripts/motor.sh ios|ios-sim|android
 #   ios      -> aarch64-apple-ios          (cihaz)          çıktı: modules/kumru-engine/ios/
-#   ios-sim  -> aarch64-apple-ios-sim      (simülatör)
+#   ios-sim  -> aarch64-apple-ios-sim + x86_64-apple-ios (simülatör, lipo ile tek .a)
 #   android  -> aarch64-linux-android + x86_64-linux-android  çıktı: modules/kumru-engine/android/rust/<abi>/
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -42,8 +42,14 @@ derle() {
 case "$HEDEF" in
   ios|ios-sim)
     export IPHONEOS_DEPLOYMENT_TARGET=15.1 # podspec ile aynı en düşük sürüm (gömülü SQLite'ın C derlemesi de)
-    [ "$HEDEF" = ios ] && T=aarch64-apple-ios || T=aarch64-apple-ios-sim
-    derle "$T" "$MOD/ios"
+    if [ "$HEDEF" = ios ]; then
+      derle aarch64-apple-ios "$MOD/ios"
+    else
+      # Simülatör derlemesi arm64 + x86_64 bağlar (EAS f1a60149: x86_64 için kumru_* bulunamadı): iki dilim tek .a'da.
+      derle aarch64-apple-ios-sim "$MOD/ios"
+      derle x86_64-apple-ios "$MOD/build/ios-x86_64"
+      lipo -create "$CARGO_TARGET_DIR/aarch64-apple-ios-sim/release/libkumru_ffi.a" "$CARGO_TARGET_DIR/x86_64-apple-ios/release/libkumru_ffi.a" -output "$MOD/ios/libkumru_ffi.a"
+    fi
     cp "$FFI/include/kumru.h" "$MOD/ios/"
     ;;
   android)
