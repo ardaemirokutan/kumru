@@ -13,5 +13,27 @@ declare module '@kumru/ui' {
     setBadge: (n: number) => void;
     locked: boolean;
     unlock: () => void;
+    phone?: PhoneKit;
   };
+  // @kumru/ui-ayarlar/src/phone.ts ile aynı (paket metro ile bağlandığı için tür burada yinelenir).
+  export type Pairing = { server: string; device_id: string; device_secret: string; privacy: 'sender_subject' | 'minimal' };
+  export interface PairCrypto {
+    sha256(b: Uint8Array): Promise<Uint8Array>;
+    random(n: number): Uint8Array;
+    gcmSeal(key: Uint8Array, nonce: Uint8Array, plain: Uint8Array, aad: Uint8Array): Promise<Uint8Array>;
+    gcmOpen(key: Uint8Array, nonce: Uint8Array, data: Uint8Array, aad: Uint8Array): Promise<Uint8Array>;
+  }
+  export interface PhoneKit {
+    name: string;
+    googleSignIn?: () => Promise<{ code: string; code_verifier: string; redirect_uri: string; client_id: string } | null>;
+    openRouterSignIn?: () => Promise<{ code: string; code_verifier: string } | null>;
+    pair?: {
+      Scanner: import('react').ComponentType<{ onScan: (data: string) => void }>;
+      camera(): Promise<boolean>;
+      pushToken(): Promise<string | null>;
+      load(): Pairing | null;
+      save(p: Pairing | null): void;
+      crypto: PairCrypto;
+    };
+  }
 }

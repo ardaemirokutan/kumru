@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { requireOptionalNativeModule } from 'expo';
 import { lockStep, type DeviceKit } from '@kumru/ui';
+import { phone } from './telefon';
 
 const yerel = ['ExpoLocalAuthentication', 'ExpoBadgeModule', 'ExpoSecureStore'].every((m) => requireOptionalNativeModule(m));
 const Auth: typeof import('expo-local-authentication') | null = yerel ? require('expo-local-authentication') : null;
@@ -69,5 +70,5 @@ export function useDevice(): DeviceKit | null {
     return 'ok' as const;
   }, [prefs]);
 
-  return useMemo(() => (Store && prefs ? { prefs, setPref, setBadge, locked: locked || cover, unlock } : null), [prefs, setPref, setBadge, locked, cover, unlock]);
+  return useMemo(() => (Store && prefs ? { prefs, setPref, setBadge, locked: locked || cover, unlock, phone } : null), [prefs, setPref, setBadge, locked, cover, unlock]);
 }
