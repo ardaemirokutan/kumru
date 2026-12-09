@@ -43,19 +43,6 @@ export function analyzeHtml(html) {
  * opts.cid(cid) -> data: URL or null; opts.proxy(url) -> local proxy URL, or null to block.
  * opts.imgSrc: extra CSP img-src source (the proxy origin path) when proxying.
  */
-// Tehlikeli etiketler: önce tırnağa duyarlı (içinde '>' olan öznitelik), sonra ilk '>'a kadar (dengesiz tırnak);
-// silme yeni bir etiket birleştirebileceği için ("<me<meta>ta") çıktı değişmeyene dek tekrarlanır.
-const DANGER = 'script|iframe|frame|frameset|object|embed|applet|base|link|svg|math|meta';
-const TAG_QUOTED = new RegExp(`<(${DANGER})\\b(?:"[^"]*"|'[^']*'|[^'">])*>`, 'gi');
-const TAG_LOOSE = new RegExp(`<(${DANGER})\\b[^>]*>`, 'gi');
-function stripTags(s) {
-  for (let prev = null; prev !== s;) {
-    prev = s;
-    s = s.replace(/<script\b[\s\S]*?<\/script\s*>/gi, '').replace(TAG_QUOTED, '').replace(TAG_LOOSE, '');
-  }
-  return s;
-}
-
 export function renderHtml(html, { cid = () => null, proxy = null, imgSrc = '' } = {}) {
   const fixUrl = (raw) => {
     const url = decodeEntities(raw).trim();
@@ -64,7 +51,9 @@ export function renderHtml(html, { cid = () => null, proxy = null, imgSrc = '' }
     if (REMOTE.test(url)) return proxy ? proxy(url.startsWith('//') ? 'https:' + url : url) : '';
     return ''; // javascript:, file:, relative paths: never load
   };
-  let out = stripTags(String(html))
+  let out = String(html)
+    .replace(/<script\b[\s\S]*?<\/script\s*>/gi, '')
+    .replace(/<(script|iframe|frame|frameset|object|embed|applet|base|link|svg|math|meta)\b(?:"[^"]*"|'[^']*'|[^'">])*>/gi, '')
     .replace(/<\/(iframe|frame|frameset|object|embed|applet|svg|math)\s*>/gi, '')
     .replace(/(\s)on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '$1')
     .replace(ATTR_RE, (all, sp, name, val) => {

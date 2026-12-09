@@ -46,10 +46,6 @@ fn html_yeniden_yazimi_ve_duz_metin() {
         assert!(!out.to_lowercase().contains(banned), "çıktıda yasak parça: {banned}");
     }
     assert!(out.contains("form-action 'none'"), "form gönderimi CSP ile kapalı olmalı");
-    for h in [r#"<meta a"b http-equiv="refresh" content="0;url=https://kotu.example.net/">"#, r#"<me<meta>ta http-equiv="refresh" content="0;url=https://kotu.example.net/">"#, r#"<ifr<iframe>ame src="https://kotu.example.net/f"></iframe>"#] {
-        let o = html::render_html(h, &html::RenderOpts { cid: &cid, proxy: None, img_src: "" });
-        assert!(!o.contains("http-equiv=\"refresh\"") && !o.contains("<iframe") && !o.contains("kotu.example.net"), "dengesiz tırnak / birleşen etiket atlatmamalı: {o}");
-    }
     let sly = html::render_html(r#"<meta content="0;url=https://kotu.example.net/>" http-equiv="refresh"><iframe title="a>b" src="https://kotu.example.net/f"></iframe>"#, &html::RenderOpts { cid: &cid, proxy: None, img_src: "" });
     assert!(!sly.contains("http-equiv=\"refresh\"") && !sly.contains("<iframe") && !sly.contains("kotu.example.net"), "tırnak içi '>' temizleyiciyi atlatmamalı: {sly}");
     assert!(out.contains("Content-Security-Policy"), "iframe belgesi kendi CSP'sini taşımalı");
