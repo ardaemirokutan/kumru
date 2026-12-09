@@ -13,6 +13,7 @@ import { demoBackend, seedDemo } from './demo.js';
 import { ImapBackend } from './imap.js';
 import { attachAutoClassify } from './ai/index.js';
 import { createOAuth } from './oauth.js';
+import { createAvatars } from './avatar.js';
 
 /** opts: {dataDir, demo, quiet, pollMs, now} ; dataDir yoksa her şey bellekte (demo/test). */
 export async function createApp(opts = {}) {
@@ -41,6 +42,7 @@ export async function createApp(opts = {}) {
   };
   app.settings = createSettings(app.db, key);
   app.oauth = createOAuth(app);
+  app.avatars = createAvatars(app);
   if (demo) await seedDemo(app);
   attachAutoClassify(app);
   // Okunmamış sayacı: posta durumunu değiştiren her olaydan sonra sayı değiştiyse "unread" olayı (sekme başlığı / simge rozeti).

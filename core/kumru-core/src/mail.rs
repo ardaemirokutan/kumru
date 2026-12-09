@@ -54,7 +54,7 @@ pub fn id_list(v: &J, name: &str) -> Res<Vec<i64>> {
 fn rows_for(db: &Connection, list: &[i64]) -> Res<Vec<Obj>> {
     let mut out = Vec::new();
     for part in list.chunks(500) { // SQLite değişken sınırının altında kalmak için dilimle
-        out.extend(rows(db, &format!("SELECT m.id, m.thread_id, m.account_id, m.folder_id, m.uid, m.seen, m.flagged, m.snoozed_until, m.category, m.category_source, f.role, f.path
+        out.extend(rows(db, &format!("SELECT m.id, m.thread_id, m.msgid, m.account_id, m.folder_id, m.uid, m.seen, m.flagged, m.snoozed_until, m.category, m.category_source, f.role, f.path
       FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.id IN ({})", ph(part.len())), params_from_iter(part.iter()))?);
     }
     Ok(out)
@@ -228,7 +228,9 @@ pub async fn apply_action(app: &Arc<App>, body: &Obj, o: &ActOpts) -> Res<J> {
     if !o.silent {
         app.emit(&db, "mail", json!({ "thread_ids": tids }));
     }
-    Ok(json!({ "ok": true, "affected": msgs.len(), "undo_token": if o.no_undo { J::Null } else { json!(remember(app, prior)) } }))
+    // Gmail'de aynı postanın etiket kopyaları (kendine gönderilen: Gelen + Gönderilenler) tek posta sayılır.
+    let affected = msgs.iter().map(|m| match gs(m, "msgid") { "" => format!("#{}", gi(m, "id")), g => g.to_string() }).collect::<std::collections::HashSet<_>>().len();
+    Ok(json!({ "ok": true, "affected": affected, "undo_token": if o.no_undo { J::Null } else { json!(remember(app, prior)) } }))
 }
 
 /// Kategoriyi elle değiştirir (toplu); geri alınabilir.
@@ -311,9 +313,13 @@ pub async fn on_new_inbox_message(app: &Arc<App>, id: i64, live: bool) -> Res<()
     if read || star || archive {
         app.emit(&db, "mail", json!({ "thread_ids": [m["thread_id"]] }));
     }
-    if !archive && !read && !gb(&m, "seen") && !gb(&m, "screen") && gs(&m, "category") == "important" && gb(&settings::get(app, &db)?, "notify") {
-        app.emit(&db, "new_mail", json!({ "message_id": id, "thread_id": m["thread_id"], "account_id": m["account_id"], "from": { "name": m["from_name"], "email": m["from_email"] },
-            "subject": m["subject"], "snippet": m["snippet"], "date": m["date"], "category": m["category"] }));
+    if !archive && !read && !gb(&m, "seen") && !gb(&m, "screen") && gs(&m, "category") == "important" {
+        let ev = json!({ "message_id": id, "thread_id": m["thread_id"], "account_id": m["account_id"], "from": { "name": m["from_name"], "email": m["from_email"] },
+            "subject": m["subject"], "snippet": m["snippet"], "date": m["date"], "category": m["category"] });
+        crate::push::on_important(app, ev.clone()); // telefon bildirimi "notify" ayarından bağımsız (o, tarayıcı/masaüstü bildirimi)
+        if gb(&settings::get(app, &db)?, "notify") {
+            app.emit(&db, "new_mail", ev);
+        }
     }
     Ok(())
 }

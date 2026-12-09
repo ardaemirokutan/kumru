@@ -17,7 +17,39 @@ export type DeviceKit = {
   /** İzin/biyometri sorar; 'ok' değilse ayar açılmaz. */
   setPref: (k: 'lock' | 'badge', v: boolean) => Promise<'ok' | 'denied' | 'unavailable'>;
   setBadge: (n: number) => void;
+  /** Face ID kilidi açıkken uygulama arka plandan dönünce true; unlock() kimlik sorar. */
+  locked: boolean;
+  unlock: () => void;
 };
+
+/**
+ * Face ID kilidinin uygulama durumu geçişi (app/mobile/cihaz.ts kullanır). iOS uygulama değiştirici görüntüsünü
+ * 'inactive'de alır: kilit açıkken orada da gizlilik kapağı iner. Biyometrik istem sürerken (busy) uygulama da
+ * 'inactive' olur; o zaman dokunulmaz. 'background' kilitler; 'active' kapağı kaldırır, kilitliyse kimlik sorar.
+ */
+export function lockStep(s: string, st: { on: boolean; busy: boolean; locked: boolean; cover: boolean }): { locked: boolean; cover: boolean; ask: boolean } {
+  const keep = { locked: st.locked, cover: st.cover, ask: false };
+  if (!st.on || st.busy) return keep;
+  if (s === 'inactive') return { ...keep, cover: true };
+  if (s === 'background') return { locked: true, cover: true, ask: false };
+  // Kilit burada asla düşmez: yalnız biyometrik başarı açar (cihaz.ts unlock).
+  if (s === 'active') return { locked: st.locked, cover: false, ask: st.locked };
+  return keep;
+}
+
+/** Kilit perdesi: içeriği tümüyle örter (uygulama değiştiricideki görüntü de dahil). */
+export function LockCover({ onUnlock }: { onUnlock: () => void }) {
+  const { c } = useTheme();
+  return (
+    <View accessibilityViewIsModal style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 100, backgroundColor: c.bg, alignItems: 'center', justifyContent: 'center', gap: 16 }}>
+      <View style={{ width: 64, height: 64, borderRadius: 16, backgroundColor: c.accentFill, alignItems: 'center', justifyContent: 'center' }}><Icon name="kumru" size={40} color={c.onAccent} /></View>
+      <Text accessibilityRole="header" style={{ fontSize: 22, fontWeight: '700', color: c.text }}>{t('m.locked')}</Text>
+      <Press accessibilityRole="button" onPress={onUnlock} style={{ minHeight: 44, paddingHorizontal: 24, borderRadius: 99, backgroundColor: c.accentFill, alignItems: 'center', justifyContent: 'center' }}>
+        <Text style={{ color: c.onAccent, fontSize: 17, fontWeight: '600' }}>{t('m.unlock')}</Text>
+      </Press>
+    </View>
+  );
+}
 
 export type Tab = 'inbox' | 'search' | 'today' | 'settings';
 export function TabBar({ tab, onTab, today, badge }: { tab: Tab; onTab: (t: Tab) => void; today: boolean; badge: number }) {
@@ -130,7 +162,7 @@ export function QuickReply({ client, last, aiDraft, onSent, notify }: {
   const { c, dark } = useTheme();
   const [text, setText] = useState('');
   const [busy, setBusy] = useState<null | 'send' | string>(null);
-  const input = useRef<TextInput>(null);
+  const input = useRef<React.ComponentRef<typeof TextInput>>(null);
   const suggest = async (intent: 'accept' | 'decline' | 'later') => {
     setBusy(intent);
     try { const r = await client.aiDraft(last.id, intent); setText(r.text.trim()); input.current?.focus(); } catch (e) { notify(errText(e as Error)); } finally { setBusy(null); }

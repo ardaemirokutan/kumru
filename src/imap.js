@@ -352,6 +352,9 @@ export class ImapBackend {
         if (allMail && elsewhere(gm)) continue;
         fresh.push(u);
       }
+      // Aynı Gmail postası iki satırken biri taşınırken uid alamadıysa (kendine gönderilen posta çöpe): uid'siz kopya hayalettir.
+      const ghosts = db.prepare('SELECT id FROM messages g WHERE g.folder_id = ? AND g.uid IS NULL AND g.gm_msgid IS NOT NULL AND EXISTS (SELECT 1 FROM messages o WHERE o.folder_id = g.folder_id AND o.gm_msgid = g.gm_msgid AND o.uid IS NOT NULL)').all(folder.id);
+      if (ghosts.length) { deleteMessages(db, ghosts.map((r) => r.id)); changed = true; }
       live = !firstSync;
       if (await this.fetchInto(c, folder, fresh, gmail, arrived)) changed = true;
     });

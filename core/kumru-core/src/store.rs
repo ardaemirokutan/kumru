@@ -293,7 +293,7 @@ pub fn list_threads(app: &App, db: &Connection, q: &HashMap<String, String>) -> 
     Ok(json!({ "threads": threads, "next_cursor": next }))
 }
 
-// Aynı Message-ID birden çok klasörde (Gmail etiketleri): biri tutulur, arşiv dışı kopya yeğlenir.
+// Aynı Message-ID birden çok klasörde (Gmail etiketleri): biri tutulur; gelen kutusu kopyası, sonra arşiv dışı kopya yeğlenir.
 fn dedupe(msgs: Vec<Obj>) -> Vec<Obj> {
     let (mut by_id, mut out): (HashMap<String, usize>, Vec<Obj>) = (HashMap::new(), Vec::new());
     for m in msgs {
@@ -301,7 +301,8 @@ fn dedupe(msgs: Vec<Obj>) -> Vec<Obj> {
         if id.is_empty() {
             out.push(m);
         } else if let Some(&i) = by_id.get(&id) {
-            if gs(&out[i], "role") == "archive" && gs(&m, "role") != "archive" {
+            let (prev, now) = (gs(&out[i], "role"), gs(&m, "role"));
+            if (prev == "archive" && now != "archive") || (now == "inbox" && prev != "inbox") {
                 out[i] = m;
             }
         } else {
@@ -316,7 +317,7 @@ fn thread_summary(db: &Connection, thread_id: i64, box_: &str, sort_key: J) -> R
     let in_trash = box_ == "trash" || box_ == "spam";
     let msgs = rows(db, &format!("SELECT m.*, f.role FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.thread_id = ?
     {} ORDER BY m.date ASC", if in_trash { "" } else { "AND COALESCE(f.role,'') NOT IN ('trash','spam')" }), [thread_id])?;
-    let uniq = dedupe(msgs);
+    let uniq = dedupe(msgs.clone());
     let Some(latest) = uniq.last() else { return Err(internal("konuşmada posta yok")) };
     let lead = uniq.iter().rev().find(|m| gs(m, "role") == "inbox").unwrap_or(latest);
     let t = row(db, "SELECT muted, reminded_at FROM threads WHERE id = ?", [thread_id])?.unwrap_or_default();
@@ -328,7 +329,7 @@ fn thread_summary(db: &Connection, thread_id: i64, box_: &str, sort_key: J) -> R
         }
     }
     let mut roles: Vec<&str> = Vec::new();
-    for m in &uniq {
+    for m in &msgs {
         let r = gs(m, "role");
         if !r.is_empty() && !roles.contains(&r) {
             roles.push(r);

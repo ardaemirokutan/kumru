@@ -9,7 +9,7 @@ import Animated, {
   Easing, FadeIn, FadeOut, Keyframe, LinearTransition, ReduceMotion, SlideInDown, SlideInLeft, SlideInRight, SlideOutDown, SlideOutLeft,
   useAnimatedReaction, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming, type SharedValue,
 } from 'react-native-reanimated';
-import { BlurView } from 'expo-blur';
+import { requireOptionalNativeModule } from 'expo';
 import { scheduleOnRN } from 'react-native-worklets';
 import { GestureDetector, GestureHandlerRootView, usePanGesture } from 'react-native-gesture-handler';
 import * as Haptics from 'expo-haptics';
@@ -132,7 +132,10 @@ export const Sheet = forwardRef<PushHandle, Kids & { onClosed: () => void; scrim
     );
   });
 
-export function Blur({ children, style, dark }: Kids & { style?: StyleProp<ViewStyle>; dark: boolean; fallback: string }) {
+// expo-blur yerel parçası yalnız yeni derlemede var: eski kurulu sürüme OTA ile gelen JS onu bulamazsa düz renge düşer.
+const BlurView: typeof import('expo-blur').BlurView | null = requireOptionalNativeModule('ExpoBlur') ? require('expo-blur').BlurView : null;
+export function Blur({ children, style, dark, fallback }: Kids & { style?: StyleProp<ViewStyle>; dark: boolean; fallback: string }) {
+  if (!BlurView) return <View style={[style, { backgroundColor: fallback }]}>{children}</View>;
   return <BlurView intensity={80} tint={dark ? 'systemChromeMaterialDark' : 'systemChromeMaterialLight'} style={style}>{children}</BlurView>;
 }
 

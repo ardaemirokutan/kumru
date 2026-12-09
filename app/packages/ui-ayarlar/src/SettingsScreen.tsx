@@ -72,6 +72,14 @@ function Settings({ onClose, style = 'sade', onStyleChange, onSettingsChange, in
       <Section title={t('set.style')} hint={t('set.style.h')}>
         {(['sade', 'canli', 'keskin'] as StyleName[]).map((k) => <Row key={k} label={t(`style.${k}`)} sub={t(`style.${k}.h`)} selected={curStyle === k} right={<Swatch name={k} />} onPress={() => { setCurStyle(k); onStyleChange?.(k); }} />)}
       </Section>
+      <Section title={t('set.avatars')} hint={t('set.avatars.h')}>
+        <Toggle label={t('set.avatar_contacts')} value={settings.avatar_contacts !== false} onChange={(v) => save({ avatar_contacts: v })} />
+        <Toggle label={t('set.avatar_logos')} value={settings.avatar_logos !== false} onChange={(v) => save({ avatar_logos: v })} />
+      </Section>
+      {/* Şirket logosu gönderenin sitesine istek atar: bir kez söylenir, "Anladım" ile avatar_logos_notice yazılır (API.md). */}
+      {settings.avatar_logos !== false && !settings.avatar_logos_notice ? (
+        <Section><Note>{t('set.avatar_logos.notice')}</Note><Btn label={t('set.avatar_logos.ok')} onPress={() => save({ avatar_logos_notice: true })} /></Section>
+      ) : null}
     </>));
   if (page === 'notify') return sub(t('set.notify'), (
     <>

@@ -46,7 +46,7 @@ function rowsFor(db, list) {
   const out = [];
   for (let i = 0; i < list.length; i += 500) { // SQLite değişken sınırının altında kalmak için dilimle
     const part = list.slice(i, i + 500);
-    out.push(...db.prepare(`SELECT m.id, m.thread_id, m.account_id, m.folder_id, m.uid, m.seen, m.flagged, m.snoozed_until, m.category, m.category_source, f.role, f.path
+    out.push(...db.prepare(`SELECT m.id, m.thread_id, m.msgid, m.account_id, m.folder_id, m.uid, m.seen, m.flagged, m.snoozed_until, m.category, m.category_source, f.role, f.path
       FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.id IN (${part.map(() => '?').join(',')})`).all(...part));
   }
   return out;
@@ -117,7 +117,7 @@ export async function applyAction(app, body, { silent = false, noUndo = false } 
   // Kullanıcı konuşmayı elden çıkardıysa "yanıt gelmedi" hatırlatması da kapanır.
   if (['archive', 'trash', 'spam'].includes(action)) for (const t of tids) app.db.prepare('UPDATE threads SET reminded_at = NULL WHERE id = ?').run(t);
   if (!silent) app.emit('mail', { thread_ids: tids });
-  return { ok: true, affected: msgs.length, undo_token: noUndo ? null : remember(app, prior) };
+  return { ok: true, affected: new Set(msgs.map((m) => m.msgid || `#${m.id}`)).size, undo_token: noUndo ? null : remember(app, prior) };
 }
 
 /** Kategoriyi elle değiştirir (toplu); geri alınabilir. */
