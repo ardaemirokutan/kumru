@@ -1,0 +1,12 @@
+{
+  "name": "kumru-app",
+  "private": true,
+  "description": "Kumru yerel programları (React Native). Paylaşılan arayüz: packages/ui",
+  "workspaces": ["packages/*", "dev-web"],
+  "scripts": {
+    "test": "npm test -w @kumru/ui",
+    "typecheck": "npm run typecheck -w @kumru/ui",
+    "dev:web": "npm run dev -w @kumru/dev-web",
+    "shots": "npm run shots -w @kumru/dev-web"
+  }
+}

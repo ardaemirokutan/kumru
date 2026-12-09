@@ -1,0 +1,120 @@
+// Motor istemcisi: docs/API.md tek sözleşme. Motor (Rust core ya da Node) 127.0.0.1'de çalışır.
+// Kimlik (API.md §2): açılış anahtarı (engine.token) bir kez POST /api/login ile oturum çerezine çevrilir.
+// Değiştirici isteklerde Origin başlığı motorun kendi kökeni olmalı; RN fetch bunu kendiliğinden eklemez, biz ekleriz.
+// Tarayıcıda (yalnız dev-web) Origin ve Cookie yasak başlıktır: tarayıcı kendisi koyar, set-cookie okunamaz, sorun değil.
+
+export type Addr = { name: string; email: string };
+export type Category = 'important' | 'other' | 'newsletter' | 'notification' | 'invoice';
+export type Otp = { code: string; message_id: number; date: number } | null;
+export type Thread = {
+  id: number; account_id: number; subject: string; snippet: string; participants: Addr[];
+  count: number; unread: boolean; flagged: boolean; has_attachments: boolean; date: number; sort_date: number;
+  category: Category | null; needs_reply: boolean; snoozed_until: number | null; woke: boolean;
+  folder_roles: string[]; muted: boolean; reminded: boolean; otp: Otp;
+};
+export type Attachment = { id: number; filename: string; mime: string; size: number; inline: boolean; url: string; state?: 'ready' | 'remote' };
+export type Warning = { level: 'danger' | 'warning'; reasons: string[]; claimed?: string | null } | null;
+export type Message = {
+  id: number; account_id: number; folder_id: number; folder_role: string | null;
+  from: Addr; to: Addr[]; cc: Addr[]; reply_to: Addr[]; subject: string; date: number;
+  seen: boolean; flagged: boolean; answered: boolean; text: string; html_view: string | null;
+  remote_images: number; trackers: number; images_shown: boolean; attachments: Attachment[];
+  otp: string | null; warning: Warning; category: Category | null;
+};
+export type Folder = { id: number; account_id: number; path: string; name: string; role: string | null; synced: boolean; total: number; unread: number };
+export type Counts = { inbox: Partial<Record<Category, number>>; screener?: number; snoozed?: number; starred?: number; outbox?: number; drafts?: number; unread?: number };
+export type Account = { id: number; email: string; name?: string; status?: { state?: string; error?: { code: string; message: string } | null; last_sync?: number | null } };
+export type Session = { authenticated: boolean; password_login: boolean; demo: boolean; version: string };
+export type Draft = { id: number; updated_at: number; account_id?: number; to?: (string | Addr)[]; cc?: (string | Addr)[]; bcc?: (string | Addr)[]; subject?: string; text?: string; reply_to_message_id?: number };
+export type ComposeBody = {
+  account_id?: number; to: (string | Addr)[]; cc?: (string | Addr)[]; bcc?: (string | Addr)[];
+  subject: string; text: string; reply_to_message_id?: number; forward_attachment_ids?: number[]; attachments?: number[];
+};
+export type Prefill = ComposeBody & { signature?: string; forward_attachments?: { id: number; filename: string; size: number }[] };
+export type ListParams = { box?: string; folder_id?: number; account_id?: number; tab?: string; q?: string; limit?: number; cursor?: string | null };
+
+export class ApiError extends Error {
+  status: number; code: string; body: Record<string, unknown>;
+  constructor(status: number, code: string, message?: string, body?: Record<string, unknown>) {
+    super(message || code); this.status = status; this.code = code; this.body = body || {};
+  }
+}
+
+export const qs = (o: Record<string, unknown>): string =>
+  Object.entries(o).filter(([, v]) => v != null && v !== '').map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`).join('&');
+
+type FetchLike = (url: string, init?: Record<string, unknown>) => Promise<{ ok: boolean; status: number; headers: { get(n: string): string | null }; json(): Promise<unknown> }>;
+
+export class KumruClient {
+  readonly base: string;
+  private origin: string;
+  private cookie: string | null = null;
+  private token?: string;
+  private fetchFn: FetchLike;
+  onUnauthorized?: () => void;
+
+  constructor(engine: { baseUrl: string; token?: string }, fetchFn?: FetchLike) {
+    this.base = engine.baseUrl.replace(/\/+$/, '');
+    const m = /^https?:\/\/[^/]+/i.exec(this.base);
+    this.origin = m ? m[0] : '';
+    this.token = engine.token;
+    this.fetchFn = fetchFn || ((u, i) => fetch(u, i as RequestInit) as never);
+  }
+
+  url(path: string): string { return /^https?:/i.test(path) ? path : this.base + path; }
+
+  async request<T = any>(method: string, path: string, body?: unknown): Promise<T> {
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    if (this.origin && method !== 'GET') headers.Origin = this.origin;
+    if (this.cookie) headers.Cookie = this.cookie;
+    let res;
+    try {
+      res = await this.fetchFn(this.url(path), { method, headers, credentials: 'include', body: body === undefined ? undefined : JSON.stringify(body) });
+    } catch { throw new ApiError(0, 'offline', ''); }
+    const sc = res.headers.get('set-cookie');
+    const c = sc && /kumru_session=[^;,\s]*/.exec(sc);
+    if (c) this.cookie = c[0].endsWith('=') ? null : c[0];
+    let data: any = null;
+    try { data = await res.json(); } catch { /* gövde yok */ }
+    if (!res.ok) {
+      const e = data?.error || {};
+      if (res.status === 401 && e.code === 'unauthorized') this.onUnauthorized?.();
+      throw new ApiError(res.status, e.code || 'internal', e.message, e);
+    }
+    return data as T;
+  }
+
+  // Açılış: anahtar varsa bir kez girişte kullanılır (tek kullanımlık; yeniden açılışta 401 dönmesi olağan, çerez zaten vardır).
+  async start(): Promise<Session> {
+    if (this.token) {
+      const key = this.token; this.token = undefined;
+      try { await this.request('POST', '/api/login', { key }); } catch (e) { if (!(e instanceof ApiError) || e.code !== 'bad_credentials') throw e; }
+    }
+    return this.request<Session>('GET', '/api/session');
+  }
+  login(password: string) { return this.request('POST', '/api/login', { password }); }
+
+  folders() { return this.request<{ folders: Folder[]; counts: Counts }>('GET', '/api/folders'); }
+  accounts() { return this.request<{ accounts: Account[] }>('GET', '/api/accounts'); }
+  threads(p: ListParams) { return this.request<{ threads: Thread[]; next_cursor: string | null }>('GET', `/api/threads?${qs(p)}`); }
+  thread(id: number, images = false) { return this.request<{ thread: Thread; messages: Message[] }>('GET', `/api/threads/${id}${images ? '?images=1' : ''}`); }
+  act(action: string, ids: { thread_ids?: number[]; message_ids?: number[] }) {
+    return this.request<{ ok: true; affected: number; undo_token: string }>('POST', '/api/actions', { action, ...ids });
+  }
+  undo(token: string) { return this.request('POST', '/api/undo', { token }); }
+  allowImages(email: string) { return this.request('POST', '/api/senders/images', { email, show_images: true }); }
+  settings() { return this.request<{ language?: string; theme?: string; undo_send_seconds?: number }>('GET', '/api/settings'); }
+  prefill(mode: 'reply' | 'reply_all' | 'forward', messageId: number) {
+    return this.request<Prefill>('GET', `/api/compose/prefill?${qs({ mode, message_id: messageId, tz: new Date().getTimezoneOffset() })}`);
+  }
+  drafts() { return this.request<{ drafts: Draft[] }>('GET', '/api/drafts'); }
+  saveDraft(body: Partial<ComposeBody>, id?: number | null) {
+    return this.request<{ id: number }>(id ? 'PUT' : 'POST', id ? `/api/drafts/${id}` : '/api/drafts', body);
+  }
+  deleteDraft(id: number) { return this.request('DELETE', `/api/drafts/${id}`); }
+  send(body: ComposeBody & { draft_id?: number; send_at?: number }) {
+    return this.request<{ id: number; send_at: number; status: string }>('POST', '/api/send', body);
+  }
+  cancelSend(id: number) { return this.request<{ ok: true; draft_id: number }>('DELETE', `/api/outbox/${id}`); }
+}

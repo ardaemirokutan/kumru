@@ -1,0 +1,156 @@
+// Konuşma okuma: konu, çipler, güvenlik uyarısı, postalar (eski kapalı, son/okunmamış açık), ekler, doğrulama kodu, eylemler.
+import React, { useEffect, useState } from 'react';
+import { Pressable, ScrollView, Text, View } from 'react-native';
+import { t } from '../i18n';
+import { useTheme, hair } from '../theme';
+import { fmtFull, fmtShort, fmtSize, nameOf } from '../format';
+import { Avatar, Chip, Empty, Icon, IconButton } from '../ui';
+import { MailBody } from './MailBody';
+import { copyText } from '../clipboard';
+import { ApiError, type Account, type KumruClient, type Message, type Thread as Th } from '../api';
+
+type Props = {
+  client: KumruClient; id: number; phone: boolean; accounts: Account[]; backLabel?: string; onBack?: () => void;
+  act: (action: string, ids: number[]) => void; onReply: (mode: 'reply' | 'reply_all' | 'forward', m: Message) => void; notify: (s: string) => void; reloadKey: number;
+};
+
+export function ThreadView({ client, id, phone, accounts, backLabel, onBack, act, onReply, notify, reloadKey }: Props) {
+  const { c } = useTheme();
+  const [data, setData] = useState<{ thread: Th; messages: Message[] } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [open, setOpen] = useState<Set<number>>(new Set());
+  const mine = new Set(accounts.map((a) => a.email.toLowerCase()));
+
+  const load = async (images = false) => {
+    try {
+      const d = await client.thread(id, images);
+      setData(d); setErr(null);
+      if (!images) {
+        const last = d.messages[d.messages.length - 1];
+        setOpen(new Set(d.messages.filter((m) => !m.seen || m === last).map((m) => m.id)));
+        // Sunucu kendiliğinden okundu yapmaz (API.md §7): açınca biz işaretleriz.
+        if (d.thread.unread) client.act('read', { thread_ids: [id] }).catch(() => {});
+      }
+    } catch (e) { setErr(t(e instanceof ApiError && e.code === 'not_found' ? 'thread.gone' : 'thread.error')); }
+  };
+  useEffect(() => { setData(null); setErr(null); load(); }, [id]);
+  useEffect(() => { if (reloadKey) load(); }, [reloadKey]);
+
+  const th = data?.thread;
+  const last = data?.messages[data.messages.length - 1];
+  const tools = th ? [
+    th.folder_roles.includes('inbox') ? { icon: 'archive', label: t('act.archive'), run: () => act('archive', [id]) } : null,
+    { icon: 'trash', label: t('act.trash'), run: () => act('trash', [id]) },
+    { icon: 'mail', label: t('act.unread'), run: () => act('unread', [id]) },
+    last ? { icon: 'reply', label: t('act.reply'), run: () => onReply('reply', last) } : null,
+  ].filter(Boolean) as { icon: string; label: string; run: () => void }[] : [];
+
+  return (
+    <View style={{ flex: 1, backgroundColor: c.bg }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, paddingHorizontal: 4, backgroundColor: c.barBg, borderBottomWidth: hair, borderBottomColor: c.line }}>
+        {onBack ? (
+          <Pressable accessibilityRole="button" accessibilityLabel={t('back')} onPress={onBack} hitSlop={8} style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, paddingRight: 8, flexShrink: 1 }}>
+            <Icon name="back" size={24} color={c.accent} />
+            <Text numberOfLines={1} style={{ fontSize: 17, color: c.accent }}>{backLabel}</Text>
+          </Pressable>
+        ) : null}
+        <View style={{ flex: 1 }} />
+        {!phone ? tools.map((x) => <IconButton key={x.icon} name={x.icon} label={x.label} onPress={x.run} />) : null}
+      </View>
+      {err ? <Empty title={err} /> : !data ? <Text style={{ color: c.text3, textAlign: 'center', padding: 32 }}>{t('loading')}</Text> : (
+        <ScrollView contentContainerStyle={{ padding: phone ? 12 : 24, paddingBottom: phone ? 110 : 72, maxWidth: 800, width: '100%', alignSelf: 'center' }}>
+          <Text accessibilityRole="header" selectable style={{ fontSize: phone ? 24 : 26, fontWeight: '700', letterSpacing: -0.5, color: c.text, paddingHorizontal: 4 }}>{th!.subject || t('nosubject')}</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 12, marginBottom: 6, paddingHorizontal: 2 }}>
+            {th!.category ? <Chip text={t(`cat.${th!.category}`)} /> : null}
+            {th!.needs_reply ? <Chip text={t('row.needs_reply')} tone="reply" /> : null}
+          </View>
+          {data.messages.map((m) => (
+            <MessageCard key={m.id} m={m} me={mine.has(m.from.email.toLowerCase())} open={open.has(m.id)} phone={phone}
+              toggle={() => setOpen((s) => { const n = new Set(s); if (n.has(m.id)) n.delete(m.id); else n.add(m.id); return n; })}
+              onReply={onReply} notify={notify}
+              showImages={() => load(true)}
+              alwaysImages={() => client.allowImages(m.from.email).then(() => { notify(t('img.always.done', { who: nameOf(m.from) })); load(); }).catch(() => notify(t('err.internal')))} />
+          ))}
+        </ScrollView>
+      )}
+      {phone && data ? (
+        <View style={{ position: 'absolute', left: 16, right: 16, bottom: 12, flexDirection: 'row', justifyContent: 'space-around', borderRadius: 99, backgroundColor: c.glass,
+          borderWidth: hair, borderColor: c.line, shadowColor: '#000', shadowOpacity: 0.16, shadowRadius: 14, shadowOffset: { width: 0, height: 8 }, elevation: 6 }}>
+          {tools.map((x) => <IconButton key={x.icon} name={x.icon} label={x.label} onPress={x.run} size={25} style={{ minHeight: 56 }} />)}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function MessageCard({ m, me, open, phone, toggle, onReply, notify, showImages, alwaysImages }: {
+  m: Message; me: boolean; open: boolean; phone: boolean; toggle: () => void; onReply: Props['onReply']; notify: (s: string) => void;
+  showImages: () => void; alwaysImages: () => void;
+}) {
+  const { c } = useTheme();
+  const files = m.attachments.filter((a) => !a.inline);
+  const who = me ? t('me') : nameOf(m.from);
+  return (
+    <View style={{ backgroundColor: c.surface, borderRadius: 18, paddingVertical: 10, paddingHorizontal: phone ? 12 : 14, marginTop: 8, paddingBottom: open ? 16 : 10 }}>
+      {m.warning ? (
+        <View accessibilityRole="alert" style={{ backgroundColor: m.warning.level === 'danger' ? c.dangerSoft : c.warnSoft, borderRadius: 12, padding: 12, marginBottom: 10, gap: 4 }}>
+          <Text style={{ fontWeight: '700', color: m.warning.level === 'danger' ? c.danger : c.warn }}>{t(m.warning.level === 'danger' ? 'warn.title.danger' : 'warn.title')}</Text>
+          {m.warning.reasons.map((r) => <Text key={r} style={{ color: c.text, fontSize: 14 }}>{t(`warn.${r}`, { claimed: m.warning?.claimed || '', email: m.from.email })}</Text>)}
+          <Text style={{ color: c.text2, fontSize: 13.5 }}>{t('warn.advice')}</Text>
+        </View>
+      ) : null}
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <Avatar who={m.from} size={phone ? 42 : 40} />
+        <Pressable accessibilityRole="button" accessibilityLabel={t('thread.msgFrom', { who })} accessibilityState={{ expanded: open }} onPress={toggle} style={{ flex: 1, minWidth: 0, minHeight: 44, justifyContent: 'center' }}>
+          <Text numberOfLines={1} style={{ fontSize: 15.5, fontWeight: '600', color: c.text }}>{who}</Text>
+          <Text numberOfLines={1} style={{ fontSize: 13.5, color: c.text3 }}>{open ? m.from.email : m.text.replace(/\s+/g, ' ').slice(0, 140)}</Text>
+          <Text style={{ fontSize: 13, color: c.text3 }}>{open ? fmtFull(m.date) : fmtShort(m.date)}</Text>
+        </Pressable>
+        {open ? <IconButton name="reply" label={t('act.reply')} onPress={() => onReply('reply', m)} size={20} /> : null}
+        {open && m.to.length + m.cc.length > 1 ? <IconButton name="replyAll" label={t('act.reply_all')} onPress={() => onReply('reply_all', m)} size={20} /> : null}
+        {open ? <IconButton name="forward" label={t('act.forward')} onPress={() => onReply('forward', m)} size={20} /> : null}
+      </View>
+      {open ? (
+        <View style={{ gap: 10, marginTop: 10 }}>
+          <Text numberOfLines={2} style={{ fontSize: 13.5, color: c.text3 }}>{t('thread.to', { who: [...m.to, ...m.cc].map(nameOf).join(', ') })}</Text>
+          {m.otp ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: c.accentSoft, borderRadius: 12, padding: 12 }}>
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontSize: 13, color: c.text2 }}>{t('otp.label')}</Text>
+                <Text selectable style={{ fontSize: 28, fontWeight: '600', letterSpacing: 4, color: c.text, fontFamily: 'monospace' }}>{m.otp}</Text>
+              </View>
+              <Pressable accessibilityRole="button" onPress={() => copyText(m.otp!).then((ok) => notify(t(ok ? 'otp.copied' : 'otp.failed')))}
+                style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, minHeight: 40, borderRadius: 99, backgroundColor: c.accentFill, opacity: pressed ? 0.7 : 1 })}>
+                <Icon name="copy" size={16} color={c.onAccent} />
+                <Text style={{ color: c.onAccent, fontWeight: '600' }}>{t('otp.copy')}</Text>
+              </Pressable>
+            </View>
+          ) : null}
+          {m.remote_images > 0 && !m.images_shown ? (
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, backgroundColor: c.surface2, borderRadius: 12, padding: 10 }}>
+              <Icon name="eyeOff" size={16} color={c.text2} />
+              <Text style={{ flex: 1, minWidth: 160, fontSize: 13.5, color: c.text2 }}>
+                {t('img.hidden', { n: m.remote_images })}{m.trackers ? ` ${t('img.trackers', { n: m.trackers })}` : ''}
+              </Text>
+              <Pressable accessibilityRole="button" onPress={showImages} hitSlop={6}><Text style={{ color: c.accent, fontWeight: '600', fontSize: 13.5 }}>{t('img.show')}</Text></Pressable>
+              <Pressable accessibilityRole="button" onPress={alwaysImages} hitSlop={6}><Text style={{ color: c.accent, fontSize: 13.5 }}>{t('img.always')}</Text></Pressable>
+            </View>
+          ) : null}
+          <MailBody html={m.html_view} text={m.text} />
+          {files.length ? (
+            <View style={{ gap: 6 }}>
+              <Text style={{ fontSize: 13, fontWeight: '600', color: c.text3 }}>{t('attachments')}</Text>
+              {files.map((a) => (
+                <View key={a.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: c.surface2, borderRadius: 12, paddingHorizontal: 12, minHeight: 44 }}>
+                  <Icon name={a.mime.startsWith('image/') ? 'image' : 'attach'} size={18} color={c.text2} />
+                  <Text numberOfLines={1} style={{ flex: 1, color: c.text, fontSize: 14.5 }}>{a.filename}</Text>
+                  <Text style={{ color: c.text3, fontSize: 13 }}>{fmtSize(a.size)}</Text>
+                </View>
+              ))}
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  );
+}

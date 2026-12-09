@@ -1,0 +1,66 @@
+// Kenar çubuğu: kutular, kullanıcı klasörleri, hesaplar, ayarlar (web/js/app.js renderSidebar karşılığı).
+import React from 'react';
+import { Pressable, ScrollView, Text, View } from 'react-native';
+import { t } from '../i18n';
+import { useTheme, accDot, hair } from '../theme';
+import { Icon } from '../ui';
+import type { Account, Counts, Folder } from '../api';
+import type { Route } from '../App';
+
+// Bu turda giden kutusu ve araç ekranları yok (sonraki tur); sıra web ile aynı.
+const BOXES: [string, string][] = [
+  ['inbox', 'inbox'], ['screener', 'screener'], ['starred', 'star'], ['snoozed', 'clock'], ['drafts', 'draft'],
+  ['sent', 'send'], ['archive', 'archive'], ['spam', 'spam'], ['trash', 'trash'], ['all', 'all'],
+];
+const boxCount = (b: string, counts: Counts) =>
+  b === 'inbox' ? counts.unread || 0 : b === 'screener' ? counts.screener || 0 : b === 'snoozed' ? counts.snoozed || 0 : b === 'drafts' ? counts.drafts || 0 : 0;
+
+type Props = {
+  route: Route; counts: Counts; folders: Folder[]; accounts: Account[]; demo: boolean; drawer: boolean;
+  go: (r: Partial<Route>) => void; onCompose: () => void; onSettings: () => void; onClose?: () => void; settingsOn: boolean;
+};
+
+export function Sidebar({ route, counts, folders, accounts, demo, drawer, go, onCompose, onSettings, onClose, settingsOn }: Props) {
+  const { c } = useTheme();
+  const custom = folders.filter((f) => !f.role && (!route.accountId || f.account_id === route.accountId));
+  const boxes = BOXES.filter(([b]) => b !== 'screener' || counts.screener);
+  const item = (key: string, label: string, icon: string, active: boolean, onPress: () => void, count = 0, dot?: string) => (
+    <Pressable key={key} accessibilityRole="button" accessibilityState={{ selected: active }} onPress={onPress}
+      style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: drawer ? 46 : 36, paddingHorizontal: 10, borderRadius: 9,
+        backgroundColor: active ? c.selBg : pressed ? c.fill2 : 'transparent' })}>
+      {dot ? <View style={{ width: 7, height: 7, borderRadius: 2.5, backgroundColor: dot, marginHorizontal: 6 }} /> : <Icon name={icon} size={drawer ? 22 : 18} color={active ? c.selInk : c.accent} />}
+      <Text numberOfLines={1} style={{ flex: 1, fontSize: drawer ? 16 : 14.5, fontWeight: active ? '600' : '500', color: active ? c.selInk : c.text }}>{label}</Text>
+      {count ? <Text style={{ fontSize: 13.5, color: active ? c.selInk : c.text3 }}>{count}</Text> : null}
+    </Pressable>
+  );
+  const head = (s: string) => <Text style={{ fontSize: 13, fontWeight: '600', color: c.text3, paddingHorizontal: 10, paddingTop: 14, paddingBottom: 4 }}>{s}</Text>;
+  return (
+    <View style={{ flex: 1, backgroundColor: c.side, paddingTop: 14, paddingHorizontal: 10, paddingBottom: 10, gap: 12 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 4 }}>
+        <View style={{ width: 30, height: 30, borderRadius: 8, backgroundColor: c.accentFill, alignItems: 'center', justifyContent: 'center' }}>
+          <Icon name="kumru" size={20} color={c.onAccent} />
+        </View>
+        <Text style={{ flex: 1, fontSize: 21, fontWeight: '700', letterSpacing: -0.4, color: c.text }}>Kumru</Text>
+        {demo ? <Text style={{ fontSize: 12, fontWeight: '600', color: c.text2, backgroundColor: c.surface2, paddingHorizontal: 8, lineHeight: 20, borderRadius: 99, overflow: 'hidden' }}>{t('demo')}</Text> : null}
+        {onClose ? <Pressable accessibilityRole="button" accessibilityLabel={t('close')} onPress={onClose} hitSlop={8}
+          style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: c.surface2, alignItems: 'center', justifyContent: 'center' }}><Icon name="close" size={14} color={c.text2} /></Pressable> : null}
+      </View>
+      <Pressable accessibilityRole="button" onPress={onCompose}
+        style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 40, borderRadius: 99, backgroundColor: c.accentFill, opacity: pressed ? 0.8 : 1 })}>
+        <Icon name="compose" size={18} color={c.onAccent} />
+        <Text style={{ color: c.onAccent, fontSize: 15, fontWeight: '600' }}>{t('compose')}</Text>
+      </Pressable>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: 1 }}>
+        {boxes.map(([b, ic]) => item(b, t(`box.${b}`), ic, !settingsOn && route.box === b && !route.q, () => go({ box: b, q: '', folderId: undefined }), boxCount(b, counts)))}
+        {custom.length ? head(t('folders')) : null}
+        {custom.map((f) => item(`f${f.id}`, f.name, 'folder', !settingsOn && route.box === 'folder' && route.folderId === f.id, () => go({ box: 'folder', folderId: f.id, q: '' }), f.unread))}
+        {accounts.length > 1 ? head(t('accounts')) : null}
+        {accounts.length > 1 ? item('acc-all', t('accounts.all'), 'all', !route.accountId, () => go({ accountId: undefined })) : null}
+        {accounts.length > 1 ? accounts.map((a, i) => item(`a${a.id}`, a.email, '', route.accountId === a.id, () => go({ accountId: a.id, box: route.box === 'folder' ? 'inbox' : route.box }), 0, accDot(c, i))) : null}
+      </ScrollView>
+      <View style={{ borderTopWidth: hair, borderTopColor: c.line, paddingTop: 6 }}>
+        {item('settings', t('settings'), 'settings', settingsOn, onSettings)}
+      </View>
+    </View>
+  );
+}

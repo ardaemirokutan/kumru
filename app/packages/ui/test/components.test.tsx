@@ -1,0 +1,90 @@
+import React from 'react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { Row } from '../src/screens/MailList';
+import { MailBody, allowLoad } from '../src/screens/MailBody';
+import { KumruApp } from '../src/App';
+import { setLang, t } from '../src/i18n';
+import { fmtSize, initials, freshOtp } from '../src/format';
+import { copied } from './mocks/clipboard';
+import type { Thread } from '../src/api';
+
+beforeAll(() => { setLang('tr'); });
+
+const th = (o: Partial<Thread> = {}): Thread => ({
+  id: 7, account_id: 1, subject: 'Giriş kodunuz', snippet: 'Kodunuz 482913', participants: [{ name: 'Banka Bildirim', email: 'bildirim@banka.example.com' }],
+  count: 1, unread: true, flagged: false, has_attachments: false, date: Date.now(), sort_date: Date.now(), category: 'notification', needs_reply: false,
+  snoozed_until: null, woke: false, folder_roles: ['inbox'], muted: false, reminded: false, otp: { code: '482913', message_id: 1, date: Date.now() }, ...o,
+});
+const rowProps = { route: { box: 'inbox', tab: 'important' as const, q: '' }, mine: new Set<string>(), accounts: [], phone: true, open: false, picked: false, selMode: false, swipe: false, onLongPress: () => {}, onSwipe: () => {} };
+
+test('satır: gönderen, konu, okunmadı etiketi ve doğrulama kodunu kopyalama', async () => {
+  const onPress = jest.fn(), notify = jest.fn();
+  render(<Row th={th()} {...rowProps} onPress={onPress} notify={notify} />);
+  expect(screen.getByText('Banka Bildirim')).toBeTruthy();
+  expect(screen.getByText('Giriş kodunuz')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: /^Okunmamış\. Banka Bildirim\. Giriş kodunuz/ }));
+  expect(onPress).toHaveBeenCalled();
+  fireEvent.click(screen.getByText('Kodu kopyala'));
+  await waitFor(() => expect(notify).toHaveBeenCalledWith('Kopyalandı'));
+  expect(copied).toContain('482913');
+});
+
+test('bir günden eski doğrulama kodu satırda gösterilmez', () => {
+  render(<Row th={th({ otp: { code: '111111', message_id: 1, date: Date.now() - 2 * 86400e3 } })} {...rowProps} onPress={() => {}} notify={() => {}} />);
+  expect(screen.queryByText('111111')).toBeNull();
+  expect(freshOtp(th({ otp: null }))).toBeNull();
+});
+
+test('posta gövdesi: HTML yalnız JS kapalı WebView içinde; HTML yoksa düz metin', () => {
+  const { rerender } = render(<MailBody html="<p>Merhaba</p>" text="Merhaba" />);
+  const wv = screen.getByTestId('webview');
+  expect(wv.getAttribute('data-js')).toBe('false');
+  expect(screen.queryByText('Merhaba')).toBeNull();   // html_view başka yere basılmaz
+  rerender(<MailBody html={null} text="Düz metin" />);
+  expect(screen.getByText('Düz metin')).toBeTruthy();
+});
+
+test('WebView gezinmesi: ilk belge yüklenir, bağlantılar dışarıda açılır, gerisi engellenir', () => {
+  const open = jest.fn();
+  expect(allowLoad('about:blank', open)).toBe(true);
+  expect(allowLoad('https://example.com/x', open)).toBe(false);
+  expect(allowLoad('javascript:alert(1)', open)).toBe(false);
+  expect(allowLoad('file:///etc/passwd', open)).toBe(false);
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(open).toHaveBeenCalledWith('https://example.com/x');
+});
+
+test('çeviri ve biçim yardımcıları', () => {
+  expect(t('sel.count', { n: 3 })).toBe('3 seçildi');
+  setLang('en'); expect(t('box.inbox')).toBe('Inbox'); setLang('tr');
+  expect(initials({ name: 'Şule Işık', email: 's@example.com' })).toBe('ŞI');
+  expect(fmtSize(70)).toBe('70 B');
+  expect(fmtSize(48213)).toBe('47 KB');
+});
+
+test('KumruApp: anahtarla girer, gelen kutusunu ve sekmeleri gösterir, konuşmayı açar', async () => {
+  const reqs: string[] = [];
+  const reply = (u: string, m: string): unknown => {
+    if (u.endsWith('/api/login')) return { ok: true };
+    if (u.endsWith('/api/session')) return { authenticated: true, password_login: false, demo: true, version: '0.3.0' };
+    if (u.endsWith('/api/settings')) return { language: 'tr', theme: 'light', undo_send_seconds: 10 };
+    if (u.endsWith('/api/folders')) return { folders: [], counts: { inbox: { important: 1 }, unread: 1 } };
+    if (u.endsWith('/api/accounts')) return { accounts: [{ id: 1, email: 'deniz@example.com' }] };
+    if (u.includes('/api/threads?')) return { threads: [th({ id: 9, subject: 'Cumartesi kahvaltı?', otp: null, participants: [{ name: 'Elif Kaya', email: 'elif@example.net' }] })], next_cursor: null };
+    if (u.endsWith('/api/threads/9')) return { thread: th({ id: 9, subject: 'Cumartesi kahvaltı?' }), messages: [{ id: 1, account_id: 1, folder_id: 1, folder_role: 'inbox', from: { name: 'Elif Kaya', email: 'elif@example.net' }, to: [{ name: 'Deniz', email: 'deniz@example.com' }], cc: [], reply_to: [], subject: 'Cumartesi kahvaltı?', date: Date.now(), seen: false, flagged: false, answered: false, text: 'Selam Deniz', html_view: null, remote_images: 0, trackers: 0, images_shown: false, attachments: [], otp: null, warning: null, category: 'important' }] };
+    if (u.endsWith('/api/actions') && m === 'POST') return { ok: true, affected: 1, undo_token: 'x' };
+    return {};
+  };
+  (globalThis as any).fetch = jest.fn(async (u: string, init: any) => {
+    reqs.push(`${init.method} ${u}`);
+    return { ok: true, status: 200, headers: { get: () => null }, json: async () => reply(u, init.method) };
+  });
+  render(<KumruApp engine={{ baseUrl: 'http://127.0.0.1:9', token: 'k' }} platform="ios" />);
+  await screen.findByText('Elif Kaya');
+  expect(screen.getByRole('heading', { name: 'Gelen Kutusu' })).toBeTruthy();
+  expect(screen.getByRole('tab', { name: /Önemli/ })).toBeTruthy();
+  expect(reqs[0]).toBe('POST http://127.0.0.1:9/api/login');
+  fireEvent.click(screen.getByText('Cumartesi kahvaltı?'));
+  await screen.findByText('Selam Deniz');
+  await waitFor(() => expect(reqs).toContain('POST http://127.0.0.1:9/api/actions'));   // açılınca okundu
+});
