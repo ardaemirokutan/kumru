@@ -5,6 +5,7 @@ pub mod accounts;
 pub mod ai;
 pub mod app;
 pub mod authcheck;
+pub mod avatar;
 pub mod backend;
 pub mod classify;
 pub mod db;

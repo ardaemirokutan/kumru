@@ -32,7 +32,15 @@ export function download(filename, body) {
     'Content-Security-Policy': "default-src 'none'; sandbox" } };
 }
 
+// Profil resmi: önbellekte (ya da bulunabilirse) görsel, yoksa 404 (arayüz baş harfe düşer). SVG yalnız güvenli alt küme ve sandbox CSP ile.
+async function avatar(app, email) {
+  const r = await app.avatars.get(email);
+  if (!r) throw new HttpError(404, 'not_found', 'profil resmi yok');
+  return { __raw: true, body: r.body, headers: { 'Content-Type': r.type, 'Cache-Control': 'private, max-age=86400', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox" } };
+}
+
 export const routes = [
+  ['GET', '/api/avatar', ({ app, query }) => avatar(app, query.get('email'))],
   ['GET', '/api/providers', () => ({ providers: PROVIDERS, unsupported: UNSUPPORTED })],
   ['GET', '/api/settings', ({ app }) => app.settings.public()],
   ['PATCH', '/api/settings', async ({ app, json }) => { const s = app.settings.patch(await json()); app.emit('settings', {}); return s; }],
@@ -52,6 +60,7 @@ export const routes = [
   ['GET', '/api/oauth/status', ({ app, loopbackBase }) => app.oauth.status(loopbackBase)],
   ['POST', '/api/oauth/microsoft/start', async ({ app, json }) => app.oauth.microsoftStart(await json())],
   ['POST', '/api/oauth/google/start', async ({ app, json, loopbackBase }) => app.oauth.googleStart(await json(), loopbackBase)],
+  ['POST', '/api/oauth/google/exchange', async ({ app, json }) => app.oauth.googleExchange(await json())],
   ['GET', '/api/oauth/flows/:id', ({ app, params }) => app.oauth.flowStatus(params.id)],
   ['DELETE', '/api/oauth/flows/:id', ({ app, params }) => app.oauth.cancel(params.id)],
 

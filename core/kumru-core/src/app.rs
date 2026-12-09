@@ -34,6 +34,10 @@ pub struct AppOptions {
     /// Arka uç döngüsü (IDLE, yoklama) kurulmaz; eşitleme yalnız elle çağrılır (testler: taklit sınamayla eklenen hesap gerçek posta
     /// sunucusuna kendiliğinden bağlanmaya kalkmasın). Node'daki `opts.backend`.
     pub no_backends: bool,
+    /// Hazır Google istemcisi (testler). None: ortam / veri klasöründeki oauth.json'dan okunur (oauth::load_google_default).
+    pub google_default: Option<(String, Option<String>)>,
+    /// DNS TXT taklidi (BIMI sınamaları). None: sistem çözücüsü.
+    pub resolve_txt: Option<crate::avatar::TxtResolver>,
 }
 
 /// Geri alma kaydı: işlemden önceki posta durumu.
@@ -72,6 +76,9 @@ pub struct App {
     /// Gönderim kuyruğu tek seferde bir kez işlenir; kapanış süren gönderimi bu kilitle bekler.
     pub sending: tokio::sync::Mutex<()>,
     pub oauth: crate::oauth::OAuth,
+    /// Hazır Google istemcisi (client_id, client_secret?): Ayarlar'da kimlik yoksa kullanılır. Depoda yoktur.
+    pub google_default: Option<(String, Option<String>)>,
+    pub avatars: crate::avatar::Avatars,
 }
 
 impl App {
@@ -88,11 +95,13 @@ impl App {
         let key = crate::secret::load_key(dir.as_deref())?;
         let db = crate::db::open_db(dir.as_ref().map(|d| d.join("kumru.db")).as_deref())?;
         let sub = |label: &str| crate::secret::hmac_sha256(&key, label.as_bytes());
+        let google_default = opts.google_default.clone().or_else(|| crate::oauth::load_google_default(dir.as_deref(), |k| std::env::var(k).ok()));
         let app = Arc::new_cyclic(|me| App {
             demo: opts.demo, key, proxy_key: sub("img-proxy"), cookie_key: sub("cookie"), db: Mutex::new(db), settings_cache: Mutex::new(None),
             undo: Mutex::new(Vec::new()), loading: Mutex::new(HashMap::new()), bus: broadcast::channel(256).0, last_unread: Mutex::new(None),
             classify_gen: AtomicU64::new(0), classify_running: AtomicBool::new(false), demo_seq: AtomicU64::new(0), closed: AtomicBool::new(false), opts, me: me.clone(),
             backends: Mutex::new(HashMap::new()), sending: tokio::sync::Mutex::new(()), oauth: Default::default(),
+            google_default, avatars: Default::default(),
         });
         if app.demo {
             let db = app.db();

@@ -375,7 +375,7 @@ async fn google_pkce_state_ve_loopback() {
     let (base, qs) = url.split_once('?').unwrap();
     assert_eq!(base, kumru_core::oauth::GOOGLE_AUTH);
     let q = parse_form(qs.as_bytes());
-    assert_eq!([&q["client_id"], &q["response_type"], &q["scope"], &q["code_challenge_method"], &q["login_hint"], &q["access_type"], &q["prompt"]], ["g-istemci", "code", "https://mail.google.com/", "S256", "g@example.com", "offline", "consent"]);
+    assert_eq!([&q["client_id"], &q["response_type"], &q["scope"], &q["code_challenge_method"], &q["login_hint"], &q["access_type"], &q["prompt"]], ["g-istemci", "code", kumru_core::oauth::GOOGLE_SCOPE, "S256", "g@example.com", "offline", "consent"]);
     assert_eq!(q["redirect_uri"], format!("{}/oauth/google/callback", s.srv.origin()), "yönlendirme adresi sunucunun kendi loopback adresi");
     assert!(q["state"].len() >= 43 && q["code_challenge"].len() == 43);
     assert!(!url.contains("GOCSPX") && !start.to_string().contains("verifier"));
@@ -592,4 +592,235 @@ async fn yeniden_giris_hesabi_korur() {
     assert_eq!(secret_of(&app, id), "RT-yeniden");
     assert_eq!(access_token(&app, id, false).await.unwrap(), "AT-yeniden");
     assert_eq!(kumru_core::db::int(&app.db(), "SELECT COUNT(*) FROM accounts", []).unwrap(), 1);
+}
+
+// ---- Google tek tuş giriş (hazır istemci, mobil kod değişimi) ve profil resimleri (Node test/unit/google-avatar.test.js) ----
+const IOS: &str = "123456-abcdef.apps.googleusercontent.com";
+const IOS_REDIRECT: &str = "com.googleusercontent.apps.123456-abcdef:/oauth2redirect";
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n0000000000000000";
+const SVG: &str = r##"<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><title>Logo</title><rect width="10" height="10" fill="url(#g)"/></svg>"##;
+
+fn jwt(claims: J) -> String {
+    use base64::Engine;
+    format!("e30.{}.imza", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(claims.to_string()))
+}
+type Seen = Arc<Mutex<Vec<(String, Params, bool, String)>>>;
+/// Ham yanıtlı taklit: (url, form) -> (durum, başlıklar, gövde). Kayıt: (url, form, SSRF süzgeci var mı, authorization).
+fn fake_raw(h: impl Fn(&str, &Params) -> (u16, Vec<(String, String)>, Vec<u8>) + Send + Sync + 'static) -> (Fetch, Seen) {
+    let seen: Seen = Default::default();
+    let s2 = seen.clone();
+    let f: Fetch = Arc::new(move |r: Request| {
+        let p = parse_form(&r.body);
+        let auth = r.headers.iter().find(|(k, _)| *k == "authorization").map(|(_, v)| v.clone()).unwrap_or_default();
+        s2.lock().unwrap().push((r.url.clone(), p.clone(), r.allow.is_some(), auth));
+        let (status, headers, body) = h(&r.url, &p);
+        Box::pin(async move { Ok::<_, NetError>(Response { status, headers, body }) })
+    });
+    (f, seen)
+}
+fn jbody(v: J) -> Vec<u8> {
+    serde_json::to_vec(&v).unwrap()
+}
+fn gapp(fetch: Fetch, opts: AppOptions) -> Arc<App> {
+    App::create(AppOptions {
+        quiet: true,
+        no_backends: true,
+        fetch: Some(fetch),
+        probe: Some(Arc::new(|_: &Obj, _: &kumru_mail::Auth| json!({ "ok": true, "imap": { "ok": true }, "smtp": { "ok": true }, "is_gmail": true }))),
+        ..opts
+    })
+    .expect("uygulama")
+}
+
+#[tokio::test]
+async fn google_hazir_istemci_ve_mobil_kod_degisimi() {
+    let d = std::env::temp_dir().join(format!("kumru-oauthjson-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(d.join("oauth.json"), r#"{"google":{"client_id":"dosya.apps.googleusercontent.com"}}"#).unwrap();
+    assert_eq!(kumru_core::oauth::load_google_default(Some(&d), |_| None), Some(("dosya.apps.googleusercontent.com".into(), None)));
+    assert_eq!(kumru_core::oauth::load_google_default(None, |k| (k == "KUMRU_GOOGLE_CLIENT_ID").then(|| "bad id".into())), None);
+    assert_eq!(kumru_core::oauth::load_google_default(None, |_| None), None);
+
+    let claims = Arc::new(Mutex::new(json!({ "aud": IOS, "email": "ben.google@example.com", "email_verified": true, "name": "Ben" })));
+    let c2 = claims.clone();
+    let (f, seen) = fake_raw(move |u, _| {
+        if u == GOOGLE_TOKEN {
+            (200, vec![], jbody(json!({ "access_token": "AT-1", "refresh_token": "RT-1", "expires_in": 3600, "id_token": jwt(c2.lock().unwrap().clone()) })))
+        } else {
+            (404, vec![], vec![])
+        }
+    });
+    let app = gapp(f, AppOptions { google_default: Some(("masa.apps.googleusercontent.com".into(), Some("MASA-SIR".into()))), ..Default::default() });
+    let s = &S::new(&app, vec![]).await;
+    assert_eq!(s.get("/api/oauth/status").await.json()["google"]["available"], true, "hazır istemciyle Google sunulur");
+    let start = s.post("/api/oauth/google/start", json!({ "email": "yeni@example.com" })).await.json();
+    assert!(start["auth_url"].as_str().unwrap().contains("client_id=masa.apps"));
+    assert!(!s.get("/api/settings").await.text().contains("MASA-SIR"));
+
+    let body = json!({ "code": "KOD-1", "code_verifier": "v".repeat(43), "redirect_uri": IOS_REDIRECT, "client_id": IOS });
+    let with = |k: &str, v: J| {
+        let mut b = body.clone();
+        b[k] = v;
+        b
+    };
+    for bad in [with("redirect_uri", json!("com.googleusercontent.apps.999-zzz:/oauth2redirect")), with("redirect_uri", json!("https://kotu.example/cb")), with("client_id", json!("kotu")), with("code_verifier", json!("kisa"))] {
+        assert_eq!(s.post("/api/oauth/google/exchange", bad).await.status, 400);
+    }
+    assert!(seen.lock().unwrap().is_empty(), "geçersiz istekte Google'a gidilmez");
+
+    let r = s.post("/api/oauth/google/exchange", body.clone()).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let j = r.json();
+    assert_eq!([&j["state"], &j["account"]["email"], &j["account"]["auth"]], [&json!("done"), &json!("ben.google@example.com"), &json!("oauth")]);
+    assert!(!r.text().contains("RT-1") && !r.text().contains("AT-1") && !r.text().contains("KOD-1"));
+    let call = seen.lock().unwrap()[0].1.clone();
+    let want: Params = [("grant_type", "authorization_code"), ("code", "KOD-1"), ("code_verifier", &"v".repeat(43)), ("redirect_uri", IOS_REDIRECT), ("client_id", IOS)].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    assert_eq!(call, want, "iOS istemcisine sır eklenmez");
+    let id = j["account"]["id"].as_i64().unwrap();
+    access_token(&app, id, true).await.unwrap();
+    let rf = seen.lock().unwrap().iter().rev().find(|c| c.1.get("grant_type").map(String::as_str) == Some("refresh_token")).unwrap().1.clone();
+    assert_eq!((rf["client_id"].as_str(), rf.get("client_secret")), (IOS, None), "yenileme hesabın istemcisiyle");
+
+    assert_eq!(s.post("/api/oauth/google/exchange", body.clone()).await.status, 409, "aynı adres ikinci kez eklenmez");
+    let re = s.post("/api/oauth/google/exchange", with("account_id", json!(id))).await.json();
+    assert_eq!([&re["state"], &re["reauthorized"]], [&json!("done"), &json!(true)]);
+    *claims.lock().unwrap() = json!({ "aud": IOS, "email": "baska@example.com", "email_verified": true });
+    let mm = s.post("/api/oauth/google/exchange", with("account_id", json!(id))).await;
+    assert_eq!((mm.status, mm.json()["error"]["code"].clone()), (409, json!("account_mismatch")));
+    *claims.lock().unwrap() = json!({ "aud": "baska.apps.googleusercontent.com", "email": "x@example.com" });
+    assert_eq!(s.post("/api/oauth/google/exchange", body.clone()).await.json()["error"]["code"], "oauth_failed", "aud uyuşmazlığı");
+
+    s.req("DELETE", &format!("/api/accounts/{id}"), J::Null).await;
+    assert_eq!(kumru_core::db::int(&app.db(), "SELECT COUNT(*) FROM settings WHERE key LIKE 'oauth_client:%'", []).unwrap(), 0);
+
+    let demo = App::create(AppOptions { demo: true, quiet: true, ..Default::default() }).unwrap();
+    let ds = &S::new(&demo, vec![]).await;
+    assert_eq!(ds.post("/api/oauth/google/exchange", body).await.json()["error"]["reason"], "demo");
+}
+
+#[test]
+fn avatar_saf_islevler() {
+    use kumru_core::avatar::{bimi_location, logo_domain, parse_txt, safe_svg, sniff};
+    assert!(safe_svg(SVG));
+    let long = format!("<svg>{}</svg>", "a".repeat(33000));
+    for bad in ["<svg><script>alert(1)</script></svg>", "<svg onload=\"x()\"></svg>", "<svg><image href=\"https://iz.example/p.png\"/></svg>", "<svg><rect fill=\"url(https://iz.example/a)\"/></svg>",
+        "<!DOCTYPE svg [<!ENTITY a \"b\">]><svg></svg>", "<svg><foreignObject/></svg>", "<svg><style>@import \"https://x.example/a.css\";</style></svg>", "<svg><use xlink:href=\"#a\"/></svg>", &long, "<html></html>"] {
+        assert!(!safe_svg(bad), "{}", &bad[..bad.len().min(40)]);
+    }
+    assert_eq!(bimi_location(&["v=BIMI1; l=https://bimi.example/logo.svg; a=".into()]).as_deref(), Some("https://bimi.example/logo.svg"));
+    assert_eq!(bimi_location(&["v=BIMI1; l=http://bimi.example/logo.svg".into()]), None);
+    assert_eq!(logo_domain("a@sirket.example").as_deref(), Some("sirket.example"));
+    for e in ["a@gmail.com", "a@hotmail.com.tr", "a@yahoo.co.uk", "a@127.0.0.1", "a@[::1]", "a@localhost", "a@example.com"] {
+        assert_eq!(logo_domain(e), None, "{e}");
+    }
+    assert_eq!((sniff(PNG), sniff(SVG.as_bytes()), sniff(&[0, 0, 1, 0, 1])), (Some("image/png"), None, Some("image/x-icon")));
+    // DNS TXT yanıtı: başlık (kimlik 7, yanıt), 1 soru, 1 yanıt (sıkıştırılmış ad), iki parçalı TXT.
+    let mut m = vec![0, 7, 0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0, 1, b'a', 0, 0, 16, 0, 1, 0xc0, 12, 0, 16, 0, 1, 0, 0, 0, 60, 0, 6, 2, b'v', b'=', 2, b'B', b'1'];
+    assert_eq!(parse_txt(&m, 7), Some(vec!["v=B1".to_string()]));
+    assert_eq!(parse_txt(&m, 8), None, "kimlik uyuşmazlığı");
+    m[3] = 0x83; // NXDOMAIN
+    assert_eq!(parse_txt(&m, 7), None);
+}
+
+#[tokio::test]
+async fn avatar_google_kisileri_ve_sirket_logosu() {
+    let photo = "https://lh3.googleusercontent.com/a/kisi1";
+    let (conn, other) = (kumru_core::avatar::PEOPLE_CONNECTIONS, kumru_core::avatar::PEOPLE_OTHER);
+    let (f, seen) = fake_raw(move |u, _| {
+        let page = |v: J| (200, vec![], jbody(v));
+        let img = |b: &[u8]| (200, vec![], b.to_vec());
+        let to = |l: &str| (302, vec![("location".to_string(), l.to_string())], vec![]);
+        match u {
+            _ if u == GOOGLE_TOKEN => page(json!({ "access_token": "AT-P", "expires_in": 3600 })),
+            _ if u == conn => page(json!({ "connections": [{ "emailAddresses": [{ "value": "Kisi@Firma.example" }], "photos": [{ "url": photo }] },
+                { "emailAddresses": [{ "value": "varsayilan@firma.example" }], "photos": [{ "url": "https://lh3.googleusercontent.com/d", "default": true }] }], "nextPageToken": "S2" })),
+            _ if u == format!("{conn}&pageToken=S2") => page(json!({ "connections": [{ "emailAddresses": [{ "value": "iki@firma.example" }], "photos": [{ "url": photo }] }] })),
+            _ if u == other => page(json!({ "otherContacts": [{ "emailAddresses": [{ "value": "diger@firma.example" }], "photos": [{ "url": "https://kotu.example/p.png" }] }] })),
+            _ if u == photo => img(PNG),
+            "https://bimi.example/logo.svg" => img(SVG.as_bytes()),
+            "https://kotusvg.example/l.svg" => img(b"<svg onload=\"x()\"></svg>"),
+            "https://kotusvg.example/apple-touch-icon.png" => img(PNG),
+            "https://yonlen.example/apple-touch-icon.png" => to("http://yonlen.example/i.png"),
+            "https://yonlen.example/favicon.ico" => to("https://www.yonlen.example/favicon.ico"),
+            "https://www.yonlen.example/favicon.ico" => img(&[0, 0, 1, 0, 9, 9]),
+            _ => (404, vec![], vec![]),
+        }
+    });
+    let dns: Arc<Mutex<Vec<String>>> = Default::default();
+    let d2 = dns.clone();
+    let resolve: kumru_core::avatar::TxtResolver = Arc::new(move |n: String| {
+        d2.lock().unwrap().push(n.clone());
+        let v = match n.as_str() {
+            "default._bimi.bimi.example" => Some(vec!["v=BIMI1; l=https://bimi.example/logo.svg".to_string()]),
+            "default._bimi.kotusvg.example" => Some(vec!["v=BIMI1; l=https://kotusvg.example/l.svg".to_string()]),
+            "default._bimi.httpli.example" => Some(vec!["v=BIMI1; l=http://httpli.example/l.svg".to_string()]),
+            _ => None,
+        };
+        Box::pin(async move { v })
+    });
+    let data = std::env::temp_dir().join(format!("kumru-avatar-{}-{}", std::process::id(), random_hex()));
+    let app = gapp(f, AppOptions { data_dir: Some(data.clone()), resolve_txt: Some(resolve), ..Default::default() });
+    let gid = kumru_core::accounts::insert_account(&app, &app.db(), json!({ "name": "G", "email": "ben@gmail.example", "provider": "gmail", "imap_host": "imap.gmail.com", "imap_port": 993, "imap_security": "tls",
+        "smtp_host": "smtp.gmail.com", "smtp_port": 465, "smtp_security": "tls", "username": "ben@gmail.example", "password": "RT-G", "auth": "oauth" }).as_object().unwrap(), false).unwrap();
+    exec(&app.db(), "INSERT INTO settings (key, value) VALUES (?, ?)", [kumru_core::oauth::client_key(gid), json!(IOS).to_string()]).unwrap();
+    let s = &S::new(&app, vec![]).await;
+    let fetched = |seen: &Seen| seen.lock().unwrap().iter().filter(|c| !c.0.starts_with("https://people.") && c.0 != GOOGLE_TOKEN).map(|c| c.0.clone()).collect::<Vec<_>>();
+
+    // Google kişileri
+    let r = s.get("/api/avatar?email=kisi@firma.example").await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    assert!(r.head.contains("content-type: image/png") && r.head.contains("sandbox"));
+    assert!(seen.lock().unwrap().iter().any(|c| c.0 == conn && c.3 == "Bearer AT-P"));
+    assert!(seen.lock().unwrap().iter().filter(|c| c.0.starts_with("https://") && !c.0.starts_with("https://people.") && c.0 != GOOGLE_TOKEN).all(|c| c.2), "görsel istekleri SSRF süzgeciyle");
+    assert_eq!(s.get("/api/avatar?email=iki@firma.example").await.status, 200, "ikinci sayfa");
+    let n = seen.lock().unwrap().len();
+    assert_eq!(s.get("/api/avatar?email=kisi@firma.example").await.status, 200);
+    assert_eq!(seen.lock().unwrap().len(), n, "önbellekten; kişi listesi yeniden çekilmez");
+    assert_eq!(s.get("/api/avatar?email=varsayilan@firma.example").await.status, 404);
+    assert_eq!(s.get("/api/avatar?email=diger@firma.example").await.status, 404);
+    assert!(!fetched(&seen).contains(&"https://kotu.example/p.png".to_string()));
+
+    // Şirket logosu: BIMI, diskte önbellek
+    let b = s.get("/api/avatar?email=haber@bimi.example").await;
+    assert_eq!((b.status, b.text()), (200, SVG.to_string()));
+    assert!(b.head.contains("content-type: image/svg+xml") && b.head.contains("default-src 'none'"));
+    let files: Vec<_> = std::fs::read_dir(data.join("avatars")).unwrap().map(|e| e.unwrap().path()).collect();
+    assert!(files.iter().all(|p| re_head(&std::fs::read(p).unwrap())));
+    let n = fetched(&seen).len();
+    assert_eq!(s.get("/api/avatar?email=baska@bimi.example").await.status, 200);
+    assert_eq!(fetched(&seen).len(), n);
+    assert!(s.get("/api/avatar?email=a@kotusvg.example").await.head.contains("content-type: image/png"), "güvensiz SVG atlanır");
+    assert_eq!(s.get("/api/avatar?email=a@httpli.example").await.status, 404);
+    assert!(fetched(&seen).iter().all(|u| !u.starts_with("http://")), "http'ye gidilmez");
+    assert!(s.get("/api/avatar?email=a@yonlen.example").await.head.contains("content-type: image/x-icon"), "https yönlendirmesi izlenir");
+    let (dn, fnn) = (dns.lock().unwrap().len(), fetched(&seen).len());
+    assert_eq!(s.get("/api/avatar?email=biri@gmail.com").await.status, 404);
+    assert_eq!((dns.lock().unwrap().len(), fetched(&seen).len()), (dn, fnn), "kişisel posta alanına istek yok");
+
+    // Kapatılınca hiçbir yere gidilmez
+    s.req("PATCH", "/api/settings", json!({ "avatar_contacts": false, "avatar_logos": false })).await;
+    let (dn, sn) = (dns.lock().unwrap().len(), seen.lock().unwrap().len());
+    assert_eq!(s.get("/api/avatar?email=yeni@firma.example").await.status, 404);
+    assert_eq!((dns.lock().unwrap().len(), seen.lock().unwrap().len()), (dn, sn));
+    assert_eq!(s.get("/api/avatar?email=kotu").await.status, 400);
+    let set = s.get("/api/settings").await.json();
+    assert_eq!([&set["avatar_contacts"], &set["avatar_logos"], &set["avatar_logos_notice"]], [&json!(false), &json!(false), &json!(false)]);
+}
+fn re_head(raw: &[u8]) -> bool {
+    let nl = raw.iter().position(|&c| c == b'\n').unwrap();
+    let h = String::from_utf8_lossy(&raw[..nl]);
+    let p: Vec<&str> = h.split(' ').collect();
+    p.len() == 3 && p[0] == "KAV1" && p[2].parse::<i64>().is_ok()
+}
+fn random_hex() -> String {
+    format!("{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos())
+}
+
+#[tokio::test]
+async fn avatar_demo_ag_yok() {
+    let (f, seen) = fake_raw(|_, _| (200, vec![], PNG.to_vec()));
+    let app = gapp(f, AppOptions { demo: true, ..Default::default() });
+    let s = &S::new(&app, vec![]).await;
+    assert_eq!(s.get("/api/avatar?email=a@sirket.example").await.status, 404);
+    assert!(seen.lock().unwrap().is_empty());
 }
