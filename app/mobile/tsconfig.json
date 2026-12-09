@@ -1,0 +1,9 @@
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    // Tür denetimi @kumru/ui'nin kaynağını derlemez; sözleşme (KumruApp props) App.tsx'te yazılı.
+    "paths": { "@kumru/ui": ["./ui-yok"] }
+  },
+  "exclude": ["node_modules", "modules/kumru-engine/build"]
+}
