@@ -7,9 +7,11 @@ import { lockStep } from '../src/screens/Mobile';
 import { setLang, t } from '../src/i18n';
 import { fmtSize, initials, freshOtp } from '../src/format';
 import { copied } from './mocks/clipboard';
-import { last as webview } from './mocks/webview';
+import { last as webview, navigate, opened } from './mocks/webview';
 import type { Thread } from '../src/api';
-import { ownPart } from '../src/screens/Compose';
+import { Compose, ownPart } from '../src/screens/Compose';
+import { act } from '@testing-library/react';
+import { BackHandler, Platform } from 'react-native';
 import { cached, forgetAll } from '../src/screens/Ai';
 import { SettingsScreen, makeTheme } from '@kumru/ui-ayarlar';
 
@@ -80,6 +82,17 @@ test('posta gövdesi: görselli yeni HTML gelince WebView yeni belgeyi yükler',
   rerender(<MailBody html={'<img src="http://127.0.0.1:7878/img?u=x">'} text="Gizli" />);
   expect(nav('about:blank')).toBe(true);
   expect(nav('data:text/html,x')).toBe(false);
+});
+
+// Codex Astra denetimi (2026-12-09): whitelist dışı şemalar (http, mailto, tel ...) kütüphane tarafından kararımız sorulmadan açılıyordu.
+test('WebView entegrasyonu: her gezinme kararı allowLoad\'dan geçer; kendiliğinden yönlendirme dışarıda açılmaz', () => {
+  opened.length = 0;
+  render(<MailBody html="<p>x</p>" text="x" />);
+  expect(navigate({ url: 'about:blank', isTopFrame: true, navigationType: 'other' })).toBe(true);
+  for (const url of ['http://evil.example.com/', 'https://evil.example.com/', 'mailto:a@example.com', 'tel:+905551112233', 'intent://x#Intent;end'])
+    expect(navigate({ url, isTopFrame: true, navigationType: 'other' })).toBe(false);   // tıklama yok: hiçbiri açılmaz
+  expect(navigate({ url: 'https://example.com/', isTopFrame: false, navigationType: 'click' })).toBe(false);   // alt çerçeve
+  expect(opened).toEqual([]);
 });
 
 test('çeviri ve biçim yardımcıları', () => {
@@ -215,6 +228,72 @@ test('konuşma: doğrulama kodu en üstte kopyalanır; AI çubuğundan Özetle m
   fireEvent.click(screen.getByRole('button', { name: t('ai.summarize') }));
   expect(await screen.findByText('<b>Kod</b> geldi.')).toBeTruthy();   // HTML işlenmez, olduğu gibi metin
   expect(screen.queryByLabelText(t('m.quick.ph'))).toBeNull();   // kodlu/bildirim postasında hızlı yanıt yok
+}));
+
+// Codex Astra denetimi (2026-12-09): yazma ekranında veri kaybı yolları.
+function fakeClient(o: Record<string, any> = {}) {
+  const calls: { fn: string; args: any[] }[] = [];
+  const rec = (fn: string, impl: (...a: any[]) => any) => (...args: any[]) => { calls.push({ fn, args }); return impl(...args); };
+  const client: any = {
+    saveDraft: rec('saveDraft', o.saveDraft || (async () => ({ id: 7 }))), deleteDraft: rec('deleteDraft', o.deleteDraft || (async () => ({ ok: true }))),
+    send: rec('send', async () => ({ id: 1, send_at: 0, status: 'queued' })), prefill: async () => ({}),
+  };
+  return { client, calls };
+}
+const draft = { id: 5, updated_at: 1, account_id: 1, to: ['elif@example.net'], bcc: ['gizli@example.net'], subject: 'S', text: 'T', attachments: [3], forward_attachment_ids: [4] } as any;
+
+test('yazma: taslak yeniden açılınca gizli alıcı, ekler ve iletilen ekler kayıtta ve gönderimde korunur', async () => {
+  const { client, calls } = fakeClient();
+  render(<Compose client={client} req={{ mode: 'new', draft }} accounts={[{ id: 1, email: 'deniz@example.com' }]} onClose={() => {}} onSent={() => {}} notify={() => {}} />);
+  fireEvent.click(screen.getByRole('button', { name: t('send') }));
+  await waitFor(() => expect(calls.find((c) => c.fn === 'send')).toBeTruthy());
+  expect(calls.find((c) => c.fn === 'send')!.args[0]).toMatchObject({ bcc: ['gizli@example.net'], attachments: [3], forward_attachment_ids: [4], draft_id: 5 });
+});
+
+test('yazma: üst üste otomatik kayıtlar sıraya girer (ikinci kayıt ilk kaydın kimliğiyle PUT olur)', async () => {
+  jest.useFakeTimers();
+  try {
+    let done: (v: { id: number }) => void = () => {};
+    const { client, calls } = fakeClient({ saveDraft: () => new Promise((r) => { done = r; }) });
+    render(<Compose client={client} req={{ mode: 'new' }} accounts={[{ id: 1, email: 'deniz@example.com' }]} onClose={() => {}} onSent={() => {}} notify={() => {}} />);
+    fireEvent.change(screen.getByLabelText(t('compose.body')), { target: { value: 'a' } });
+    await act(async () => { jest.advanceTimersByTime(2100); });
+    fireEvent.change(screen.getByLabelText(t('compose.body')), { target: { value: 'ab' } });
+    await act(async () => { jest.advanceTimersByTime(2100); });
+    expect(calls.filter((c) => c.fn === 'saveDraft')).toHaveLength(1);   // ilki bitmeden ikinci POST yok
+    const first = done;
+    await act(async () => { first({ id: 7 }); });
+    await act(async () => { jest.advanceTimersByTime(10); });
+    const saves = calls.filter((c) => c.fn === 'saveDraft');
+    expect(saves).toHaveLength(2);
+    expect(saves[1].args[1]).toBe(7);
+    expect(saves[1].args[0].text).toBe('ab');
+  } finally { jest.useRealTimers(); }
+});
+
+test('yazma: taslak silinemezse hata gösterilir ve ekran açık kalır', async () => {
+  const { client } = fakeClient({ deleteDraft: async () => { throw Object.assign(new Error('x'), { code: 'offline' }); } });
+  const onClose = jest.fn(), notify = jest.fn();
+  render(<Compose client={client} req={{ mode: 'new', draft }} accounts={[{ id: 1, email: 'deniz@example.com' }]} onClose={onClose} onSent={() => {}} notify={notify} />);
+  fireEvent.click(screen.getByRole('button', { name: t('compose.discard') }));
+  await waitFor(() => expect(notify).toHaveBeenCalled());
+  expect(onClose).not.toHaveBeenCalled();
+});
+
+test('Android geri tuşu: yazma ekranı önce taslağı kaydeder, sonra kapanır', () => asPhone(async () => {
+  const os = Platform.OS; const handlers: (() => boolean)[] = [];
+  const spy = jest.spyOn(BackHandler, 'addEventListener').mockImplementation(((_e: string, h: () => boolean) => { handlers.push(h); return { remove: () => { handlers.splice(handlers.indexOf(h), 1); } }; }) as any);
+  (Platform as any).OS = 'android';
+  try {
+    const reqs = phoneApp((u, m) => base(u) ?? (u.endsWith('/api/ai/status') ? { configured: false, features: {} } : u.endsWith('/api/drafts') && m === 'POST' ? { id: 3 } : {}));
+    render(<KumruApp engine={{ baseUrl: 'http://127.0.0.1:9', token: 'k' }} platform="android" />);
+    await screen.findByText('Kahvaltı');
+    fireEvent.click(screen.getAllByRole('button', { name: t('compose') })[0]);
+    fireEvent.change(await screen.findByLabelText(t('compose.body')), { target: { value: 'yarım kalan posta' } });
+    await act(async () => { handlers[handlers.length - 1](); });
+    await waitFor(() => expect(screen.queryByLabelText(t('compose.body'))).toBeNull());
+    expect(reqs.some((r) => r.m === 'POST' && r.u.endsWith('/api/drafts'))).toBe(true);
+  } finally { (Platform as any).OS = os; spy.mockRestore(); }
 }));
 
 test('yazma: AI yalnız alıntıdan önceki kısmı dönüştürür', () => {

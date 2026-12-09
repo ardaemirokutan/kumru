@@ -53,6 +53,7 @@ export function KumruApp({ engine, platform, device }: KumruAppProps) {
   const [peek, setPeek] = useState<Thread | null>(null);
   const [sheet, setSheet] = useState<null | { kind: 'snooze' | 'move' | 'more' | 'ai'; th: Thread; acts?: AiAct[] }>(null);
   const listIds = useRef<number[]>([]);
+  const composeClose = useRef<(() => void) | null>(null);   // yazma ekranının kaydet-ve-kapat yolu
   const [firstRun, setFirstRun] = useState(false);
   const [styleName, setStyleName] = useState<StyleName>('sade');   // yalnız bellekte: cihazda saklama sonraki iş
   const settings = panel === 'settings';
@@ -169,7 +170,7 @@ export function KumruApp({ engine, platform, device }: KumruAppProps) {
   useEffect(() => {
     if (RNPlatform.OS !== 'android') return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (compose) { setCompose(null); return true; }
+      if (compose) { if (composeClose.current) composeClose.current(); else setCompose(null); return true; }   // kayıt düşerse açık kalır
       if (peek) { setPeek(null); return true; }
       if (sheet) { setSheet(null); return true; }
       if (navOpen) { setNavOpen(false); return true; }
@@ -240,7 +241,7 @@ export function KumruApp({ engine, platform, device }: KumruAppProps) {
     ) : null;
     const composer = compose ? (
       <Compose client={client} req={compose} accounts={accounts} onClose={() => { setCompose(null); setReloadKey((k) => k + 1); refreshMeta().catch(() => {}); }}
-        onSent={onSent} notify={notify} ai={aiState} />
+        onSent={onSent} notify={notify} ai={aiState} closeRef={composeClose} />
     ) : null;
     let phoneBody: React.ReactNode = null;
     if (tabMode) {

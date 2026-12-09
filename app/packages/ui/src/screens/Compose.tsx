@@ -16,6 +16,8 @@ type Props = {
   onSent: (outboxId: number) => void; notify: (s: string) => void;
   /** "Yapay zekâ ile düzelt": sonuç önizlenir, yalnız "Uygula" ile taslağa yazılır (hiçbir şey gönderilmez). */
   ai?: AiState;
+  /** Kabuğun "kaydet ve kapat" yolu (Android geri tuşu): kayıt düşerse ekran açık kalır. */
+  closeRef?: { current: (() => void) | null };
 };
 type RwMode = 'fix' | 'shorten' | 'formal' | 'friendly';
 // Dönüştürülecek bölüm: alıntıdan (">" satırları ve üstündeki "... yazdı:" satırı) önceki kısım (web/js/compose.js rewriteRange).
@@ -27,14 +29,16 @@ export function ownPart(v: string): string {
   return v.slice(0, end).replace(/\s+$/, '');
 }
 
-export function Compose({ client, req, accounts, onClose, onSent, notify, ai }: Props) {
+export function Compose({ client, req, accounts, onClose, onSent, notify, ai, closeRef }: Props) {
   const { c } = useTheme();
   const d = req.draft;
   const [f, setF] = useState({ to: list(d?.to), cc: list(d?.cc), subject: d?.subject || '', text: d?.text || '' });
   const [showCc, setShowCc] = useState(!!d?.cc?.length);
   const [ready, setReady] = useState(req.mode === 'new' || !!d);
   const [busy, setBusy] = useState(false);
-  const extra = useRef<Partial<ComposeBody>>({ account_id: d?.account_id ?? accounts[0]?.id, reply_to_message_id: d?.reply_to_message_id });
+  // Arayüzün düzenlemediği alanlar da (gizli alıcı, ekler, iletilen ekler) taslakla birlikte korunur.
+  const extra = useRef<Partial<ComposeBody>>({ account_id: d?.account_id ?? accounts[0]?.id, reply_to_message_id: d?.reply_to_message_id,
+    bcc: d?.bcc, attachments: d?.attachments, forward_attachment_ids: d?.forward_attachment_ids });
   const draftId = useRef<number | null>(d?.id ?? null);
   const dirty = useRef(false);
   const saving = useRef<Promise<unknown> | null>(null);
@@ -51,13 +55,22 @@ export function Compose({ client, req, accounts, onClose, onSent, notify, ai }: 
     }).catch((e) => { notify(errText(e)); onClose(); });
   }, []);
 
-  const body = (): ComposeBody => ({ ...extra.current, to: f.to ? [f.to] : [], cc: f.cc ? [f.cc] : [], subject: f.subject, text: f.text });
-  const save = async () => {
-    if (!dirty.current) return;
-    dirty.current = false;
-    const p = client.saveDraft(body(), draftId.current).then((r) => { draftId.current = r.id; });
+  const fNow = useRef(f); fNow.current = f;   // sıradaki kayıt çalıştığı andaki metni gönderir
+  const body = (): ComposeBody => { const v = fNow.current; return { ...extra.current, to: v.to ? [v.to] : [], cc: v.cc ? [v.cc] : [], subject: v.subject, text: v.text }; };
+  // Kayıtlar sıraya girer: önceki bitmeden yenisi başlamaz (ilk POST'un kimliği sonrakine geçer, çift taslak olmaz).
+  const save = (): Promise<void> => {
+    const prev = saving.current;
+    const p: Promise<void> = (async () => {
+      if (prev) await prev.catch(() => {});
+      if (!dirty.current) return;
+      dirty.current = false;
+      try { const r = await client.saveDraft(body(), draftId.current); draftId.current = r.id; }
+      catch { dirty.current = true; notify(t('compose.savefail')); throw new Error('savefail'); }
+    })();
     saving.current = p;
-    try { await p; } catch { dirty.current = true; notify(t('compose.savefail')); throw new Error('savefail'); }
+    const done = () => { if (saving.current === p) saving.current = null; };
+    p.then(done, done);
+    return p;
   };
   useEffect(() => {
     if (!ready || !dirty.current) return;
@@ -67,11 +80,14 @@ export function Compose({ client, req, accounts, onClose, onSent, notify, ai }: 
   const set = (k: keyof typeof f) => (v: string) => { dirty.current = true; setF((o) => ({ ...o, [k]: v })); };
 
   const close = async () => {
-    try { await saving.current; await save(); onClose(); } catch { notify(t('compose.savefail.close')); }
+    try { await save(); onClose(); } catch { notify(t('compose.savefail.close')); }
   };
+  if (closeRef) closeRef.current = () => { close(); };
   const discard = async () => {
     try { await saving.current; } catch { /* kayıt hatası önemsiz, siliyoruz */ }
-    if (draftId.current) await client.deleteDraft(draftId.current).catch(() => {});
+    if (draftId.current) {
+      try { await client.deleteDraft(draftId.current); } catch (e) { notify(errText(e as Error)); return; }   // silinemedi: açık kalır
+    }
     onClose();
   };
   const send = async () => {
