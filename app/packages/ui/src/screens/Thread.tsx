@@ -5,8 +5,9 @@ import { t } from '../i18n';
 import { useTheme, hair } from '../theme';
 import { fmtFull, fmtShort, fmtSize, nameOf } from '../format';
 import { Avatar, Chip, Empty, Icon, IconButton } from '../ui';
-import { haptic, Pager } from '../motion';
-import { QuickReply } from './Mobile';
+import { Pager } from '../motion';
+import { nativeChrome, useNavHeader } from '../nav';
+import { QuickReply, type Option } from './Mobile';
 import { MailBody } from './MailBody';
 import { copyText } from '../clipboard';
 import { ApiError, type Account, type KumruClient, type Message, type Thread as Th } from '../api';
@@ -15,7 +16,7 @@ type Props = {
   client: KumruClient; id: number; phone: boolean; accounts: Account[]; backLabel?: string; onBack?: () => void;
   act: (action: string, ids: number[]) => void; onReply: (mode: 'reply' | 'reply_all' | 'forward', m: Message) => void; notify: (s: string) => void; reloadKey: number;
   /** Telefon: alttan hızlı yanıt, "Diğer eylemler" alt sayfası, yana kaydırarak önceki/sonraki konuşma. */
-  mobile?: { aiDraft: boolean; onMore: (th: Th) => void; onSent: (id: number) => void; onPrev?: () => void; onNext?: () => void };
+  mobile?: { aiDraft: boolean; onMore: (th: Th) => void; options: (th: Th) => Option[]; onSent: (id: number) => void; onPrev?: () => void; onNext?: () => void };
 };
 
 export function ThreadView({ client, id, phone, accounts, backLabel, onBack, act, onReply, notify, reloadKey, mobile }: Props) {
@@ -43,16 +44,27 @@ export function ThreadView({ client, id, phone, accounts, backLabel, onBack, act
   const th = data?.thread;
   const last = data?.messages[data.messages.length - 1];
   const tools = th ? [
-    th.folder_roles.includes('inbox') ? { icon: 'archive', label: t('act.archive'), run: () => { haptic.light(); act('archive', [id]); } } : null,
-    { icon: 'trash', label: t('act.trash'), run: () => { haptic.medium(); act('trash', [id]); } },
+    th.folder_roles.includes('inbox') ? { icon: 'archive', label: t('act.archive'), run: () => act('archive', [id]) } : null,
+    { icon: 'trash', label: t('act.trash'), run: () => act('trash', [id]) },
     { icon: 'mail', label: t('act.unread'), run: () => act('unread', [id]) },
     mobile ? { icon: 'more', label: t('m.more'), run: () => mobile.onMore(th) }
       : last ? { icon: 'reply', label: t('act.reply'), run: () => onReply('reply', last) } : null,
   ].filter(Boolean) as { icon: string; label: string; run: () => void }[] : [];
 
+  // iOS telefon: geri (önceki ekranın adıyla), arşiv, sil ve "Diğer" menüsü sistemin üst çubuğunda; menü yerel UIMenu.
+  const native = nativeChrome && !!mobile;
+  useNavHeader(native ? { right: th ? [
+    ...(th.folder_roles.includes('inbox') ? [{ key: 'archive', label: t('act.archive'), sf: 'archivebox', onPress: () => act('archive', [id]) }] : []),
+    { key: 'trash', label: t('act.trash'), sf: 'trash', onPress: () => act('trash', [id]) },
+    { key: 'more', label: t('m.more'), sf: 'ellipsis.circle', menu: [
+      { label: t('act.unread'), sf: 'envelope.badge', run: () => act('unread', [id]) },
+      ...mobile!.options(th).map((o) => ({ label: o.label, sf: o.sf, danger: o.danger, run: o.run })),
+    ] },
+  ] : [] } : null);
+
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, paddingHorizontal: 4, backgroundColor: c.barBg, borderBottomWidth: hair, borderBottomColor: c.line }}>
+      {native ? null : <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, paddingHorizontal: 4, backgroundColor: c.barBg, borderBottomWidth: hair, borderBottomColor: c.line }}>
         {onBack ? (
           <Pressable accessibilityRole="button" accessibilityLabel={t('back')} onPress={onBack} hitSlop={8} style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, paddingRight: 8, flexShrink: 1 }}>
             <Icon name="back" size={24} color={c.accent} />
@@ -61,7 +73,7 @@ export function ThreadView({ client, id, phone, accounts, backLabel, onBack, act
         ) : null}
         <View style={{ flex: 1 }} />
         {!phone || mobile ? tools.map((x) => <IconButton key={x.icon} name={x.icon} label={x.label} onPress={x.run} />) : null}
-      </View>
+      </View>}
       {err ? <Empty title={err} /> : !data ? <Text style={{ color: c.text3, textAlign: 'center', padding: 32 }}>{t('loading')}</Text> : (
         <Pager onPrev={mobile?.onPrev} onNext={mobile?.onNext}>
         <ScrollView keyboardDismissMode="interactive" contentContainerStyle={{ padding: phone ? 12 : 24, paddingBottom: mobile ? 24 : phone ? 110 : 72, maxWidth: 800, width: '100%', alignSelf: 'center' }}>

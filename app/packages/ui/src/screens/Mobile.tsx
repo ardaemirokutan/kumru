@@ -6,7 +6,8 @@ import { Section, Toggle, Note, type PhoneKit } from '@kumru/ui-ayarlar';
 import { t, errText } from '../i18n';
 import { useTheme, hair } from '../theme';
 import { fmtShort, fmtFull, nameOf, people } from '../format';
-import { Appear, Blur, Press, Sheet, haptic, type PushHandle } from '../motion';
+import { Blur, Press } from '../motion';
+import { nativeChrome } from '../nav';
 import { Avatar, Icon } from '../ui';
 import type { KumruClient, Message, Thread } from '../api';
 
@@ -81,21 +82,21 @@ export function TabBar({ tab, onTab, today, badge }: { tab: Tab; onTab: (t: Tab)
   );
 }
 
-export type Option = { icon: string; label: string; hint?: string; danger?: boolean; on?: boolean; run: () => void };
-/** Alt sayfa seçenek listesi (ertele, taşı). Seçince sayfa kapanır, eylem hemen çalışır. */
-export function OptionSheet({ title, options, onClosed, children }: { title: string; options: Option[]; onClosed: () => void; children?: React.ReactNode }) {
+export type Option = { icon: string; label: string; sf?: string; hint?: string; danger?: boolean; on?: boolean; run: () => void };
+/** Sayfa içeriği: başlık + seçenekler (ertele, taşı, önizleme eylemleri). Sayfanın kendisi yığında (nav: formSheet).
+ *  Seçince önce sayfa kapanır, eylem hemen çalışır. Dokunsal yok: sonuç bildirimi eylemin kendisinde. */
+export function OptionSheet({ title, options, onClose, children }: { title: string; options: Option[]; onClose: () => void; children?: React.ReactNode }) {
   const { c } = useTheme();
-  const ref = useRef<PushHandle>(null);
   const { height } = useWindowDimensions();
   return (
-    <Sheet ref={ref} onClosed={onClosed} scrim={c.scrim} style={{ backgroundColor: c.raised, borderTopLeftRadius: 16, borderTopRightRadius: 16, borderCurve: 'continuous', maxHeight: height * 0.8, paddingBottom: 28 }}>
-      <View style={{ alignItems: 'center', paddingVertical: 8 }}><View style={{ width: 36, height: 5, borderRadius: 3, backgroundColor: c.line }} /></View>
-      <Text accessibilityRole="header" style={{ fontSize: 17, fontWeight: '600', color: c.text, textAlign: 'center', paddingBottom: 8 }}>{title}</Text>
-      <ScrollView>
+    <View style={{ paddingTop: nativeChrome ? 24 : 0, paddingBottom: nativeChrome ? 32 : 8 }}>
+      {nativeChrome ? null : <View style={{ alignItems: 'center', paddingVertical: 8 }}><View style={{ width: 36, height: 5, borderRadius: 3, backgroundColor: c.line }} /></View>}
+      <Text accessibilityRole="header" numberOfLines={2} style={{ fontSize: 17, fontWeight: '600', color: c.text, textAlign: 'center', paddingBottom: 8, paddingHorizontal: 24 }}>{title}</Text>
+      <ScrollView style={{ maxHeight: height * 0.7 }}>
         {children}
         {options.map((o, i) => (
-          <Pressable key={i} accessibilityRole="button" onPress={() => { haptic.tick(); ref.current?.close(); o.run(); }}
-            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 52, paddingHorizontal: 20, backgroundColor: pressed ? c.surface2 : 'transparent' })}>
+          <Pressable key={i} accessibilityRole="button" onPress={() => { onClose(); o.run(); }}
+            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 16, minHeight: 52, paddingHorizontal: 24, backgroundColor: pressed ? c.surface2 : 'transparent' })}>
             <Icon name={o.icon} size={22} color={o.danger ? c.danger : c.accent} />
             <Text style={{ flex: 1, fontSize: 17, color: o.danger ? c.danger : c.text }}>{o.label}</Text>
             {o.hint ? <Text style={{ fontSize: 15, color: c.text3 }}>{o.hint}</Text> : null}
@@ -103,7 +104,7 @@ export function OptionSheet({ title, options, onClosed, children }: { title: str
           </Pressable>
         ))}
       </ScrollView>
-    </Sheet>
+    </View>
   );
 }
 
@@ -119,40 +120,23 @@ export function snoozeTimes(now = new Date()) {
   return out;
 }
 
-/** Basılı tutunca: bulanık arka plan, postanın önizlemesi ve eylemler (iOS bağlam menüsü gibi). */
-export function Peek({ client, th, mine, actions, onClose }: { client: KumruClient; th: Thread; mine: Set<string>; actions: Option[]; onClose: () => void }) {
-  const { c, dark } = useTheme();
+/** Basılı tutunca açılan sayfanın üstündeki önizleme (gönderen, konu, son postanın başı); eylemler altında (OptionSheet). */
+export function Peek({ client, th, mine }: { client: KumruClient; th: Thread; mine: Set<string> }) {
+  const { c } = useTheme();
   const [last, setLast] = useState<Message | null>(null);
-  useEffect(() => { haptic.medium(); client.thread(th.id).then((d) => setLast(d.messages[d.messages.length - 1] ?? null)).catch(() => {}); }, [th.id]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { client.thread(th.id).then((d) => setLast(d.messages[d.messages.length - 1] ?? null)).catch(() => {}); }, [th.id]);   // eslint-disable-line react-hooks/exhaustive-deps
   const p = people(th, mine);
   return (
-    <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 80 }}>
-      <Appear from="fade" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}>
-        <Blur dark={dark} fallback={c.scrim} style={{ flex: 1 }}><Pressable accessibilityRole="button" accessibilityLabel={t('close')} onPress={onClose} style={{ flex: 1 }} /></Blur>
-      </Appear>
-      <View pointerEvents="box-none" style={{ flex: 1, justifyContent: 'center', padding: 16, gap: 12 }}>
-        <Appear from="pop" style={{ backgroundColor: c.raised, borderRadius: 16, borderCurve: 'continuous', padding: 16, gap: 6, maxHeight: '55%', boxShadow: '0 12px 40px rgba(0,0,0,0.25)' } as never}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            <Avatar who={p.first} size={36} />
-            <View style={{ flex: 1 }}>
-              <Text numberOfLines={1} style={{ fontSize: 16, fontWeight: '600', color: c.text }}>{p.text}</Text>
-              <Text style={{ fontSize: 13, color: c.text3 }}>{last ? fmtFull(last.date) : fmtShort(th.date)}</Text>
-            </View>
-          </View>
-          <Text numberOfLines={2} style={{ fontSize: 17, fontWeight: '700', color: c.text }}>{th.subject || t('nosubject')}</Text>
-          <Text numberOfLines={9} style={{ fontSize: 15, lineHeight: 21, color: c.text2 }}>{(last?.text || th.snippet || '').trim()}</Text>
-        </Appear>
-        <Appear from="pop" style={{ backgroundColor: c.raised, borderRadius: 14, borderCurve: 'continuous', overflow: 'hidden', alignSelf: 'flex-end', minWidth: 230 }}>
-          {actions.map((a, i) => (
-            <Pressable key={i} accessibilityRole="button" onPress={() => { onClose(); a.run(); }}
-              style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 16, minHeight: 46, paddingHorizontal: 16,
-                borderTopWidth: i ? hair : 0, borderTopColor: c.line, backgroundColor: pressed ? c.surface2 : 'transparent' })}>
-              <Text style={{ fontSize: 17, color: a.danger ? c.danger : c.text }}>{a.label}</Text>
-              <Icon name={a.icon} size={20} color={a.danger ? c.danger : c.text} />
-            </Pressable>
-          ))}
-        </Appear>
+    <View style={{ marginHorizontal: 16, marginBottom: 8, padding: 16, gap: 4, borderRadius: 16, borderCurve: 'continuous', backgroundColor: c.surface2 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        <Avatar who={p.first} size={36} />
+        <View style={{ flex: 1 }}>
+          <Text numberOfLines={1} style={{ fontSize: 16, fontWeight: '600', color: c.text }}>{p.text}</Text>
+          <Text style={{ fontSize: 13, color: c.text3 }}>{last ? fmtFull(last.date) : fmtShort(th.date)}</Text>
+        </View>
       </View>
+      <Text numberOfLines={2} style={{ fontSize: 17, fontWeight: '600', color: c.text }}>{th.subject || t('nosubject')}</Text>
+      <Text numberOfLines={6} style={{ fontSize: 15, lineHeight: 20, color: c.text2 }}>{(last?.text || th.snippet || '').trim()}</Text>
     </View>
   );
 }
