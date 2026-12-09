@@ -101,18 +101,10 @@ pub fn render_html(html: &str, o: &RenderOpts) -> String {
         }
         String::new() // javascript:, file:, göreli yollar: asla yüklenmez
     };
-    // Tehlikeli etiketler: önce tırnağa duyarlı (öznitelikte '>'), sonra ilk '>'a kadar (dengesiz tırnak);
-    // silme yeni etiket birleştirebileceği için ("<me<meta>ta") çıktı değişmeyene dek tekrarlanır. Node src/html.js ile aynı.
-    let mut cur = html.to_string();
-    loop {
-        let next = re!(r"(?i)<script(?-u:\b)[\s\S]*?</script\s*>").replace_all(&cur, "").into_owned();
-        let next = re!(r#"(?i)<(script|iframe|frame|frameset|object|embed|applet|base|link|svg|math|meta)(?-u:\b)(?:"[^"]*"|'[^']*'|[^'">])*>"#).replace_all(&next, "").into_owned();
-        let next = re!(r"(?i)<(script|iframe|frame|frameset|object|embed|applet|base|link|svg|math|meta)(?-u:\b)[^>]*>").replace_all(&next, "").into_owned();
-        if next == cur { break; }
-        cur = next;
-    }
-    let s: Cow<str> = Cow::Owned(cur);
+    let s: Cow<str> = re!(r"(?i)<script(?-u:\b)[\s\S]*?</script\s*>").replace_all(html, "");
+    let s = re!(r"(?i)<(script|iframe|frame|frameset|object|embed|applet|base|link|svg|math)(?-u:\b)[^>]*>").replace_all(&s, "");
     let s = re!(r"(?i)</(iframe|frame|frameset|object|embed|applet|svg|math)\s*>").replace_all(&s, "");
+    let s = re!(r"(?i)<meta(?-u:\b)[^>]*http-equiv[^>]*>").replace_all(&s, "");
     let s = re!(r#"(?i)(\s)on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)"#).replace_all(&s, "$1");
     let s = re!(ATTR).replace_all(&s, |c: &Captures| {
         let (sp, name, raw) = (&c[1], &c[2], unquote(&c[3]));
