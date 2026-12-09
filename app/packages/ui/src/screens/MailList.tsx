@@ -1,7 +1,7 @@
 // Konuşma listesi: büyük başlık, arama, sekmeler, satırlar, çoklu seçim, çek-yenile, sonsuz kaydırma, kaydırarak arşivle/sil.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
-import { t } from '../i18n';
+import { t, errText } from '../i18n';
 import { useTheme, accDot, hair, rowShape } from '../theme';
 import { ago, fmtShort, freshOtp, nameOf, people } from '../format';
 import { Avatar, Chip, Empty, Icon, IconButton } from '../ui';
@@ -12,13 +12,14 @@ import { ApiError, type Account, type Counts, type Draft, type Folder, type Kumr
 import { CATS, type Route } from '../App';
 import { AskBox, TodayCard, type AiState } from './Ai';
 import { BOXES } from './Sidebar';
+import { OutboxRow, ScreenerSenders, type Notify, type OutboxItem, type Pending } from './Tools';
 
 type Props = {
   client: KumruClient; route: Route; go: (r: Partial<Route>) => void; counts: Counts; accounts: Account[]; folders?: Folder[];
   /** Okul sekmesi görünsün mü (okul alan adı ya da okul postası var). onSync: çek-yenilede hesapları eşitle. */
   school?: boolean; onSync?: () => Promise<void>;
   openId: number | null; onOpen: (id: number) => void; onOpenDraft: (d: Draft) => void; onMenu?: () => void;
-  act: (action: string, ids: number[]) => void; reloadKey: number; touch: boolean; phone: boolean; notify: (s: string) => void;
+  act: (action: string, ids: number[]) => void; reloadKey: number; touch: boolean; phone: boolean; notify: Notify;
   /** Telefon: alt sekme düzeni. Hamburger yerine "Kutular", basılı tutunca önizleme, kaydırarak erteleme, açık listenin sırası. */
   /** AI: Gelen Kutusu (Önemli) başında "Bugün" kartı, arama sekmesinin başında "Gelen kutuna sor". */
   ai?: { state: AiState; onToday: () => void };
@@ -27,6 +28,8 @@ type Props = {
   onThreads?: (ids: number[]) => void; findKey?: number;
   /** Çevrimdışı şeridinin metni (posta sunucusuna ya da motora ulaşılamıyor); null: şerit yok. */
   offline?: string | null;
+  /** Sayaçlar değişti (screener kararı, gönderim iptali): kenar çubuğu/rozet yenilensin. */
+  onChanged?: () => void;
 };
 // Boş kutunun simgesi: kenar çubuğundaki simgesi.
 const EMPTY_ICON: Record<string, string> = { ...Object.fromEntries(BOXES), outbox: 'outbox', folder: 'folder' };
@@ -38,11 +41,13 @@ export function title(r: Route, folderName?: string) {
   return t(`box.${r.box}`);
 }
 
-export function MailList({ client, route, go, counts, accounts, folders = [], school, onSync, openId, onOpen, onOpenDraft, onMenu, act, reloadKey, touch, phone, notify, tabs, ai, onThreads, findKey, offline }: Props) {
+export function MailList({ client, route, go, counts, accounts, folders = [], school, onSync, openId, onOpen, onOpenDraft, onMenu, act, reloadKey, touch, phone, notify, tabs, ai, onThreads, findKey, offline, onChanged }: Props) {
   const { c, dark, look } = useTheme();
   const sh = rowShape(look, phone);
   const [threads, setThreads] = useState<Thread[]>([]);
   const [drafts, setDrafts] = useState<Draft[] | null>(null);
+  const [outbox, setOutbox] = useState<OutboxItem[] | null>(null);
+  const [senders, setSenders] = useState<Pending[]>([]);   // Onay bekleyenler: ilk kez yazan göndericiler
   const [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -78,16 +83,23 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
       if (route.box === 'drafts' && !route.q) {
         // Yerel taslaklar ayrı uçta (API.md §9); sunucu Taslaklar klasörü bu turda gösterilmiyor.
         const d = await client.drafts();
-        if (my === seq.current) { setDrafts(d.drafts); setThreads([]); setCursor(null); setError(null); }
+        if (my === seq.current) { setDrafts(d.drafts); setOutbox(null); setThreads([]); setCursor(null); setError(null); }
         return;
       }
+      if (route.box === 'outbox') {
+        const o = await client.request<{ outbox: OutboxItem[] }>('GET', '/api/outbox');
+        if (my === seq.current) { setOutbox(o.outbox); setDrafts(null); setThreads([]); setCursor(null); setError(null); }
+        return;
+      }
+      if (route.box === 'screener' && !route.q && !more) client.request<{ senders: Pending[] }>('GET', '/api/screener').then((d) => { if (my === seq.current) setSenders(d.senders); }, () => {});
+      else if (!more) setSenders([]);
       const p = { ...params(), cursor: more ? cursor : undefined };
       // Aramada /api/search (süzgeçler + vurgulanacak parçalar); eski motorda yoksa düz liste.
       const r = route.q ? await client.search(p).catch((e) => { if (e instanceof ApiError && e.status === 404) return client.threads(p); throw e; }) : await client.threads(p);
       if (my !== seq.current) return;
       const m = r as { filters?: SearchFilter[]; terms?: string[] };
       if (!more) setMeta(route.q ? { filters: m.filters || [], terms: m.terms || [] } : null);
-      setDrafts(null); setThreads((old) => (more ? [...old, ...r.threads] : r.threads)); setCursor(r.next_cursor); setError(null); if (!more) setGone(new Set());
+      setDrafts(null); setOutbox(null); setThreads((old) => (more ? [...old, ...r.threads] : r.threads)); setCursor(r.next_cursor); setError(null); if (!more) setGone(new Set());
     } catch (e) { if (my === seq.current) setError((e as { code?: string })?.code === 'offline' ? 'offline' : 'error'); } finally { if (my === seq.current) { setLoading(false); setRefreshing(false); } }
   }, [client, params, cursor]);
 
@@ -204,12 +216,36 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
   const footer = loading ? <ListSkeleton phone={phone} />
     : error ? <Empty icon="alert" warn title={t(error === 'offline' ? 'list.offline' : 'list.error')} detail={error === 'offline' ? t('err.offline') : undefined} action={{ label: t('retry'), run: retry }} />
     : drafts ? (drafts.length ? null : <Empty icon="draft" title={t('empty.drafts.t')} detail={t('empty.drafts.d')} />)
+    : outbox ? (outbox.length ? null : <Empty icon="outbox" title={t('empty.outbox.t')} detail={t('empty.outbox.d')} />)
+    : !threads.length && senders.length ? null
     : !threads.length ? (route.q
       ? <Empty icon="search" title={t('empty.search.q', { q: route.q })} detail={t('empty.search.d')}
           action={{ label: t('search.clear'), run: () => { setQ(''); go(tabs?.search ? { box: 'all', q: '' } : { box: 'inbox', q: '' }); } }} />
       : <Empty icon={emptyIcon} title={t(`${emptyKey}.t`)} detail={t(`${emptyKey}.d`)} />)
     : !cursor ? <Text style={{ textAlign: 'center', color: c.text3, paddingTop: 18, paddingBottom: 110 }}>{t('list.end')}</Text> : null;
 
+  // Screener kararı: "Geri al" kararı siler (pending), gönderici yeniden onay bekler (API.md §11).
+  const decide = async (s: Pending, d: 'accept' | 'block') => {
+    const who = s.name || s.email, again = () => { load(false); onChanged?.(); };
+    try {
+      await client.request('POST', '/api/screener', { email: s.email, decision: d });
+      setSenders((o) => o.filter((x) => x.email !== s.email));
+      notify(t(d === 'accept' ? 'screener.accepted' : 'screener.blocked', { who }), { label: t('undo'), run: () => {
+        client.request('POST', '/api/screener', { email: s.email, decision: 'pending' }).then(() => { notify(t('undo.done')); again(); }, () => notify(t('undo.expired')));
+      } });
+      again();
+    } catch (e) { notify(errText(e as Error)); }
+  };
+  // Giden kutusu: Vazgeç posta taslağa döner ve yazma ekranında açılır; Yeniden dene kuyruğa geri koyar.
+  const cancelOut = async (o: OutboxItem) => {
+    try {
+      const r = await client.cancelSend(o.id);
+      notify(t('outbox.cancelled')); load(false); onChanged?.();
+      const d = (await client.drafts()).drafts.find((x) => x.id === r.draft_id);
+      if (d) onOpenDraft(d);
+    } catch (e) { notify(e instanceof ApiError && e.code === 'too_late' ? t('err.too_late') : errText(e as Error)); load(false); }
+  };
+  const retryOut = (o: OutboxItem) => client.request('POST', `/api/outbox/${o.id}/retry`, {}).then(() => { notify(t('outbox.retrying')); load(false); }, (e) => notify(errText(e as Error)));
   if (drafts) {
     return (
       <View style={{ flex: 1, backgroundColor: c.base }}>
@@ -248,6 +284,15 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
       </View>
     </View>
   ) : null;
+  if (outbox) {
+    return (
+      <View style={{ flex: 1, backgroundColor: c.base }}>
+        {topBar}
+        <FlatList data={outbox} keyExtractor={(o) => `o${o.id}`} ListHeaderComponent={native ? undefined : header} contentInsetAdjustmentBehavior={native ? 'automatic' : undefined} ListFooterComponent={footer ?? undefined}
+          renderItem={({ item: o }) => <OutboxRow o={o} onCancel={() => cancelOut(o)} onRetry={() => retryOut(o)} />} />
+      </View>
+    );
+  }
   const swiped = (th: Thread, k: SwipeKind) => {
     if (k === 'snooze') { tabs?.onSnooze(th.id); return; }
     if (k === 'archive' || k === 'trash') setGone((g) => new Set(g).add(th.id));
@@ -259,7 +304,7 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
       {topBar}
       <List
         onScroll={onScroll} scrollEventThrottle={16} keyboardDismissMode="on-drag" contentInsetAdjustmentBehavior={native ? 'automatic' : undefined}
-        data={gone.size ? threads.filter((x) => !gone.has(x.id)) : threads} keyExtractor={(x) => String(x.id)} ListHeaderComponent={selMode || (native && !offline && !(route.box === 'inbox' && !route.q) && !tabs?.search && !route.q) ? undefined : header} ListFooterComponent={footer ?? undefined}
+        data={gone.size ? threads.filter((x) => !gone.has(x.id)) : threads} keyExtractor={(x) => String(x.id)} ListHeaderComponent={selMode ? undefined : <>{native && !offline && !(route.box === 'inbox' && !route.q) && !tabs?.search && !route.q ? null : header}{senders.length && route.box === 'screener' ? <ScreenerSenders senders={senders} decide={decide} /> : null}</>} ListFooterComponent={footer ?? undefined}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); setPulls((n) => n + 1); setPulled(true); onSync?.(); load(false); }} tintColor={c.text3} />}
         onEndReachedThreshold={0.5} onEndReached={() => { if (cursor && !loading) load(true); }}
         renderItem={({ item }) => (

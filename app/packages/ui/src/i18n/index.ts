@@ -88,6 +88,12 @@ const D: Record<string, [string, string]> = {
   'ai.f.today': ['Bugün', 'Today'], 'ai.f.summary': ['Özet', 'Summary'], 'ai.f.draft': ['Yanıt önerisi', 'Reply suggestions'], 'ai.f.classify': ['Sınıflandırma', 'Classification'],
   'ai.f.translate': ['Çeviri', 'Translation'], 'ai.f.ask': ['Sor', 'Ask'],
   'ai.f.auto_summary': ['Otomatik özet', 'Automatic summary'], 'ai.f.auto_summary.h': ['Uzun okul postası açılınca özet kendiliğinden istenir.', 'A summary is requested on its own when you open a long school message.'],
+  // Yazma ekranı: gönderim seçenekleri (sonra gönder, hatırlat, hazır yanıt).
+  'send.opts': ['Gönderim seçenekleri', 'Send options'], 'send.now': ['Hemen', 'Now'], 'send.schedule': ['Zamanla', 'Schedule'], 'send.at': ['{when} gidecek', 'Goes out {when}'],
+  'remind.n': ['{n} gün', '{n} days'], 'remind.week': ['1 hafta', '1 week'],
+  'tpl.where': ['Ayarlar > Hazır yanıtlar bölümünden ekleyebilirsiniz.', 'You can add some in Settings > Templates.'],
+  // Uygulamada bağlantı tarayıcıda açılır (web: yeni sekme).
+  'unsub.link': ['{who} yalnız bir bağlantı veriyor. {host} sayfası tarayıcıda açılacak.', '{who} only offers a link. The page at {host} will open in your browser.'],
 };
 
 export type Lang = 'tr' | 'en';

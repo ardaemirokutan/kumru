@@ -7,13 +7,13 @@ import { Icon } from '../ui';
 import type { Account, Counts, Folder } from '../api';
 import type { Route } from '../App';
 
-// Giden kutusu bu turda yok (sonraki tur); sıra web ile aynı. AI araçları (Bugün, Sor) ayrı bölümde.
+// Sıra web ile aynı; Onay bekleyenler ve Giden kutusu yalnız içi doluyken görünür. Araçlar (Abonelikler, Ekler, AI) ayrı bölümde.
 export const BOXES: [string, string][] = [
-  ['inbox', 'inbox'], ['screener', 'screener'], ['starred', 'star'], ['snoozed', 'clock'], ['drafts', 'draft'],
+  ['inbox', 'inbox'], ['screener', 'screener'], ['starred', 'star'], ['snoozed', 'clock'], ['drafts', 'draft'], ['outbox', 'outbox'],
   ['sent', 'send'], ['archive', 'archive'], ['spam', 'spam'], ['trash', 'trash'], ['all', 'all'],
 ];
 const boxCount = (b: string, counts: Counts) =>
-  b === 'inbox' ? counts.unread || 0 : b === 'screener' ? counts.screener || 0 : b === 'snoozed' ? counts.snoozed || 0 : b === 'drafts' ? counts.drafts || 0 : 0;
+  b === 'inbox' ? counts.unread || 0 : b === 'screener' ? counts.screener || 0 : b === 'snoozed' ? counts.snoozed || 0 : b === 'drafts' ? counts.drafts || 0 : b === 'outbox' ? counts.outbox || 0 : 0;
 
 type Props = {
   route: Route; counts: Counts; folders: Folder[]; accounts: Account[]; demo: boolean; drawer: boolean;
@@ -26,7 +26,7 @@ type Props = {
 export function Sidebar({ route, counts, folders, accounts, demo, drawer, go, onCompose, onSettings, onClose, settingsOn, ai, onAi, panelOn, aiOn, stack }: Props) {
   const { c } = useTheme();
   const custom = folders.filter((f) => !f.role && (!route.accountId || f.account_id === route.accountId));
-  const boxes = BOXES.filter(([b]) => b !== 'screener' || counts.screener);
+  const boxes = BOXES.filter(([b]) => (b !== 'screener' || counts.screener) && (b !== 'outbox' || counts.outbox));
   const item = (key: string, label: string, icon: string, active: boolean, onPress: () => void, count = 0, dot?: string) => (
     <Pressable key={key} accessibilityRole="button" accessibilityState={{ selected: active }} onPress={onPress}
       style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: drawer ? 46 : 36, paddingHorizontal: 10, borderRadius: 9,
@@ -55,7 +55,9 @@ export function Sidebar({ route, counts, folders, accounts, demo, drawer, go, on
       </Pressable></>}
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: 1 }}>
         {boxes.map(([b, ic]) => item(b, t(`box.${b}`), ic, !panelOn && route.box === b && !route.q, () => go({ box: b, q: '', folderId: undefined }), boxCount(b, counts)))}
-        {ai.today || ai.ask ? head(t('nav.tools')) : null}
+        {head(t('nav.tools'))}
+        {item('subs', t('box.subs'), 'news', !panelOn && route.box === 'subs', () => go({ box: 'subs', q: '', folderId: undefined }))}
+        {item('files', t('box.files'), 'attach', !panelOn && route.box === 'files', () => go({ box: 'files', q: '', folderId: undefined }))}
         {ai.today ? item('ai-today', t('box.today'), 'today', aiOn === 'today', () => onAi('today')) : null}
         {ai.ask ? item('ai-ask', t('ask.title'), 'ask', aiOn === 'ask', () => onAi('ask')) : null}
         {custom.length ? head(t('folders')) : null}

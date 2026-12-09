@@ -15,6 +15,7 @@ import { Sidebar } from './screens/Sidebar';
 import { MailList, title } from './screens/MailList';
 import { ThreadView } from './screens/Thread';
 import { Compose, type ComposeReq } from './screens/Compose';
+import { ToolList, TOOL_BOXES } from './screens/Tools';
 import { LockCover, OptionSheet, Peek, PhoneSettings, TabBar, snoozeTimes, type DeviceKit, type Option, type Tab } from './screens/Mobile';
 import { fmtFull, fmtShort } from './format';
 import type { AiAct, AiState } from './screens/Ai';
@@ -187,12 +188,13 @@ export function KumruApp({ engine, platform, device, store }: KumruAppProps) {
   const unread = counts.inbox?.important || 0;   // sekme ve simge rozeti: Önemli'deki okunmamışlar
   useEffect(() => { device?.setBadge(unread); }, [device, unread]);
 
-  const onSent = useCallback((id: number) => {
+  // at: "Sonra gönder" zamanı (yoksa olağan geri alma süresiyle hemen kuyrukta).
+  const onSent = useCallback((id: number, at?: number) => {
     setCompose(null);
     haptic.success();
-    show(t('send.sending'), { label: t('undo'), run: () => {
-      client.cancelSend(id).then(() => { show(t('outbox.cancelled')); setReloadKey((k) => k + 1); }).catch((e) => show(errText(e)));
-    } }, Math.max(3000, undoSec * 1000));
+    show(at ? t('send.scheduled', { when: fmtFull(at) }) : t('send.sending'), { label: t('undo'), run: () => {
+      client.cancelSend(id).then(() => { show(t('outbox.cancelled')); setReloadKey((k) => k + 1); refreshMeta().catch(() => {}); }).catch((e) => show(errText(e)));
+    } }, at ? 8000 : Math.max(3000, undoSec * 1000));
     refreshMeta().catch(() => {});
   }, [client, show, undoSec, refreshMeta]);
 
@@ -263,10 +265,15 @@ export function KumruApp({ engine, platform, device, store }: KumruAppProps) {
       th.folder_roles.includes('spam') ? { icon: 'inbox', sf: 'tray', label: t('act.not_spam'), run: () => act('not_spam', [th.id]) }
         : { icon: 'spam', sf: 'xmark.bin', label: t('act.spam'), danger: true, run: () => act('spam', [th.id]) },
     ];
-    const list = (
+    const onChanged = () => { refreshMeta().catch(() => {}); };
+    const list = TOOL_BOXES.includes(route.box) ? (
+      <ToolList key={route.box} client={client} box={route.box} phone={phone} notify={show} onOpen={(id) => { setPanel(null); setOpenId(id); }} onChanged={onChanged} reloadKey={reloadKey}
+        onMenu={layout === 'wide' || tabMode ? undefined : () => setNavOpen(true)} native={nativeChrome && tabMode}
+        onBoxes={tabMode && !nativeChrome && tab !== 'search' ? () => setNavOpen(true) : undefined} />
+    ) : (
       <MailList client={client} route={route} go={go} counts={counts} accounts={accounts} folders={folders} school={school} onSync={syncAll} openId={openId} onOpen={(id) => { setPanel(null); setOpenId(id); }}
         onOpenDraft={(d) => setCompose({ mode: 'new', draft: d })} onMenu={layout === 'wide' || tabMode ? undefined : () => setNavOpen(true)}
-        act={act} reloadKey={reloadKey} touch={touch} phone={phone} notify={notify} ai={{ state: aiState, onToday: openToday }} findKey={findKey} offline={offline}
+        act={act} reloadKey={reloadKey} touch={touch} phone={phone} notify={show} onChanged={onChanged} ai={{ state: aiState, onToday: openToday }} findKey={findKey} offline={offline}
         onThreads={(ids) => { listIds.current = ids; }}
         tabs={tabMode ? { search: tab === 'search', onBoxes: tab === 'search' || nativeChrome ? undefined : () => setNavOpen(true), onPeek: setPeek, onCompose: () => setCompose({ mode: 'new' }),
           onSnooze: (id) => setSheet({ kind: 'snooze', th: { id } as Thread }) } : undefined} />
