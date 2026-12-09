@@ -30,13 +30,12 @@ const D: Record<string, [string, string]> = {
   'ask.go.short': ['Sor', 'Ask'],
   'set.ai.h': ['Özet, yanıt önerisi, çeviri ve "Gelen kutuna sor".', 'Summaries, reply suggestions, translation and "Ask your inbox".'],
   'set.advanced': ['Gelişmiş', 'Advanced'],
-  // Bugün sekmesi (A sabah özeti / B yapılacaklar / C zaman çizelgesi).
+  // Bugün sekmesi.
   'today.g.reply': ['Yanıtlaman gerekenler', 'Needs your reply'], 'today.g.important': ['Önemli', 'Important'], 'today.g.info': ['Bilgi için', 'For your information'],
   'today.hide': ['Gizle', 'Hide'], 'today.done': ['Yapıldı', 'Done'],
-  'today.act.reply': ['Yanıtla', 'Reply'], 'today.act.date': ['Tarihe bak', 'Check date'], 'today.act.read': ['Oku', 'Read'],
+  'today.act.reply': ['Yanıtla', 'Reply'], 'today.act.read': ['Oku', 'Read'],
   'today.todo.n': ['Bugün {n} iş var', '{n} things for today'],
-  'today.todo.r': ['{r} yanıt', '{r} to reply'], 'today.todo.o': ['{o} okuma', '{o} to read'],
-  'today.todo.none': ['Bugün yapılacak bir şey yok', 'Nothing to do today'], 'today.todo.all': ['Hepsi tamam', 'All done'],
+  'today.todo.all': ['Hepsi tamam', 'All done'],
   'set.advanced.h': ['Kurallar, reddedilen göndericiler ve cihaz eşleştirme.', 'Rules, blocked senders and device pairing.'],
 };
 
