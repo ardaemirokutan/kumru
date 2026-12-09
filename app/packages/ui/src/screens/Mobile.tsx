@@ -22,11 +22,25 @@ export type DeviceKit = {
   unlock: () => void;
 };
 
+/**
+ * Face ID kilidinin uygulama durumu geçişi (app/mobile/cihaz.ts kullanır). iOS uygulama değiştirici görüntüsünü
+ * 'inactive'de alır: kilit açıkken orada da gizlilik kapağı iner. Biyometrik istem sürerken (busy) uygulama da
+ * 'inactive' olur; o zaman dokunulmaz. 'background' kilitler; 'active' kapağı kaldırır, kilitliyse kimlik sorar.
+ */
+export function lockStep(s: string, st: { on: boolean; busy: boolean; locked: boolean; cover: boolean }): { locked: boolean; cover: boolean; ask: boolean } {
+  const keep = { locked: st.locked, cover: st.cover, ask: false };
+  if (!st.on || st.busy) return keep;
+  if (s === 'inactive') return { ...keep, cover: true };
+  if (s === 'background') return { locked: true, cover: true, ask: false };
+  if (s === 'active') return { locked: st.locked, cover: false, ask: st.locked };
+  return keep;
+}
+
 /** Kilit perdesi: içeriği tümüyle örter (uygulama değiştiricideki görüntü de dahil). */
 export function LockCover({ onUnlock }: { onUnlock: () => void }) {
   const { c } = useTheme();
   return (
-    <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 100, backgroundColor: c.bg, alignItems: 'center', justifyContent: 'center', gap: 16 }}>
+    <View accessibilityViewIsModal style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 100, backgroundColor: c.bg, alignItems: 'center', justifyContent: 'center', gap: 16 }}>
       <View style={{ width: 64, height: 64, borderRadius: 16, backgroundColor: c.accentFill, alignItems: 'center', justifyContent: 'center' }}><Icon name="kumru" size={40} color={c.onAccent} /></View>
       <Text accessibilityRole="header" style={{ fontSize: 22, fontWeight: '700', color: c.text }}>{t('m.locked')}</Text>
       <Press accessibilityRole="button" onPress={onUnlock} style={{ minHeight: 44, paddingHorizontal: 24, borderRadius: 99, backgroundColor: c.accentFill, alignItems: 'center', justifyContent: 'center' }}>

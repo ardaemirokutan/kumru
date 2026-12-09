@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { requireOptionalNativeModule } from 'expo';
-import type { DeviceKit } from '@kumru/ui';
+import { lockStep, type DeviceKit } from '@kumru/ui';
 
 const yerel = ['ExpoLocalAuthentication', 'ExpoBadgeModule', 'ExpoSecureStore'].every((m) => requireOptionalNativeModule(m));
 const Auth: typeof import('expo-local-authentication') | null = yerel ? require('expo-local-authentication') : null;
@@ -21,6 +21,7 @@ export function useDevice(): DeviceKit | null {
     try { return { lock: false, badge: false, ...JSON.parse(Store.getItem(KEY) || '{}') }; } catch { return { lock: false, badge: false }; }
   });
   const [locked, setLocked] = useState(!!prefs?.lock);
+  const [cover, setCover] = useState(false);   // gizlilik kapağı: uygulama değiştirici görüntüsü için ('inactive')
   const busy = useRef(false);   // kimlik sorulurken uygulama 'inactive' olur; onu arka plana gitmek sanma
 
   const unlock = useCallback(async () => {
@@ -31,12 +32,11 @@ export function useDevice(): DeviceKit | null {
 
   useEffect(() => { if (prefs?.lock) unlock(); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Arka plana gidince perde iner (uygulama değiştiricideki görüntü de örtülür); öne gelince kimlik sorulur.
   useEffect(() => AppState.addEventListener('change', (s) => {
-    if (!prefs?.lock || busy.current) return;
-    if (s === 'background') setLocked(true);
-    else if (s === 'active' && locked) unlock();
-  }).remove, [prefs, locked, unlock]);
+    const r = lockStep(s, { on: !!prefs?.lock, busy: busy.current, locked, cover });
+    setLocked(r.locked); setCover(r.cover);
+    if (r.ask) unlock();
+  }).remove, [prefs, locked, cover, unlock]);
 
   const lastBadge = useRef(0);
   const setBadge = useCallback((n: number) => {
@@ -63,5 +63,5 @@ export function useDevice(): DeviceKit | null {
     return 'ok' as const;
   }, [prefs]);
 
-  return useMemo(() => (Store && prefs ? { prefs, setPref, setBadge, locked, unlock } : null), [prefs, setPref, setBadge, locked, unlock]);
+  return useMemo(() => (Store && prefs ? { prefs, setPref, setBadge, locked: locked || cover, unlock } : null), [prefs, setPref, setBadge, locked, cover, unlock]);
 }

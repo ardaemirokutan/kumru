@@ -6,6 +6,7 @@ declare module '@kumru/ui' {
     platform: 'ios' | 'android' | 'windows' | 'macos';
     device?: DeviceKit;
   }> | null;
+  export function lockStep(s: string, st: { on: boolean; busy: boolean; locked: boolean; cover: boolean }): { locked: boolean; cover: boolean; ask: boolean };
   export type DeviceKit = {
     prefs: { lock: boolean; badge: boolean };
     setPref: (k: 'lock' | 'badge', v: boolean) => Promise<'ok' | 'denied' | 'unavailable'>;

@@ -286,9 +286,12 @@ export function KumruApp({ engine, platform, device }: KumruAppProps) {
     <ThemeContext.Provider value={theme}>
       <MotionRoot>
         <SafeAreaView style={{ flex: 1, backgroundColor: c.base }}>
-          {body}
+          {/* Kilitliyken gövde yerinde kalır (yarım yazılan posta kaybolmasın) ama ekran okuyucudan da gizlenir. */}
+          <View style={{ flex: 1 }} aria-hidden={!!device?.locked}>
+            {body}
+            <Toast msg={device?.locked ? null : toast} bottom={tabMode ? (openId != null ? 120 : 70) : phone && openId != null ? 84 : 24} />
+          </View>
           {device?.locked ? <LockCover onUnlock={device.unlock} /> : null}
-          <Toast msg={toast} bottom={tabMode ? (openId != null ? 120 : 70) : phone && openId != null ? 84 : 24} />
         </SafeAreaView>
       </MotionRoot>
     </ThemeContext.Provider>
