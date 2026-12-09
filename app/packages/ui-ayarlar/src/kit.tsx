@@ -33,7 +33,7 @@ export function Screen({ title, onBack, backLabel, children, footer }: { title: 
     <View style={{ flex: 1, backgroundColor: th.colors.bg }}>
       <View style={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 6 }}>
         {onBack ? <Pressable accessibilityRole="button" onPress={onBack} style={{ minHeight: th.hit, justifyContent: 'center', alignSelf: 'flex-start' }}><Text style={{ color: th.colors.accent, fontSize: 17 }}>‹ {backLabel}</Text></Pressable> : null}
-        <Text accessibilityRole="header" style={{ color: th.colors.text, fontSize: th.title.size, fontWeight: th.title.weight, letterSpacing: -0.7 }}>{title}</Text>
+        <Text accessibilityRole="header" style={{ color: th.colors.text, fontSize: th.title.size, fontWeight: th.title.weight as '700', letterSpacing: -0.7 }}>{title}</Text>
       </View>
       <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40, gap: 16 }} keyboardShouldPersistTaps="handled">{children}</ScrollView>
       {footer}

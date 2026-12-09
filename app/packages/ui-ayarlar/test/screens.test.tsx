@@ -4,9 +4,9 @@ import { AiToolsScreen, SettingsScreen, WizardScreen, lightTheme, darkTheme, mak
 import { OAuthFlow } from '../src/OAuthFlow';
 import { Provider } from '../src/kit';
 
-import { t as webT, setLang } from '../../../../web/js/i18n.js';
+import { t as webT, setLang } from '@kumru/ui/src/i18n';
 setLang('tr');
-const t = (k: string, v?: any) => webT(k, v);   // gerçek web sözlüğü (TR)
+const t = (k: string, v?: any) => webT(k, v);   // uygulamanın sözlüğü (TR)
 const T = t;
 // Sahte api: yol -> yanıt ya da işlev; çağrılar kaydedilir.
 function mkApi(routes: Record<string, any>) {

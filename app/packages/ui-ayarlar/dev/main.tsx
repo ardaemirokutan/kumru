@@ -3,12 +3,11 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { View } from 'react-native';
 import { AiToolsScreen, SettingsScreen, WizardScreen, makeTheme } from '../src';
-import { D, setLang, t as webT } from '../../../../web/js/i18n.js';
+import { setLang, t as webT } from '@kumru/ui/src/i18n';
 
 const q = new URLSearchParams(location.search);
 const lang = (q.get('lang') || 'tr') as 'tr' | 'en';
 setLang(lang);
-void D;
 
 async function call(method: string, path: string, body?: any) {
   // fake=conn: hesap eklemede sunucu "bağlantı kurulamadı" dönmüş gibi davranır (hata gösterimini görmek için)

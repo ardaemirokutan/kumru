@@ -46,19 +46,23 @@ test('posta gövdesi: HTML yalnız JS kapalı WebView içinde; HTML yoksa düz m
 
 test('WebView gezinmesi: yalnız ilk belge; data:/alt çerçeve/otomatik yönlendirme engellenir, dışarısı yalnız tıklamayla açılır', () => {
   const open = jest.fn();
-  const st = { loaded: false };
+  const st = { loaded: false, touchAt: -1e9 };
   expect(allowLoad({ url: 'https://example.com/', navigationType: 'other' }, open, st)).toBe(false);   // yüklemeden önce hiçbir şey açılmaz
   expect(allowLoad({ url: 'about:blank' }, open, st)).toBe(true);
   expect(allowLoad({ url: 'about:blank' }, open, st)).toBe(false);                                    // ikinci belge yok
   expect(allowLoad({ url: 'data:text/html,<p>x</p>' }, open, st)).toBe(false);                       // data: gezinmesi (iframe/meta refresh)
   expect(allowLoad({ url: 'https://example.com/iframe', isTopFrame: false, navigationType: 'click' }, open, st)).toBe(false);
   expect(allowLoad({ url: 'https://example.com/refresh', navigationType: 'other' }, open, st)).toBe(false);   // meta refresh: tıklama değil
+  expect(allowLoad({ url: 'https://example.com/android-refresh' }, open, st, 5000)).toBe(false);      // Android: dokunuş yok -> kendiliğinden gezinme
   expect(open).not.toHaveBeenCalled();
+  st.touchAt = 4500;
+  expect(allowLoad({ url: 'https://example.com/android-tap' }, open, st, 5000)).toBe(false);          // Android: dokunuştan 0,5 sn sonra -> açılır
+  expect(allowLoad({ url: 'https://example.com/late' }, open, st, 6000)).toBe(false);                 // 1,5 sn sonra -> açılmaz
   expect(allowLoad({ url: 'https://example.com/x', navigationType: 'click' }, open, st)).toBe(false);
   expect(allowLoad({ url: 'mailto:a@example.com', navigationType: 'click' }, open, st)).toBe(false);
   expect(allowLoad({ url: 'javascript:alert(1)', navigationType: 'click' }, open, st)).toBe(false);
   expect(allowLoad({ url: 'file:///etc/passwd', navigationType: 'click' }, open, st)).toBe(false);
-  expect(open.mock.calls).toEqual([['https://example.com/x'], ['mailto:a@example.com']]);
+  expect(open.mock.calls).toEqual([['https://example.com/android-tap'], ['https://example.com/x'], ['mailto:a@example.com']]);
 });
 
 test('çeviri ve biçim yardımcıları', () => {

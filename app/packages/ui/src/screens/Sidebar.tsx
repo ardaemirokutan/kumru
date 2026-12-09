@@ -7,7 +7,7 @@ import { Icon } from '../ui';
 import type { Account, Counts, Folder } from '../api';
 import type { Route } from '../App';
 
-// Bu turda giden kutusu ve araç ekranları yok (sonraki tur); sıra web ile aynı.
+// Giden kutusu bu turda yok (sonraki tur); sıra web ile aynı. AI araçları (Bugün, Sor) ayrı bölümde.
 const BOXES: [string, string][] = [
   ['inbox', 'inbox'], ['screener', 'screener'], ['starred', 'star'], ['snoozed', 'clock'], ['drafts', 'draft'],
   ['sent', 'send'], ['archive', 'archive'], ['spam', 'spam'], ['trash', 'trash'], ['all', 'all'],
@@ -18,9 +18,10 @@ const boxCount = (b: string, counts: Counts) =>
 type Props = {
   route: Route; counts: Counts; folders: Folder[]; accounts: Account[]; demo: boolean; drawer: boolean;
   go: (r: Partial<Route>) => void; onCompose: () => void; onSettings: () => void; onClose?: () => void; settingsOn: boolean;
+  ai: { today?: boolean; ask?: boolean }; onAi: (tab: 'today' | 'ask') => void; panelOn: boolean; aiOn: 'today' | 'ask' | null;
 };
 
-export function Sidebar({ route, counts, folders, accounts, demo, drawer, go, onCompose, onSettings, onClose, settingsOn }: Props) {
+export function Sidebar({ route, counts, folders, accounts, demo, drawer, go, onCompose, onSettings, onClose, settingsOn, ai, onAi, panelOn, aiOn }: Props) {
   const { c } = useTheme();
   const custom = folders.filter((f) => !f.role && (!route.accountId || f.account_id === route.accountId));
   const boxes = BOXES.filter(([b]) => b !== 'screener' || counts.screener);
@@ -51,9 +52,12 @@ export function Sidebar({ route, counts, folders, accounts, demo, drawer, go, on
         <Text style={{ color: c.onAccent, fontSize: 15, fontWeight: '600' }}>{t('compose')}</Text>
       </Pressable>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: 1 }}>
-        {boxes.map(([b, ic]) => item(b, t(`box.${b}`), ic, !settingsOn && route.box === b && !route.q, () => go({ box: b, q: '', folderId: undefined }), boxCount(b, counts)))}
+        {boxes.map(([b, ic]) => item(b, t(`box.${b}`), ic, !panelOn && route.box === b && !route.q, () => go({ box: b, q: '', folderId: undefined }), boxCount(b, counts)))}
+        {ai.today || ai.ask ? head(t('nav.tools')) : null}
+        {ai.today ? item('ai-today', t('box.today'), 'today', aiOn === 'today', () => onAi('today')) : null}
+        {ai.ask ? item('ai-ask', t('ask.title'), 'ask', aiOn === 'ask', () => onAi('ask')) : null}
         {custom.length ? head(t('folders')) : null}
-        {custom.map((f) => item(`f${f.id}`, f.name, 'folder', !settingsOn && route.box === 'folder' && route.folderId === f.id, () => go({ box: 'folder', folderId: f.id, q: '' }), f.unread))}
+        {custom.map((f) => item(`f${f.id}`, f.name, 'folder', !panelOn && route.box === 'folder' && route.folderId === f.id, () => go({ box: 'folder', folderId: f.id, q: '' }), f.unread))}
         {accounts.length > 1 ? head(t('accounts')) : null}
         {accounts.length > 1 ? item('acc-all', t('accounts.all'), 'all', !route.accountId, () => go({ accountId: undefined })) : null}
         {accounts.length > 1 ? accounts.map((a, i) => item(`a${a.id}`, a.email, '', route.accountId === a.id, () => go({ accountId: a.id, box: route.box === 'folder' ? 'inbox' : route.box }), 0, accDot(c, i))) : null}

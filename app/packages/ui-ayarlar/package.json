@@ -5,7 +5,11 @@
   "description": "Kumru ayarlar, hesap ekleme sihirbazı ve AI araçları ekranları (React Native).",
   "main": "src/index.ts",
   "license": "MIT",
-  "peerDependencies": { "react": "*", "react-native": "*" },
+  "peerDependencies": {
+    "react": "*",
+    "react-native": "*",
+    "@kumru/ui": "*"
+  },
   "scripts": {
     "test": "jest",
     "dev": "node dev/serve.mjs",

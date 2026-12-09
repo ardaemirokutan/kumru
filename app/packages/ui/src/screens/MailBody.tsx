@@ -10,24 +10,28 @@ import { useTheme } from '../theme';
 const SHORT = 420, TALL = 1400;   // içerik yüksekliği ölçülemez (JS kapalı): sabit yükseklik + büyüt düğmesi, web ile aynı yaklaşım
 
 // Yalnız İLK belge yüklenir (state.loaded). Sonrasında data:/about: gezinmesi yok; alt çerçeve istekleri yok sayılır;
-// http(s)/mailto yalnız kullanıcı tıklamasında dışarıda açılır (iOS navigationType 'click'). Android bu bilgiyi vermez (undefined):
-// orada yüklemeden sonraki üst çerçeve gezinmesi tıklama sayılır; meta refresh'i sunucu temizleyicisi siler (src/html.js).
+// http(s)/mailto yalnız kullanıcı dokunuşuyla dışarıda açılır: iOS navigationType 'click'; Android bu bilgiyi vermez (undefined),
+// orada isteğin son dokunuştan en çok 1 sn sonra gelmesi şart (state.touchAt, WebView sarmalayıcısındaki onTouchStart/End).
+// Dokunuş görülmezse bağlantı açılmaz (güvenli yönde başarısız). Aygıtta doğrulanmadı.
 export type NavReq = { url: string; isTopFrame?: boolean; navigationType?: string };
-export function allowLoad(r: NavReq, openExternal: (u: string) => void, state: { loaded: boolean }): boolean {
+export type NavState = { loaded: boolean; touchAt: number };
+export function allowLoad(r: NavReq, openExternal: (u: string) => void, state: NavState, now = Date.now()): boolean {
   if (r.isTopFrame === false) return false;
   if (!state.loaded && (r.url === 'about:blank' || r.url.startsWith('about:srcdoc') || r.url.startsWith('data:'))) { state.loaded = true; return true; }
-  if (state.loaded && /^(https?:|mailto:)/i.test(r.url) && (r.navigationType === 'click' || r.navigationType === undefined)) openExternal(r.url);
+  const tapped = r.navigationType === 'click' || (r.navigationType === undefined && now - state.touchAt <= 1000);
+  if (state.loaded && tapped && /^(https?:|mailto:)/i.test(r.url)) openExternal(r.url);
   return false;
 }
 
 export function MailBody({ html, text }: { html: string | null; text: string }) {
   const { c } = useTheme();
   const [tall, setTall] = useState(false);
-  const nav = useRef({ loaded: false });
+  const nav = useRef<NavState>({ loaded: false, touchAt: -1e9 });
+  const touch = () => { nav.current.touchAt = Date.now(); };
   if (!html) return <Text selectable style={{ fontSize: 15.5, lineHeight: 24, color: c.text }}>{text}</Text>;
   return (
     <View>
-      <View style={{ height: tall ? TALL : SHORT, backgroundColor: c.paper, borderRadius: 8, overflow: 'hidden' }}>
+      <View onTouchStart={touch} onTouchEnd={touch} style={{ height: tall ? TALL : SHORT, backgroundColor: c.paper, borderRadius: 8, overflow: 'hidden' }}>
         <WebView
           source={{ html, baseUrl: 'about:blank' }}
           originWhitelist={['about:*', 'data:*']}
