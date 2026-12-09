@@ -11,10 +11,13 @@ export const DEFAULTS = {
   screener_since: 0,
   sync_limit: 500,
   attachment_lazy_bytes: 1048576, // bundan büyük ekler ilk eşitlemede indirilmez (0 = hepsi hemen indirilir)
+  attachment_keep_days: 0, // >0: bundan eski postaların yeniden indirilebilir ekleri yerelden silinir (storage.js); 0 = hep sakla
+  school_domains: [], // okul postası alan adları (ör. "okul.example.com"): bu alanlardan gelenler "Okul" sekmesine düşer
   notify: true, // yeni "Önemli" posta bildirimi (arayüz ayrıca tarayıcı izni ister)
   ai_provider: null, // null | anthropic | openai | openrouter | ollama | mock
   ai_model: '',
   ai_base_url: '',
+  ai_enabled: true, // false: AI tamamen kapalı (sağlayıcı ayarlı olsa da hiçbir AI isteği yapılmaz)
   ai_mask: true,
   oauth_microsoft_client_id: '', // OAuth istemci kimlikleri gizli değildir; Google "masaüstü" istemcisinin sırrı ayrı anahtarda şifreli durur
   oauth_google_client_id: '',
@@ -23,8 +26,10 @@ export const DEFAULTS = {
   avatar_contacts: true,
   avatar_logos: true,
   avatar_logos_notice: false,
-  ai_features: { summary: true, draft: true, classify: false, ask: true, rules: true, today: true, rewrite: true, translate: true },
+  images_auto: false, // true: uzak görseller her postada görsel vekili üzerinden kendiliğinden yüklenir (varsayılan kapalı)
+  ai_features: { summary: true, auto_summary: true, draft: true, classify: false, ask: true, rules: true, today: true, rewrite: true, translate: true },
 };
+const DOMAIN = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i;
 const ENUMS = { language: ['auto', 'tr', 'en'], theme: ['auto', 'light', 'dark'], ai_provider: [null, 'anthropic', 'openai', 'openrouter', 'ollama', 'mock'] };
 
 export function createSettings(db, key) {
@@ -53,17 +58,25 @@ export function createSettings(db, key) {
         if (ENUMS[k]) { if (!ENUMS[k].includes(v)) throw new HttpError(400, 'bad_request', `${k} geçersiz`); }
         else if (k === 'ai_features') {
           if (!v || typeof v !== 'object' || Object.entries(v).some(([f, on]) => !(f in DEFAULTS.ai_features) || typeof on !== 'boolean')) throw new HttpError(400, 'bad_request', 'ai_features geçersiz');
+        } else if (k === 'school_domains') {
+          if (!Array.isArray(v) || v.length > 50 || v.some((d) => typeof d !== 'string' || !DOMAIN.test(d.replace(/^@/, '')))) throw new HttpError(400, 'bad_request', 'school_domains alan adı listesi olmalı (ör. "okul.example.com", en çok 50)');
         } else if (typeof v !== typeof DEFAULTS[k]) throw new HttpError(400, 'bad_request', `${k} türü yanlış`);
         if (k === 'undo_send_seconds' && !(Number.isInteger(v) && v >= 0 && v <= 120)) throw new HttpError(400, 'bad_request', 'undo_send_seconds 0-120 olmalı');
         if (k === 'sync_limit' && !(Number.isInteger(v) && v >= 10 && v <= 5000)) throw new HttpError(400, 'bad_request', 'sync_limit 10-5000 olmalı');
         if (k === 'attachment_lazy_bytes' && !(Number.isInteger(v) && v >= 0 && v <= 100 * 1024 * 1024)) throw new HttpError(400, 'bad_request', 'attachment_lazy_bytes 0-104857600 olmalı');
+        if (k === 'attachment_keep_days' && !(Number.isInteger(v) && v >= 0 && v <= 3650)) throw new HttpError(400, 'bad_request', 'attachment_keep_days 0-3650 olmalı');
         if (k === 'ai_base_url' && v && !/^https?:\/\/[^\s]+$/.test(v)) throw new HttpError(400, 'bad_request', 'ai_base_url http(s) adresi olmalı');
         if (k.startsWith('oauth_') && !/^[\w.-]{0,200}$/.test(v)) throw new HttpError(400, 'bad_request', `${k} geçersiz (harf, rakam, nokta, tire)`);
-        next[k] = k === 'ai_features' ? { ...cur.ai_features, ...v } : v;
+        next[k] = k === 'ai_features' ? { ...cur.ai_features, ...v } : k === 'school_domains' ? [...new Set(v.map((d) => d.replace(/^@/, '').toLowerCase()))] : v;
       }
       // Screener açılırken eski postalar onaya düşmesin diye başlangıç anı yazılır.
       if (next.screener === true && !cur.screener && !('screener_since' in next)) next.screener_since = Date.now();
       for (const [k, v] of Object.entries(next)) write(k, JSON.stringify(v));
+      // Yeni okul alanından önceden gelmiş postalar da Okul'a geçer (kullanıcının elle verdiği kategoriye dokunulmaz).
+      // shortcut: alan listeden çıkarılınca eski postalar Okul'da kalır (başlıklar saklanmadığı için yeniden sınıflandırılamaz).
+      for (const d of next.school_domains || []) {
+        db.prepare("UPDATE messages SET category = 'school', needs_reply = 0 WHERE category_source IN ('rule','ai') AND (lower(from_email) LIKE ? OR lower(from_email) LIKE ?)").run(`%@${d}`, `%.${d}`);
+      }
       // Anahtar, kaydedildiği sağlayıcı ve adrese bağlıdır: biri değişirse eski anahtar yeni adrese gitmesin diye silinir.
       if (['ai_provider', 'ai_base_url'].some((k) => k in next && next[k] !== cur[k])) db.prepare("DELETE FROM settings WHERE key = 'ai_key_enc'").run();
       if ('ai_api_key' in body) {

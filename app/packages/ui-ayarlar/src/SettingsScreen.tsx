@@ -1,33 +1,49 @@
 // Ayarlar: hesaplar, görünüm, bildirimler, hazır yanıtlar, kurallar, engellenenler, AI, dil.
 import React, { useState } from 'react';
-import { Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { AiPane } from './AiPane';
 import { OAuthFlow, tOr } from './OAuthFlow';
 import { PairPane } from './PairPane';
 import type { PhoneKit } from './phone';
 import { RulesPane } from './RulesPane';
+import { SchoolPane } from './SchoolPane';
+import { StoragePane } from './StoragePane';
 import { GooglePhone, WizardScreen } from './WizardScreen';
-import { Btn, Field, Loading, Note, P, Provider, Row, Screen, Section, Seg, Toggle, errText, useConfirm, useK, useLoad, type ScreenProps } from './kit';
+import { Btn, Field, Loading, Note, P, Provider, Row, Screen, Section, Toggle, errText, useConfirm, useK, useLoad, type ScreenProps } from './kit';
 import { makeTheme, type StyleName } from './theme';
+import { Avatar, Icon } from '@kumru/ui/src/ui';
+import { ACCENT_NAMES, DENSITIES, STYLES, ThemeContext as UiTheme, defaultLook, rowShape, type AccentName, type Look } from '@kumru/ui/src/theme';
+import { sysColors } from '@kumru/ui/src/sysColors';
+import { SHORTCUTS } from '@kumru/ui/src/keys';
+import { ago } from '@kumru/ui/src/format';
 
 export interface SettingsProps extends ScreenProps {
-  style?: StyleName;                                 // geçerli stil (bu cihazda saklanır, sunucuda değil)
-  onStyleChange?: (s: StyleName) => void;
+  look?: Look;                                       // stil, vurgu, yoğunluk (bu cihazda saklanır, sunucuda değil)
+  onLookChange?: (l: Look) => void;
   onSettingsChange?: (settings: any) => void;        // tema / dil kaydedilince ana uygulama yeniden boyasın
-  initialPage?: string;                              // geliştirme / test: doğrudan bir sayfada aç
+  initialPage?: string;                              // doğrudan bir alt sayfada aç (kökün üstüne itilir; ör. 'ai')
   extra?: React.ReactNode;                           // kök sayfanın altına (telefon: "Bu telefon" bölümü); kit bileşenleriyle kurulur
   phone?: PhoneKit;                                  // yalnız telefon: Google girişi, ev sunucusu eşleştirme, OpenRouter
+  keys?: boolean;                                    // donanım klavyesi kısayolları çalışıyor (iPad/masaüstü): listesi gösterilir
+  /** Telefon: her sayfa yığında ayrı ekran olarak çizilir (id 'set-<sayfa>'; own: ekran kendi başlığını çizer). pop(id): o
+   *  ekran kullanıcı tarafından kapatıldı (geri / kenardan kaydırma). Verilmezse yalnız en üstteki sayfa çizilir. */
+  renderStack?: (pages: { id: string; node: React.ReactNode; own?: boolean }[], pop: (id: string) => void) => React.ReactNode;
 }
-type Page = string;   // 'root' | 'accounts' | 'account:<id>' | 'reauth:<id>' | 'wizard' | 'look' | 'notify' | 'templates' | 'rules' | 'blocked' | 'ai' | 'lang'
+type Page = string;   // 'root' | 'account:<id>' | 'reauth:<id>' | 'wizard' | 'look' | 'notify' | 'templates' | 'rules' | 'blocked' | 'ai' | 'lang' | 'advanced' | 'pair'
 
 export function SettingsScreen(props: SettingsProps) {
-  return <Provider {...props}><Settings {...props} /></Provider>;
+  return <Provider {...props} native={!!props.renderStack && props.native}><Settings {...props} /></Provider>;
 }
 
-function Settings({ onClose, style = 'sade', onStyleChange, onSettingsChange, initialPage = 'root', extra, phone }: SettingsProps) {
+const PROVIDER: Record<string, string> = { openrouter: 'OpenRouter', anthropic: 'Anthropic', openai: 'OpenAI', ollama: 'Ollama', mock: 'Demo' };
+
+function Settings({ onClose, look = defaultLook, onLookChange, onSettingsChange, initialPage = 'root', extra, phone, renderStack, keys }: SettingsProps) {
   const { api, t, theme, lang } = useK();
-  const [page, setPage] = useState<Page>(initialPage);
-  const [curStyle, setCurStyle] = useState<StyleName>(style);
+  const [stack, setStack] = useState<Page[]>(initialPage === 'root' ? ['root'] : ['root', initialPage]);
+  const push = (p: Page) => setStack((s) => [...s, p]);
+  const pop = () => setStack((s) => (s.length > 1 ? s.slice(0, -1) : s));
+  const [cur, setCur] = useState<Look>(look);
+  const setLook = (p: Partial<Look>) => { const n = { ...cur, ...p }; setCur(n); onLookChange?.(n); };
   const st = useLoad(() => api.get('/api/settings'));
   const acc = useLoad(() => api.get('/api/accounts'));
   const [saveErr, setSaveErr] = useState<any>(null);
@@ -37,79 +53,129 @@ function Settings({ onClose, style = 'sade', onStyleChange, onSettingsChange, in
     try { const s = await api.patch('/api/settings', p); setSaveErr(null); st.reload(); onSettingsChange?.(s); return true; }
     catch (e) { setSaveErr(e); st.reload(); return false; }
   };
-  const root = () => setPage('root');
-  if (st.error) return <Screen title={t('settings')} onBack={onClose} backLabel={t('back')}><Note kind="bad">{errText(t, st.error)}</Note></Screen>;
-  if (!settings || !acc.data) return <Screen title={t('settings')} onBack={onClose} backLabel={t('back')}><Loading /></Screen>;
+  const back = () => { acc.reload(); pop(); };
+  const wrap = (node: React.ReactNode) => renderStack ? renderStack([{ id: 'set-0-root', node }], () => {}) : node;
+  if (st.error) return wrap(<Screen title={t('settings')} large onBack={onClose} backLabel={t('back')}><Note kind="bad">{errText(t, st.error)}</Note></Screen>);
+  if (!settings || !acc.data) return wrap(<Screen title={t('settings')} large onBack={onClose} backLabel={t('back')}><Loading /></Screen>);
   const accounts: any[] = acc.data.accounts;
-  const [kind, id] = page.split(':');
+  const sub = (title: string, children: React.ReactNode, backLabel = t('settings')) => <Screen title={title} onBack={pop} backLabel={backLabel}>{saveErr ? <Note kind="bad">{errText(t, saveErr)}</Note> : null}{children}</Screen>;
 
-  if (kind === 'wizard') return <WizardScreen api={api} theme={theme} t={t} lang={lang} phone={phone} onClose={() => { acc.reload(); setPage('accounts'); }} onAdded={acc.reload} />;
-  if (kind === 'account' || kind === 'reauth') {
-    const a = accounts.find((x) => String(x.id) === id);
-    if (!a) { setTimeout(() => setPage('accounts')); return null; }
-    return kind === 'reauth'
-      ? <Screen title={`${t('oauth.reauth')}: ${a.email}`} onBack={() => setPage(`account:${a.id}`)} backLabel={t('back')}>
-          {a.provider === 'gmail' && phone?.googleSignIn
-            ? <GooglePhone signIn={phone.googleSignIn} accountId={a.id} onDone={() => { acc.reload(); setPage(`account:${a.id}`); }} />
-            : <OAuthFlow kind={a.provider === 'gmail' ? 'google' : 'microsoft'} payload={{ account_id: a.id }} onBack={() => setPage(`account:${a.id}`)} onDone={() => { acc.reload(); setPage(`account:${a.id}`); }} />}
-        </Screen>
-      : <AccountPage a={a} back={() => { acc.reload(); setPage('accounts'); }} reauth={() => setPage(`reauth:${a.id}`)} refresh={acc.reload} />;
-  }
-  if (page === 'rules') return <RulesPane back={root} aiRules={!!(settings.ai_provider && settings.ai_features?.rules)} />;
-  if (page === 'ai') return <AiPane back={root} settings={settings} save={save} phone={phone} />;
-  if (page === 'pair' && phone?.pair) return <PairPane back={() => setPage('notify')} kit={phone.pair} name={phone.name} />;
-  if (page === 'templates') return <TemplatesPane back={root} />;
-  if (page === 'blocked') return <BlockedPane back={root} settings={settings} save={save} />;
-
-  const sub = (title: string, children: React.ReactNode) => <Screen title={title} onBack={root} backLabel={t('settings')}>{saveErr ? <Note kind="bad">{errText(t, saveErr)}</Note> : null}{children}</Screen>;
-
-  if (page === 'accounts') return sub(t('set.accounts'), (
-    <>
+  const pageNode = (page: Page): React.ReactNode => {
+    const [kind, id] = page.split(':');
+    if (kind === 'wizard') return <WizardScreen api={api} theme={theme} t={t} lang={lang} phone={phone} onClose={back} onAdded={acc.reload} />;
+    if (kind === 'account' || kind === 'reauth') {
+      const a = accounts.find((x) => String(x.id) === id);
+      if (!a) { setTimeout(pop); return null; }
+      return kind === 'reauth'
+        ? <Screen title={`${t('oauth.reauth')}: ${a.email}`} onBack={pop} backLabel={t('back')}>
+            {a.provider === 'gmail' && phone?.googleSignIn
+              ? <GooglePhone signIn={phone.googleSignIn} accountId={a.id} onDone={back} />
+              : <OAuthFlow kind={a.provider === 'gmail' ? 'google' : 'microsoft'} payload={{ account_id: a.id }} onBack={pop} onDone={back} />}
+          </Screen>
+        : <AccountPage a={a} back={back} reauth={() => push(`reauth:${a.id}`)} refresh={acc.reload} />;
+    }
+    if (page === 'rules') return <RulesPane back={pop} aiRules={!!(settings.ai_provider && settings.ai_enabled !== false && settings.ai_features?.rules)} />;
+    if (page === 'storage') return <StoragePane back={pop} settings={settings} save={save} />;
+    if (page === 'school') return <SchoolPane back={pop} settings={settings} save={save} />;
+    if (page === 'ai') return <AiPane back={pop} settings={settings} save={save} phone={phone} />;
+    if (page === 'pair') return phone?.pair ? <PairPane back={pop} kit={phone.pair} name={phone.name} /> : null;
+    if (page === 'templates') return <TemplatesPane back={pop} />;
+    if (page === 'blocked') return <BlockedPane back={pop} settings={settings} save={save} />;
+    if (page === 'look') return sub(t('set.look'), (
+      <>
+        <Section title={t('set.preview')}><LookPreview look={cur} /></Section>
+        {/* Seçim listesi (iOS Ayarlar düzeni): tek dokunuş, işaret seçilende. */}
+        <Section title={t('set.theme')}>
+          {([['auto', t('set.auto')], ['light', t('set.light')], ['dark', t('set.dark')]] as const).map(([v, l]) => <Row key={v} label={l} selected={(settings.theme || 'auto') === v} onPress={() => save({ theme: v })} />)}
+        </Section>
+        <Section title={t('set.style')} hint={t('set.style.dev')}>
+          {STYLES.map((k) => <Row key={k} label={t(`style.${k}`)} sub={t(`style.${k}.h`)} selected={cur.style === k} left={<Swatch name={k} accent={cur.accent} />} onPress={() => setLook({ style: k })} />)}
+        </Section>
+        <Section title={t('set.accent')} hint={t('set.accent.h')}><AccentGrid look={cur} onChange={(accent) => setLook({ accent })} /></Section>
+        <Section title={t('set.density')}>
+          {DENSITIES.map((k) => <Row key={k} label={t(`density.${k}`)} sub={t(`density.${k}.h`)} selected={cur.density === k} onPress={() => setLook({ density: k })} />)}
+        </Section>
+        {/* Simge seçenekleri ayrı işte (yerel modül gerekir); şimdilik yalnız mevcut simge. */}
+        <Section hint={t('set.appicon.h')}><Row icon={['kumru', 'blue']} label={t('set.appicon')} value={t('set.appicon.v')} /></Section>
+        <Section title={t('set.avatars')} hint={t('set.avatars.h')}>
+          <Toggle label={t('set.avatar_contacts')} value={settings.avatar_contacts !== false} onChange={(v) => save({ avatar_contacts: v })} />
+          <Toggle label={t('set.avatar_logos')} value={settings.avatar_logos !== false} onChange={(v) => save({ avatar_logos: v })} />
+        </Section>
+        <Section hint={t('set.images_auto.h')}>
+          <Toggle label={t('set.images_auto')} value={!!settings.images_auto} onChange={(v) => save({ images_auto: v })} />
+        </Section>
+        {/* Şirket logosu gönderenin sitesine istek atar: bir kez söylenir, "Anladım" ile avatar_logos_notice yazılır (API.md). */}
+        {settings.avatar_logos !== false && !settings.avatar_logos_notice ? (
+          <Section><Note>{t('set.avatar_logos.notice')}</Note><Btn label={t('set.avatar_logos.ok')} onPress={() => save({ avatar_logos_notice: true })} /></Section>
+        ) : null}
+      </>));
+    if (page === 'notify') return sub(t('set.notify'), (
+      <>
+        <Section hint={t('set.notify.h')}><Toggle label={t('set.notify')} value={!!settings.notify} onChange={(v) => save({ notify: v })} /></Section>
+        <Section title={t('set.undo')} hint={t('set.undo.h')}>
+          {[0, 5, 10, 20, 30, 60].map((n) => <Row key={n} label={n ? t('set.seconds', { n }) : t('set.off')} selected={settings.undo_send_seconds === n} onPress={() => save({ undo_send_seconds: n })} />)}
+        </Section>
+      </>));
+    if (page === 'lang') return sub(t('set.language'), (
       <Section>
-        {accounts.map((a) => { const s = accStatus(t, a); return <Row key={a.id} label={a.email} sub={`${s.text}${a.name ? ` · ${a.name}` : ''}`} chevron onPress={() => setPage(`account:${a.id}`)} right={<Dot level={s.level} />} />; })}
-      </Section>
-      <Btn kind="primary" label={t('acc.add')} onPress={() => setPage('wizard')} />
-    </>));
-  if (page === 'look') return sub(t('set.look'), (
-    <>
-      <Section title={t('set.theme')}>
-        <View style={{ padding: 12 }}><Seg label={t('set.theme')} value={settings.theme} options={[['auto', t('set.auto')], ['light', t('set.light')], ['dark', t('set.dark')]]} onChange={(v) => save({ theme: v })} /></View>
-      </Section>
-      <Section title={t('set.style')} hint={t('set.style.h')}>
-        {(['sade', 'canli', 'keskin'] as StyleName[]).map((k) => <Row key={k} label={t(`style.${k}`)} sub={t(`style.${k}.h`)} selected={curStyle === k} right={<Swatch name={k} />} onPress={() => { setCurStyle(k); onStyleChange?.(k); }} />)}
-      </Section>
-      <Section title={t('set.avatars')} hint={t('set.avatars.h')}>
-        <Toggle label={t('set.avatar_contacts')} value={settings.avatar_contacts !== false} onChange={(v) => save({ avatar_contacts: v })} />
-        <Toggle label={t('set.avatar_logos')} value={settings.avatar_logos !== false} onChange={(v) => save({ avatar_logos: v })} />
-      </Section>
-      {/* Şirket logosu gönderenin sitesine istek atar: bir kez söylenir, "Anladım" ile avatar_logos_notice yazılır (API.md). */}
-      {settings.avatar_logos !== false && !settings.avatar_logos_notice ? (
-        <Section><Note>{t('set.avatar_logos.notice')}</Note><Btn label={t('set.avatar_logos.ok')} onPress={() => save({ avatar_logos_notice: true })} /></Section>
-      ) : null}
-    </>));
-  if (page === 'notify') return sub(t('set.notify'), (
-    <>
-      <Section hint={t('set.notify.h')}><Toggle label={t('set.notify')} value={!!settings.notify} onChange={(v) => save({ notify: v })} /></Section>
-      {phone?.pair ? <Section hint={t('pair.row.h')}><Row label={t('pair.t')} sub={phone.pair.load() ? t('pair.on') : undefined} chevron onPress={() => setPage('pair')} /></Section> : null}
-      <Section title={t('set.undo')} hint={t('set.undo.h')}>
-        {[0, 5, 10, 20, 30, 60].map((n) => <Row key={n} label={n ? t('set.seconds', { n }) : t('set.off')} selected={settings.undo_send_seconds === n} onPress={() => save({ undo_send_seconds: n })} />)}
-      </Section>
-    </>));
-  if (page === 'lang') return sub(t('set.language'), (
-    <View style={{ padding: 0 }}><Seg label={t('set.language')} value={settings.language} options={[['auto', t('set.auto')], ['tr', 'Türkçe'], ['en', 'English']]} onChange={(v) => save({ language: v })} /></View>));
+        {([['auto', t('set.auto')], ['tr', 'Türkçe'], ['en', 'English']] as const).map(([v, l]) => <Row key={v} label={l} selected={(settings.language || 'auto') === v} onPress={() => save({ language: v })} />)}
+      </Section>));
+    if (page === 'keys') return sub(t('help.title'), (
+      <Section hint={t('help.h')}>
+        {SHORTCUTS.map(([k, label]) => <Row key={k} label={t(label)} right={<Kbd k={k} />} />)}
+      </Section>));
+    if (page === 'advanced') return sub(t('set.advanced'), (
+      <>
+        <Section hint={t('set.rules.h')}>
+          <Row icon={['rule', 'purple']} label={t('set.rules')} chevron onPress={() => push('rules')} />
+          <Row icon={['block', 'gray']} label={t('set.blocked')} chevron onPress={() => push('blocked')} />
+        </Section>
+        <Section hint={t('sch.h')}>
+          <Row icon={['tag', 'orange']} label={t('sch.title')} value={settings.school_domains?.length ? String(settings.school_domains.length) : undefined} chevron onPress={() => push('school')} />
+        </Section>
+        <Section><Row icon={['download', 'blue']} label={t('st.title')} chevron onPress={() => push('storage')} /></Section>
+        {phone?.pair ? <Section hint={t('pair.row.h')}><Row icon={['all', 'teal']} label={t('pair.t')} value={phone.pair.load() ? t('pair.on') : undefined} chevron onPress={() => push('pair')} /></Section> : null}
+      </>));
 
-  const rows: [string, string, string?][] = [
-    ['accounts', t('set.accounts'), String(accounts.length)], ['look', t('set.look')], ['notify', t('set.notify')], ['templates', t('set.templates')],
-    ['rules', t('set.rules')], ['blocked', t('set.blocked')], ['ai', t('set.ai'), settings.ai_provider ? undefined : t('ai.off')], ['lang', t('set.language')],
-  ];
-  return (
-    <Screen title={t('settings')} onBack={onClose} backLabel={t('back')}>
-      <Section>{rows.map(([k, l, r]) => <Row key={k} label={l} chevron onPress={() => setPage(k)} right={r ? <P dim>{r}</P> : undefined} />)}</Section>
-      {extra}
-    </Screen>
-  );
+    // Kök: hesaplar (resimli), yapay zekâ, genel ayarlar, bu telefon, gelişmiş. Her satır bir alt sayfa (yığına itilir).
+    const ai = settings.ai_enabled === false ? t('ai.off') : settings.ai_provider ? PROVIDER[settings.ai_provider] || settings.ai_provider : t('ai.off');
+    return (
+      <Screen title={t('settings')} large onBack={onClose} backLabel={t('back')}>
+        <Section title={t('set.accounts')}>
+          {/* Eşitleme durumu: güncelse "Son eşitleme: 2 dk önce", hatadaysa neden + Yeniden dene (POST /api/accounts/:id/sync). */}
+          {accounts.map((a) => { const s = accStatus(t, a), bad = s.level === 'bad' || s.level === 'warn'; return (
+            <Row key={a.id} left={<View><Avatar who={{ name: a.name || '', email: a.email }} size={36} /><View style={{ position: 'absolute', right: -2, bottom: -2 }}><Dot level={s.level} /></View></View>}
+              label={a.name || a.email} sub={`${a.name ? `${a.email} · ` : ''}${providerName(a.provider)} · ${s.state === 'connected' && s.last ? t('sync.line', { when: ago(s.last) }) : s.text}`}
+              right={bad ? <Btn small label={t('retry')} onPress={() => { api.post(`/api/accounts/${a.id}/sync`, {}).catch(() => {}).then(() => acc.reload()); }} /> : undefined}
+              chevron onPress={() => push(`account:${a.id}`)} />); })}
+          <Row icon={['plus', 'blue']} label={t('acc.add')} chevron onPress={() => push('wizard')} />
+        </Section>
+        <Section hint={t('set.ai.h')}>
+          <Row icon={['sparkles', 'indigo']} label={t('set.ai')} value={ai} chevron onPress={() => push('ai')} />
+        </Section>
+        <Section>
+          <Row icon={['sun', 'blue']} label={t('set.look')} chevron onPress={() => push('look')} />
+          <Row icon={['bell', 'red']} label={t('set.notify')} chevron onPress={() => push('notify')} />
+          <Row icon={['draft', 'orange']} label={t('set.templates')} chevron onPress={() => push('templates')} />
+          <Row icon={['globe', 'blue']} label={t('set.language')} value={settings.language === 'tr' ? 'Türkçe' : settings.language === 'en' ? 'English' : t('set.auto')} chevron onPress={() => push('lang')} />
+          {keys ? <Row icon={['keyboard', 'gray']} label={t('help.title')} chevron onPress={() => push('keys')} /> : null}
+        </Section>
+        {extra}
+        <Section hint={t('set.advanced.h')}>
+          <Row icon={['settings', 'gray']} label={t('set.advanced')} chevron onPress={() => push('advanced')} />
+        </Section>
+      </Screen>
+    );
+  };
 
+  if (!renderStack) return pageNode(stack[stack.length - 1]);
+  // Sistem geri / kenardan kaydırma: o ekran ve üstündekiler kapanır.
+  return renderStack(stack.map((p, i) => ({ id: `set-${i}-${p}`, own: p === 'wizard', node: pageNode(p) })),
+    (id) => { const i = stack.findIndex((p, j) => `set-${j}-${p}` === id); if (i > 0) { acc.reload(); setStack(stack.slice(0, i)); } });
 }
+
+// Sağlayıcı kimliği -> kısa görünen ad (src/providers.js kimlikleri; bilinmeyen kimlik olduğu gibi).
+const providerName = (p?: string) => ({ gmail: 'Gmail', outlook: 'Outlook.com', icloud: 'iCloud', fastmail: 'Fastmail', yahoo: 'Yahoo', other: 'IMAP' } as Record<string, string>)[p || ''] || p || '';
 
 export function accStatus(t: (k: string) => string, a: any) {
   const st = a?.status || {}, state = st.state || 'connected', code = st.error?.code;
@@ -118,15 +184,80 @@ export function accStatus(t: (k: string) => string, a: any) {
   const level = state === 'connected' ? 'ok' : state === 'syncing' || state === 'connecting' ? 'sync' : state === 'offline' ? 'warn' : 'bad';
   return { state, level, reauth, text: reauth ? t('acc.st.reauth') : tOr(t, `acc.st.${state}`, state), fix: reauth ? t('acc.fix.reauth') : fixKey ? t(`acc.fix.${fixKey}`) : '', last: st.last_sync as number | null };
 }
+function Kbd({ k }: { k: string }) {
+  const { theme: th } = useK();
+  return <Text style={{ color: th.colors.text2, fontSize: 15, fontWeight: '600', fontFamily: 'monospace', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, backgroundColor: th.colors.surface2, overflow: 'hidden' }}>{k}</Text>;
+}
 function Dot({ level }: { level: string }) {
   const { theme: th } = useK();
   const c = level === 'ok' ? th.colors.okFill : level === 'sync' ? th.colors.text3 : level === 'warn' ? th.colors.warn : th.colors.danger;
   return <View accessibilityElementsHidden style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: c }} />;
 }
-function Swatch({ name }: { name: StyleName }) {
+function Swatch({ name, accent }: { name: StyleName; accent: AccentName }) {
   const { theme: th } = useK();
-  const c = makeTheme(th.mode, name).colors;
+  const c = makeTheme(th.mode, name, accent).colors;
   return <View accessibilityElementsHidden style={{ flexDirection: 'row', gap: 4 }}>{[c.accentFill, c.bg, c.text].map((x, i) => <View key={i} style={{ width: 16, height: 16, borderRadius: name === 'keskin' ? 3 : 8, backgroundColor: x, borderWidth: 0.5, borderColor: th.colors.lineStrong }} />)}</View>;
+}
+
+// Görünüm önizlemesi: seçili stil + vurgu + yoğunlukla küçük bir gelen kutusu (MailList satırının sade bir kopyası).
+const lookColors = (mode: 'light' | 'dark', l: Look) => { const c = makeTheme(mode, l.style, l.accent).colors; return l.style === 'sade' ? { ...c, ...sysColors() } : c; };
+function LookPreview({ look }: { look: Look }) {
+  const { theme: th, t } = useK();
+  const c = lookColors(th.mode, look), sh = rowShape(look);
+  const rows = [
+    { name: t('look.demo.n1'), email: 'deniz@example.com', s: t('look.demo.s1'), p: t('look.demo.p1'), time: '09:41', unread: true },
+    { name: t('look.demo.n2'), email: 'takip@kargo.example.org', s: t('look.demo.s2'), p: t('look.demo.p2'), time: t('look.demo.t2'), unread: false },
+  ];
+  return (
+    <UiTheme.Provider value={{ c, dark: th.mode === 'dark', look }}>
+      <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ paddingTop: 12 }}>
+        <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingBottom: 8 }}>
+          {['important', 'other'].map((k, i) => (
+            <View key={k} style={{ minHeight: 32, justifyContent: 'center', paddingHorizontal: 14, borderRadius: sh.chip, backgroundColor: i ? c.surface2 : c.accentFill }}>
+              <Text style={{ fontSize: 14, fontWeight: '600', color: i ? c.text : c.onAccent }}>{t(`cat.${k}`)}</Text>
+            </View>))}
+        </View>
+        {rows.map((r, i) => (
+          <View key={i}>
+            {i ? <View style={{ height: 0.5, backgroundColor: c.line, marginLeft: sh.avatar + 36 }} /> : null}
+            <View style={{ flexDirection: 'row', gap: 8, paddingVertical: sh.padV, paddingLeft: 4, paddingRight: 16 }}>
+              <View style={{ width: 16, alignItems: 'center', paddingTop: 15 }}>{r.unread ? <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: c.accentFill }} /> : null}</View>
+              <Avatar who={{ name: r.name, email: r.email }} size={sh.avatar} />
+              <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Text numberOfLines={1} style={{ flex: 1, fontSize: 17, lineHeight: 22, fontWeight: r.unread ? '700' : '500', color: c.text }}>{r.name}</Text>
+                  <Text style={{ fontSize: 15, color: r.unread ? c.accent : c.text3, fontWeight: r.unread ? '600' : '400' }}>{r.time}</Text>
+                </View>
+                <Text numberOfLines={1} style={{ fontSize: 15, lineHeight: 20, fontWeight: r.unread ? '600' : '400', color: c.text }}>{r.s}</Text>
+                <Text numberOfLines={sh.lines} style={{ fontSize: 15, lineHeight: 20, color: c.text3 }}>{r.p}</Text>
+              </View>
+            </View>
+          </View>))}
+      </View>
+    </UiTheme.Provider>
+  );
+}
+// Vurgu rengi: 4x2 ızgara, her renk adıyla (yalnız renkle seçim yapılmasın); seçilende halka + işaret.
+function AccentGrid({ look, onChange }: { look: Look; onChange: (a: AccentName) => void }) {
+  const { theme: th, t } = useK();
+  return (
+    <View accessibilityRole="radiogroup" accessibilityLabel={t('set.accent')} style={{ flexDirection: 'row', flexWrap: 'wrap', paddingVertical: 8 }}>
+      {ACCENT_NAMES.map((a) => {
+        const c = makeTheme(th.mode, look.style, a).colors, on = look.accent === a;
+        return (
+          <Pressable key={a} accessibilityRole="radio" accessibilityLabel={t(`accent.${a}`)} aria-checked={on} onPress={() => onChange(a)}
+            style={({ pressed }) => ({ width: '25%', minHeight: 72, alignItems: 'center', justifyContent: 'center', gap: 4, opacity: pressed ? 0.6 : 1 })}>
+            <View style={{ width: 40, height: 40, borderRadius: 20, borderWidth: 2, borderColor: on ? c.accentFill : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
+              {/* "Stile göre" içi boş halka: Sade'de Mavi ile aynı renk, ikisi karışmasın. */}
+              <View style={{ width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center', ...(a === 'auto' ? { borderWidth: 3, borderColor: c.accentFill } : { backgroundColor: c.accentFill }) }}>
+                {on ? <Icon name="check" size={16} color={a === 'auto' ? c.accent : c.onAccent} /> : null}
+              </View>
+            </View>
+            <Text numberOfLines={1} style={{ fontSize: 13, color: on ? th.colors.text : th.colors.text3, fontWeight: on ? '600' : '400' }}>{t(`accent.${a}`)}</Text>
+          </Pressable>);
+      })}
+    </View>
+  );
 }
 
 function AccountPage({ a, back, reauth, refresh }: { a: any; back: () => void; reauth: () => void; refresh: () => void }) {
@@ -216,7 +347,7 @@ function TemplatesPane({ back }: { back: () => void }) {
     const tp = edit === 'new' ? null : edit;
     return (
       <View style={{ flex: 1 }}>
-        <Screen title={t(tp ? 'tpl.edit' : 'tpl.new')} onBack={() => setEdit(null)} backLabel={t('set.templates')}>
+        <Screen sub title={t(tp ? 'tpl.edit' : 'tpl.new')} onBack={() => setEdit(null)} backLabel={t('set.templates')}>
           <Field label={t('tpl.name')} value={name} onChange={setName} />
           <Field label={t('tpl.subject')} hint={t('tpl.subject.h')} value={subject} onChange={setSubject} />
           <Field label={t('tpl.text')} value={text} onChange={setText} multiline />

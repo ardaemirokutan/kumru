@@ -72,7 +72,7 @@ const htmls = [hostile, ...new Set(tables.messages.map((m) => m.html).filter(Boo
 ];
 const cid = (c) => (c === 'logo@x' ? 'data:image/png;base64,AAAA' : null);
 const proxy = (u) => `http://127.0.0.1:7878/img?u=${encodeURIComponent(u)}`;
-const queries = ['from:"Ali Veli" has:attachment is:unread fatura "son ödeme" in:inbox x\' OR 1=1 --', '', 'to:deniz subject:Rapor category:invoice is:starred is:read has:ek in:yok bilinmeyen:deger', 'is:okunmamış is:yıldızlı "tırnak içi" a"b', 'from:ELIF kahvaltı'];
+const queries = ['from:"Ali Veli" has:attachment is:unread fatura "son ödeme" in:inbox x\' OR 1=1 --', '', 'to:deniz subject:Rapor category:invoice is:starred is:read has:ek in:yok bilinmeyen:deger', 'is:okunmamış is:yıldızlı "tırnak içi" a"b', 'from:ELIF kahvaltı', 'from:İREM to:ÇAĞLA subject:"Işık Deneyi" in:"Okul/Duyurular" in:İNBOX "Son Ödeme" ılık after:2026-1-5 IS:UNREAD'];
 const otp = [
   ['Doğrulama kodunuz', 'Merhaba, doğrulama kodunuz: 482913. Kimseyle paylaşmayın.'], ['', 'Your verification code is 771 204'], ['', '123456 is your Example verification code'],
   ['482913 doğrulama kodunuz', ''], ['', 'G-482913 is your Google verification code.'], ['', 'Giriş kodu 9912 (10 dakika geçerli)'], ['', 'Tek kullanımlık şifreniz 55667788, 3 dakika geçerlidir.'],
@@ -124,6 +124,13 @@ const mock = [
   { task: 'rule', input: { text: 'Sepetim postaları faturaya gitsin', senders: [{ name: 'Elif', email: 'e@example.net' }, { name: 'Sepetim', email: 'fatura@sepetim.example.com' }] } },
   { task: 'rule', input: { text: '"haftalık" geçenler bülten olsun', senders: [] } },
   { task: 'today', input: { candidates: [{ n: 1, waiting: true, from_name: 'A', from_email: 'a@example.net', text: 'Cuma gününe kadar döner misin?', subject: 's' }, { n: 2, waiting: false, from_name: '', from_email: 'b@example.net', text: 'Son tarih 15.12 unutma', subject: 's2' }, { n: 3, waiting: false, from_name: 'C', from_email: 'c@example.net', text: '', subject: 'yalnız konu' }] } },
+  ...[null, 'tr', 'en', 'de'].map((language) => ({ task: 'today', input: { language, candidates: [
+    { n: 1, waiting: true, from_name: 'Selin Aydın', from_email: 's@example.net', text: 'Yarın öğlene kadar onayını verebilir misin?', subject: 'Re: Re: Q4 raporu taslağı' },
+    { n: 2, waiting: true, from_name: '', from_email: 'can@example.net', text: 'Kaporayı sen gönderebilir misin? cumaya kadar', subject: 'Fwd: Gezi?' },
+    { n: 3, waiting: true, from_name: 'Alex Morgan', from_email: 'a@example.org', text: 'Hi, are you free tomorrow?', subject: 'Call' },
+    { n: 4, waiting: true, from_name: 'Selin Aydın', from_email: 's@example.net', text: 'Tamam.', subject: '' },
+    { n: 5, waiting: false, from_name: 'Banka', from_email: 'b@example.com', text: 'Hesabınızda olağan dışı hareket var.', subject: 'Güvenlik' },
+    { n: 6, waiting: false, from_name: 'Liste', from_email: 'l@example.com', text: 'Yeni dönem başladı.', subject: 'Duyuru!' }] } })),
   ...['shorten', 'formal', 'friendly', 'fix', 'translate'].flatMap((mode) => [{ task: 'rewrite', input: { text: 'merhaba  dünya .  nasılsın ? iyi misin', mode, language: 'en' } }, { task: 'rewrite', input: { text: 'hello  world . how are you ? ıssız', mode, language: 'tr' } }]),
   { task: 'translate', input: { subject: 'Konu', text: 'Metin', language: 'en' } },
 ];
@@ -134,7 +141,7 @@ const tryCall = (fn) => { try { return { ok: fn() }; } catch (e) { return { err:
 const mr = maskReversible('Kod: 482913, tel 0555 010 20 30, IBAN TR12 0006 4000 0011 2345 6789 01');
 const vectors = {
   html: htmls.map((h) => ({ in: h, analyze: html.analyzeHtml(h), blocked: html.renderHtml(h, { cid }), shown: html.renderHtml(h, { cid, proxy, imgSrc: 'http://127.0.0.1:7878/img' }), text: html.htmlToText(h) })),
-  query: queries.map((q) => ({ in: q, out: (({ fts, where, params }) => ({ fts, where, params }))(parseQuery(q)) })),
+  query: queries.map((q) => ({ in: q, out: parseQuery(q) })), // tarihli süzgeç saat dilimine, göreli gün ana bağlı: vektörde yok (her motorun kendi testinde)
   question: ['Kapadokya gezisi için kapora ne kadar?', 'What did Alex say about the contract?', 've ile bir', '', 'IŞIK ışık İstanbul'].map((q) => ({ in: q, out: questionToFts(q) })),
   page: [[undefined, 50, 200], ['5', 50, 200], ['0', 50, 200], ['-3', 50, 200], ['2.9', 50, 200], ['999', 50, 200], ['abc', 8, 20], [null, 8, 20], ['', 8, 20]].map(([v, d, m]) => ({ in: [v ?? null, d, m], out: pageSize(v, d, m) })),
   otp: otp.map(([s, t]) => ({ in: [s, t], out: detectCode(s, t) })),
@@ -159,6 +166,14 @@ const vectors = {
     { m: { from_email: 'kisi@example.net', subject: 'Belge', text: 'x', headers: { precedence: ' Bulk ' }, to: [], attachments: [{ filename: 'Invoice-1.pdf' }] } },
     { m: { from_email: 'ci@x.example', subject: 'Durum', text: 'ödeme alındı', headers: { 'auto-submitted': 'auto-generated' }, to: [], attachments: [] } },
     { m: { from_email: 'deniz@example.com', subject: 'Not', text: 'soru?', headers: {}, to: [{ email: 'deniz@example.com' }], attachments: [] } },
+    { m: { from_email: 'kampanya@magaza.example.com', subject: 'Kış', text: 'İndirim https://magaza.example.com/k?utm=1', headers: {}, to: [{ email: 'deniz@example.com' }], attachments: [] } },
+    { m: { from_email: 'bilgi@banka.example.com', subject: 'Giriş kodunuz', text: 'Kodunuz 482913. Siz değil misiniz?', headers: {}, to: [{ email: 'deniz@example.com' }], attachments: [] } },
+    { m: { from_email: 'ayse@example.net', subject: 'Albüm', text: 'Burada: https://foto.example.com/a?id=7', headers: {}, to: [{ email: 'deniz@example.com' }], attachments: [] } },
+    { m: { from_email: 'elif@example.net', subject: 'Davet: Toplantı', text: 'Gelir misin?', headers: {}, to: [{ email: 'deniz@example.com' }], attachments: [] } },
+    { m: { from_email: 'elif@example.net', subject: 'Plan', text: 'Gelir misin?', headers: {}, to: [{ email: 'deniz@example.com' }], attachments: [{ filename: 'invite.ICS' }] } },
+    { m: { from_email: 'elif@example.net', subject: 'Plan', text: 'Ne dersin?', headers: {}, to: [{ email: 'can@example.net' }], attachments: [] } },
+    { m: { from_email: 'elif@example.net', subject: 'Rapor', text: 'Raporu LÜTFEN cumaya kadar gönder.', headers: {}, to: [{ email: 'deniz@example.com' }], attachments: [] } },
+    { m: { from_email: 'alex@example.net', subject: 'Renewal', text: 'Could you sign it.\nOn Mon Alex wrote:\n> ok?', headers: {}, to: [{ email: 'deniz@example.com' }], attachments: [] } },
   ].map((c) => ({ in: c.m, out: classify({ ...c.m, headers: new Map(Object.entries(c.m.headers)) }, { myEmails: new Set(['deniz@example.com']), isContact: (e) => e === 'elif@example.net' }) })),
   mock: mock.map((r) => ({ in: r, out: mockComplete(r) })),
   kind: names.map(([f, m]) => ({ in: [f, m], out: kindOf(f, m) })),

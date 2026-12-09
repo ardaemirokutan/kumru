@@ -3,13 +3,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { Section, Toggle, Note, type PhoneKit } from '@kumru/ui-ayarlar';
-import { t, errText } from '../i18n';
+import { t, errText, lang } from '../i18n';
 import { useTheme, hair } from '../theme';
 import { fmtShort, fmtFull, nameOf, people } from '../format';
 import { Blur, Press } from '../motion';
 import { nativeChrome } from '../nav';
 import { Avatar, Icon } from '../ui';
 import type { KumruClient, Message, Thread } from '../api';
+import { AiError, cached, forget, HOUR } from './Ai';
 
 
 /** Telefon kabuğunun verdiği cihaz yetenekleri (app/mobile). Yoksa ilgili ayarlar gizlenir. */
@@ -40,6 +41,11 @@ export function lockStep(s: string, st: { on: boolean; busy: boolean; locked: bo
   return keep;
 }
 
+/** Cihaz tercihi (güvenli depodaki JSON). Yok = kilitsiz; okuma hatası/bozuk JSON = kilitli (hata içeriği açığa çıkarmaz, kimlik doğrulanınca kalkar). */
+export function readPrefs(get: () => string | null | undefined): { prefs: { lock: boolean; badge: boolean }; failed: boolean } {
+  try { return { prefs: { lock: false, badge: false, ...JSON.parse(get() || '{}') }, failed: false }; } catch { return { prefs: { lock: true, badge: false }, failed: true }; }
+}
+
 /** Kilit perdesi: içeriği tümüyle örter (uygulama değiştiricideki görüntü de dahil). */
 export function LockCover({ onUnlock }: { onUnlock: () => void }) {
   const { c } = useTheme();
@@ -57,7 +63,7 @@ export function LockCover({ onUnlock }: { onUnlock: () => void }) {
 export type Tab = 'inbox' | 'search' | 'today' | 'settings';
 export function TabBar({ tab, onTab, today, badge }: { tab: Tab; onTab: (t: Tab) => void; today: boolean; badge: number }) {
   const { c, dark } = useTheme();
-  const items: [Tab, string, string][] = [['inbox', 'inbox', t('box.inbox')], ['search', 'search', t('search')], ...(today ? [['today', 'today', t('m.today')] as [Tab, string, string]] : []), ['settings', 'settings', t('settings')]];
+  const items: [Tab, string, string][] = [['inbox', 'inbox', t('box.inbox')], ['search', 'search', t('search')], ...(today ? [['today', 'sparkles', t('m.today')] as [Tab, string, string]] : []), ['settings', 'settings', t('settings')]];
   return (
     <Blur dark={dark} fallback={c.barBg} style={{ flexDirection: 'row', borderTopWidth: hair, borderTopColor: c.line }}>
       {items.map(([k, ic, label]) => {
@@ -141,17 +147,30 @@ export function Peek({ client, th, mine }: { client: KumruClient; th: Thread; mi
   );
 }
 
-/** Konuşmanın altında mesajlaşma gibi yanıt kutusu. AI açıksa üç öneri: dokununca KUTUYA yazılır, gönderilmez. */
-export function QuickReply({ client, last, aiDraft, onSent, notify }: {
+/** Konuşmanın altında mesajlaşma gibi yanıt kutusu. AI açıksa üç öneri: dokununca KUTUYA yazılır, gönderilmez.
+ *  auto (yanıt bekleyen posta) ya da "Yanıt öner" (suggest) ile üç öneri önceden hazırlanır; dokununca hemen kutuya düşer. */
+const INTENTS = ['accept', 'decline', 'later'] as const;
+export function QuickReply({ client, last, aiDraft, onSent, notify, auto, suggest: want = 0, setup }: {
   client: KumruClient; last: Message; aiDraft: boolean; onSent: (id: number) => void; notify: (s: string) => void;
+  auto?: boolean; suggest?: number; setup?: () => void;
 }) {
   const { c, dark } = useTheme();
   const [text, setText] = useState('');
   const [busy, setBusy] = useState<null | 'send' | string>(null);
+  const [ready, setReady] = useState<Partial<Record<string, string>>>({});
+  const [err, setErr] = useState<(Error & { code?: string }) | null>(null);
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const draft = (k: string) => cached(`draft:${lang()}:${last.id}:${k}`, 24 * HOUR, () => client.aiDraft(last.id, k as 'accept'), client);
+  const failed = useRef(new Set<string>());   // yeniden denemede yalnız bunlar istenir (başarılılar ücretlendirilmişti)
+  const prepare = () => {
+    setErr(null);
+    for (const k of INTENTS) draft(k).then((r) => setReady((o) => ({ ...o, [k]: r.text.trim() })), (e) => { failed.current.add(k); setErr(e); });
+  };
+  useEffect(() => { if (aiDraft && (auto || want)) prepare(); }, [aiDraft, auto, want]);   // eslint-disable-line react-hooks/exhaustive-deps
   const suggest = async (intent: 'accept' | 'decline' | 'later') => {
-    setBusy(intent);
-    try { const r = await client.aiDraft(last.id, intent); setText(r.text.trim()); input.current?.focus(); } catch (e) { notify(errText(e as Error)); } finally { setBusy(null); }
+    if (ready[intent]) { setText(ready[intent]!); input.current?.focus(); return; }
+    setBusy(intent); setErr(null);
+    try { const r = await draft(intent); setText(r.text.trim()); input.current?.focus(); } catch (e) { setErr(e as Error); } finally { setBusy(null); }
   };
   const send = async () => {
     if (!text.trim() || busy) return;
@@ -166,15 +185,21 @@ export function QuickReply({ client, last, aiDraft, onSent, notify }: {
   };
   return (
     <Blur dark={dark} fallback={c.barBg} style={{ borderTopWidth: hair, borderTopColor: c.line, paddingHorizontal: 10, paddingTop: 8, paddingBottom: 8, gap: 8 }}>
-      {aiDraft && !text ? (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }} keyboardShouldPersistTaps="handled">
-          {(['accept', 'decline', 'later'] as const).map((k) => (
-            <Press key={k} accessibilityRole="button" accessibilityHint={t('ai.note')} onPress={() => suggest(k)} disabled={!!busy}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, minHeight: 32, borderRadius: 99, backgroundColor: c.accentSoft }}>
-              <Icon name="wand" size={15} color={c.accent} />
-              <Text style={{ fontSize: 14, fontWeight: '600', color: c.accent }}>{busy === k ? t('ai.drafting') : t(`ai.intent.${k}`)}</Text>
-            </Press>
-          ))}
+      {aiDraft && !text && err ? <AiError error={err} retry={() => { failed.current.forEach((k) => forget(`draft:${lang()}:${last.id}:${k}`, client)); failed.current.clear(); prepare(); }} setup={setup} /> : null}
+      {aiDraft && !text && !err ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, alignItems: 'center' }} keyboardShouldPersistTaps="handled">
+          <Icon name="sparkles" size={17} color={c.accent} />
+          {INTENTS.map((k) => {
+            // Hazırlanıyor: önceden yükleme sürerken soluk. Hazırsa İzRota PillButton gibi açık vurgu yıkaması: ekranın tek dolu
+            // düğmesi Özetle kalır, üç öneri onunla yarışmaz.
+            const loading = busy === k || ((auto || want > 0) && !ready[k]);
+            return (
+              <Press key={k} accessibilityRole="button" accessibilityHint={t('ai.note')} accessibilityState={{ busy: loading }} onPress={() => suggest(k)} disabled={!!busy}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, minHeight: 36, borderRadius: 99, backgroundColor: c.accentSoft, opacity: loading ? 0.5 : 1 }}>
+                <Text style={{ fontSize: 15, fontWeight: '600', color: c.accent }}>{busy === k ? t('ai.drafting') : t(`ai.intent.${k}`)}</Text>
+              </Press>
+            );
+          })}
         </ScrollView>
       ) : null}
       <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>

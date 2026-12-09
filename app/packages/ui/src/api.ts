@@ -2,9 +2,10 @@
 // Kimlik (API.md §2): açılış anahtarı (engine.token) bir kez POST /api/login ile oturum çerezine çevrilir.
 // Değiştirici isteklerde Origin başlığı motorun kendi kökeni olmalı; RN fetch bunu kendiliğinden eklemez, biz ekleriz.
 // Tarayıcıda (yalnız dev-web) Origin ve Cookie yasak başlıktır: tarayıcı kendisi koyar, set-cookie okunamaz, sorun değil.
+import { lang } from './i18n';
 
 export type Addr = { name: string; email: string };
-export type Category = 'important' | 'other' | 'newsletter' | 'notification' | 'invoice';
+export type Category = 'important' | 'other' | 'newsletter' | 'notification' | 'invoice' | 'school';
 export type Otp = { code: string; message_id: number; date: number } | null;
 export type Thread = {
   id: number; account_id: number; subject: string; snippet: string; participants: Addr[];
@@ -23,15 +24,21 @@ export type Message = {
 };
 export type Folder = { id: number; account_id: number; path: string; name: string; role: string | null; synced: boolean; total: number; unread: number };
 export type Counts = { inbox: Partial<Record<Category, number>>; screener?: number; snoozed?: number; starred?: number; outbox?: number; drafts?: number; unread?: number };
-export type Account = { id: number; email: string; name?: string; status?: { state?: string; error?: { code: string; message: string } | null; last_sync?: number | null } };
+export type Account = { id: number; email: string; name?: string; school_suggestion?: string | null; status?: { state?: string; error?: { code: string; message: string } | null; last_sync?: number | null } };
 export type Session = { authenticated: boolean; password_login: boolean; demo: boolean; version: string };
-export type Draft = { id: number; updated_at: number; account_id?: number; to?: (string | Addr)[]; cc?: (string | Addr)[]; bcc?: (string | Addr)[]; subject?: string; text?: string; reply_to_message_id?: number };
+export type Draft = { id: number; updated_at: number; account_id?: number; to?: (string | Addr)[]; cc?: (string | Addr)[]; bcc?: (string | Addr)[]; subject?: string; text?: string; reply_to_message_id?: number; attachments?: number[]; forward_attachment_ids?: number[]; remind_days?: number };
 export type ComposeBody = {
   account_id?: number; to: (string | Addr)[]; cc?: (string | Addr)[]; bcc?: (string | Addr)[];
-  subject: string; text: string; reply_to_message_id?: number; forward_attachment_ids?: number[]; attachments?: number[];
+  subject: string; text: string; reply_to_message_id?: number; forward_attachment_ids?: number[]; attachments?: number[]; remind_days?: number;
 };
 export type Prefill = ComposeBody & { signature?: string; forward_attachments?: { id: number; filename: string; size: number }[] };
-export type ListParams = { box?: string; folder_id?: number; account_id?: number; tab?: string; q?: string; limit?: number; cursor?: string | null };
+export type AiToday = { empty: boolean; summary?: string; items: { text: string; kind: 'waiting' | 'date' | 'important'; group?: 'reply' | 'important' | 'info'; thread_id: number; message_id?: number; subject?: string; from?: Addr; date?: number }[] };
+// sources (v0.6): maddenin postadaki birebir dayanağı; point 1'den sayar, offset postanın text alanında (UTF-16).
+export type AiSource = { point: number; message_id: number; quote: string; offset: number };
+export type AiSummary = { points: string[]; asked_of_you: string | null; truncated: boolean; sources?: AiSource[] };
+export type SearchFilter = { key: string; value: string };
+export type AiAnswer = { answer: string | null; no_results: boolean; sources: { message_id: number; thread_id: number; subject: string; from: Addr; date: number }[] };
+export type ListParams = { box?: string; folder_id?: number; account_id?: number; tab?: string; q?: string; limit?: number; cursor?: string | null; sort?: 'date' | 'relevance' };
 
 export class ApiError extends Error {
   status: number; code: string; body: Record<string, unknown>;
@@ -98,7 +105,9 @@ export class KumruClient {
   folders() { return this.request<{ folders: Folder[]; counts: Counts }>('GET', '/api/folders'); }
   accounts() { return this.request<{ accounts: Account[] }>('GET', '/api/accounts'); }
   threads(p: ListParams) { return this.request<{ threads: Thread[]; next_cursor: string | null }>('GET', `/api/threads?${qs(p)}`); }
-  thread(id: number, images = false) { return this.request<{ thread: Thread; messages: Message[] }>('GET', `/api/threads/${id}${images ? '?images=1' : ''}`); }
+  // Arama (API.md §6, v0.6): uygulanan süzgeçler (filters) ve vurgulanacak metin parçaları (terms) da döner.
+  search(p: ListParams) { return this.request<{ threads: Thread[]; next_cursor: string | null; filters?: SearchFilter[]; terms?: string[] }>('GET', `/api/search?${qs(p)}`); }
+  thread(id: number, images = false) { return this.request<{ thread: Thread; messages: Message[]; auto_summary?: boolean }>('GET', `/api/threads/${id}${images ? '?images=1' : ''}`); }
   act(action: string, ids: { thread_ids?: number[]; message_ids?: number[] }) {
     return this.request<{ ok: true; affected: number; undo_token: string }>('POST', '/api/actions', { action, ...ids });
   }
@@ -107,10 +116,17 @@ export class KumruClient {
   }
   snooze(threadIds: number[], until: number | null) { return this.request<{ ok: true; undo_token: string }>('POST', '/api/snooze', { thread_ids: threadIds, until }); }
   // Yalnız öneri: dönen metin kutuya yazılır, hiçbir şey gönderilmez (API.md §13).
-  aiDraft(messageId: number, intent: 'accept' | 'decline' | 'later') { return this.request<{ text: string }>('POST', '/api/ai/draft', { message_id: messageId, intent }); }
+  // AI çıktısı arayüz dilinde (posta İngilizce olsa bile): her istekte language gönderilir.
+  aiDraft(messageId: number, intent: 'accept' | 'decline' | 'later') { return this.request<{ text: string }>('POST', '/api/ai/draft', { message_id: messageId, intent, language: lang() }); }
+  // AI uçları (API.md §13). Hepsi yalnız okur/öneri döner; çıktı düz metin basılır, hiçbir şey kendiliğinden uygulanmaz.
+  aiToday() { return this.request<AiToday>('POST', '/api/ai/today', { tz: new Date().getTimezoneOffset(), language: lang() }); }
+  aiSummary(threadId: number) { return this.request<AiSummary>('POST', '/api/ai/summary', { thread_id: threadId, language: lang() }); }
+  aiTranslate(messageId: number) { return this.request<{ text: string; language: string; truncated: boolean }>('POST', '/api/ai/translate', { message_id: messageId, language: lang() }); }
+  aiAsk(question: string) { return this.request<AiAnswer>('POST', '/api/ai/ask', { question, language: lang() }); }
+  aiRewrite(text: string, mode: 'fix' | 'shorten' | 'formal' | 'friendly') { return this.request<{ text: string }>('POST', '/api/ai/rewrite', { text, mode }); }
   undo(token: string) { return this.request('POST', '/api/undo', { token }); }
   allowImages(email: string) { return this.request('POST', '/api/senders/images', { email, show_images: true }); }
-  settings() { return this.request<{ language?: string; theme?: string; undo_send_seconds?: number }>('GET', '/api/settings'); }
+  settings() { return this.request<{ language?: string; theme?: string; undo_send_seconds?: number; school_domains?: string[] }>('GET', '/api/settings'); }
   prefill(mode: 'reply' | 'reply_all' | 'forward', messageId: number) {
     return this.request<Prefill>('GET', `/api/compose/prefill?${qs({ mode, message_id: messageId, tz: new Date().getTimezoneOffset() })}`);
   }

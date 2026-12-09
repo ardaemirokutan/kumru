@@ -1,7 +1,11 @@
 // Ortak yapı taşları + bağlam. Yalnız react-native bileşenleri; WebView yok.
 import React, { createContext, useContext, useMemo } from 'react';
-import { ActivityIndicator, Linking, Pressable, ScrollView, Switch, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Linking, Pressable, RefreshControl, ScrollView, Switch, Text, TextInput, View } from 'react-native';
+import { Icon } from '@kumru/ui/src/ui';
+import { useNavHeader } from '@kumru/ui/src/nav';
+import { card } from '@kumru/ui/src/theme';
 import type { Theme } from './theme';
+import { tint, type Tint } from './tint';
 
 export interface Api {
   get(path: string): Promise<any>;
@@ -13,29 +17,35 @@ export type TFn = (key: string, vars?: Record<string, string | number>) => strin
 export interface ScreenProps {
   api: Api; theme: Theme; t: TFn; onClose?: () => void;
   lang?: 'tr' | 'en';   // yardım adımları ve sunucu metinleri için; verilmezse 'tr'
+  native?: boolean;     // ekranlar sistemin yığınında: başlık ve geri düğmesi sistemin üst çubuğunda (iOS)
 }
 
-interface Ctx { theme: Theme; t: TFn; api: Api; lang: 'tr' | 'en' }
+interface Ctx { theme: Theme; t: TFn; api: Api; lang: 'tr' | 'en'; native: boolean }
 const C = createContext<Ctx>(null as any);
 export const useK = () => useContext(C);
-export function Provider({ api, theme, t, lang = 'tr', children }: ScreenProps & { children: React.ReactNode }) {
+export function Provider({ api, theme, t, lang = 'tr', native = false, children }: ScreenProps & { children: React.ReactNode }) {
   // Sunucudan gelen t, değişkenleri yerleştirmeyebilir: yer tutucuları burada da doldururuz.
   const tt = useMemo<TFn>(() => (k, v) => { let s = t(k, v); if (v) for (const [a, b] of Object.entries(v)) s = s.split(`{${a}}`).join(String(b)); return s; }, [t]);
-  return <C.Provider value={{ theme, t: tt, api, lang }}>{children}</C.Provider>;
+  return <C.Provider value={{ theme, t: tt, api, lang, native }}>{children}</C.Provider>;
 }
 
 export const errText = (t: TFn, e: any) => { const k = `err.${e?.code}`; const s = t(k); return s !== k ? s : e?.message || t('err.internal'); };
 export const openUrl = (u?: string | null) => { if (u && /^https:\/\//.test(u)) Linking.openURL(u).catch(() => {}); };
 
-export function Screen({ title, onBack, backLabel, children, footer }: { title: string; onBack?: () => void; backLabel?: string; children: React.ReactNode; footer?: React.ReactNode }) {
-  const { theme: th } = useK();
+/** Ekran. native: başlık sistemin üst çubuğunda (yığındaki her sayfa ayrı ekran). sub: aynı sayfanın iç durumu (kural düzenleme
+ *  gibi); sistem geri düğmesi bütün sayfayı kapattığı için iç durum kendi geri düğmesini çizer. large: kök sayfa (büyük başlık). */
+export function Screen({ title, onBack, backLabel, children, footer, large, sub, refresh }: { title: string; onBack?: () => void; backLabel?: string; children: React.ReactNode; footer?: React.ReactNode; large?: boolean; sub?: boolean;
+  refresh?: { busy: boolean; run: () => void } }) {   // refresh: çek-yenile
+  const { theme: th, native } = useK();
+  const sys = native && !sub;
+  useNavHeader(sys ? { title, large } : null);
   return (
     <View style={{ flex: 1, backgroundColor: th.colors.bg }}>
-      <View style={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 6 }}>
-        {onBack ? <Pressable accessibilityRole="button" onPress={onBack} style={{ minHeight: th.hit, justifyContent: 'center', alignSelf: 'flex-start' }}><Text style={{ color: th.colors.accent, fontSize: 17 }}>‹ {backLabel}</Text></Pressable> : null}
-        <Text accessibilityRole="header" style={{ color: th.colors.text, fontSize: th.title.size, fontWeight: th.title.weight as '700', letterSpacing: -0.7 }}>{title}</Text>
-      </View>
-      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 40, gap: 16 }} keyboardShouldPersistTaps="handled">{children}</ScrollView>
+      {sys ? null : <View style={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 6 }}>
+        {onBack ? <Pressable accessibilityRole="button" accessibilityLabel={backLabel} onPress={onBack} hitSlop={8} style={{ minHeight: th.hit, flexDirection: 'row', alignItems: 'center', gap: 2, alignSelf: 'flex-start' }}><Icon name="back" size={22} color={th.colors.accent} /><Text style={{ color: th.colors.accent, fontSize: 17 }}>{backLabel}</Text></Pressable> : null}
+        <Text accessibilityRole="header" style={{ color: th.colors.text, fontSize: sub ? 28 : th.title.size, fontWeight: th.title.weight as '700', letterSpacing: -0.7 }}>{title}</Text>
+      </View>}
+      <ScrollView contentInsetAdjustmentBehavior={sys ? 'automatic' : undefined} refreshControl={refresh ? <RefreshControl refreshing={refresh.busy} onRefresh={refresh.run} tintColor={th.colors.text3} /> : undefined} contentContainerStyle={{ padding: 16, paddingBottom: 40, gap: 24 }} keyboardShouldPersistTaps="handled">{children}</ScrollView>
       {footer}
     </View>
   );
@@ -46,27 +56,34 @@ export function Section({ title, hint, children }: { title?: string; hint?: stri
   const kids = React.Children.toArray(children).filter(Boolean);
   return (
     <View style={{ gap: 6 }}>
-      {title ? <Text accessibilityRole="header" style={{ color: th.colors.text3, fontSize: 13, fontWeight: '600', textTransform: th.style === 'keskin' ? 'uppercase' : 'none', letterSpacing: th.style === 'keskin' ? 0.8 : 0, paddingHorizontal: 4 }}>{title}</Text> : null}
-      <View style={{ backgroundColor: th.colors.surface, borderRadius: th.radius.row, overflow: 'hidden' }}>
-        {kids.map((k, i) => <View key={i} style={{ borderTopWidth: i ? 0.5 : 0, borderTopColor: th.colors.line }}>{k}</View>)}
+      {title ? <Text accessibilityRole="header" style={{ color: th.colors.text3, fontSize: 13, fontWeight: '600', textTransform: th.style === 'keskin' ? 'uppercase' : 'none', letterSpacing: th.style === 'keskin' ? 0.8 : 0, paddingHorizontal: 16 }}>{title}</Text> : null}
+      <View style={{ ...card(th.colors, th.radius.row), overflow: 'hidden' }}>
+        {/* Ayırıcı yalnız metin hizasından başlar (iOS gruplu liste); satırın kendisi kaydırılmaz. */}
+        {kids.map((k, i) => <View key={i}>{i ? <View style={{ height: 0.5, marginLeft: 16, backgroundColor: th.colors.line }} /> : null}{k}</View>)}
       </View>
-      {hint ? <Text style={{ color: th.colors.text3, fontSize: 13, paddingHorizontal: 4 }}>{hint}</Text> : null}
+      {hint ? <Text style={{ color: th.colors.text3, fontSize: 13, paddingHorizontal: 16 }}>{hint}</Text> : null}
     </View>
   );
 }
 
-export function Row({ label, sub, right, left, onPress, chevron, danger, disabled, selected }: { left?: React.ReactNode; label: string; sub?: string; right?: React.ReactNode; onPress?: () => void; chevron?: boolean; danger?: boolean; disabled?: boolean; selected?: boolean }) {
+/** iOS Ayarlar'daki renkli kare simge (beyaz çizgi simge, sistem rengi zemin). */
+export function TintIcon({ name, color }: { name: string; color: Tint }) {
+  return <View accessibilityElementsHidden style={{ width: 30, height: 30, borderRadius: 7, backgroundColor: tint(color), alignItems: 'center', justifyContent: 'center' }}><Icon name={name} size={19} color="#ffffff" /></View>;
+}
+
+export function Row({ label, sub, right, left, icon, value, onPress, chevron, danger, disabled, selected }: { left?: React.ReactNode; icon?: [string, Tint]; value?: string; label: string; sub?: string; right?: React.ReactNode; onPress?: () => void; chevron?: boolean; danger?: boolean; disabled?: boolean; selected?: boolean }) {
   const { theme: th } = useK();
   const body = (
     <View style={{ minHeight: th.hit + 4, paddingHorizontal: 16, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-      {left}
-      <View style={{ flex: 1 }}>
+      {icon ? <TintIcon name={icon[0]} color={icon[1]} /> : left}
+      <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={{ color: danger ? th.colors.danger : th.colors.text, fontSize: 17 }}>{label}</Text>
         {sub ? <Text style={{ color: th.colors.text3, fontSize: 14, marginTop: 2 }}>{sub}</Text> : null}
       </View>
+      {value ? <Text numberOfLines={1} style={{ color: th.colors.text3, fontSize: 17, flexShrink: 1, maxWidth: '45%' }}>{value}</Text> : null}
       {right}
-      {selected ? <Text accessibilityElementsHidden style={{ color: th.colors.accent, fontSize: 18 }}>✓</Text> : null}
-      {chevron ? <Text accessibilityElementsHidden style={{ color: th.colors.text3, fontSize: 20 }}>›</Text> : null}
+      {selected ? <View accessibilityElementsHidden><Icon name="check" size={20} color={th.colors.accent} /></View> : null}
+      {chevron ? <View accessibilityElementsHidden><Icon name="right" size={16} color={th.colors.text3} /></View> : null}
     </View>
   );
   return onPress ? <Pressable accessibilityRole="button" accessibilityState={{ disabled, selected }} disabled={disabled} onPress={onPress} style={({ pressed }) => ({ backgroundColor: pressed ? th.colors.fill2 : 'transparent', opacity: disabled ? 0.5 : 1 })}>{body}</Pressable> : body;

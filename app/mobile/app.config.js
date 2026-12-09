@@ -31,10 +31,13 @@ module.exports = ({ config }) => ({
   platforms: ['ios', 'android'],
   orientation: 'default',
   userInterfaceStyle: 'automatic',
-  icon: '../../web/icons/kumru-maskable-512.png',
+  // Simge: Arda 5 seçenekten 2'yi seçti (zarf + tüy, 2026-12-09); kaynak SVG ~/projeler/kumru-tasarim/simge/2.svg.
+  icon: './assets/icon.png',
   ios: {
     bundleIdentifier: APP.bundleId,
-    supportsTablet: false,
+    // iPad: yatay/dikey döner, geniş ekranda 2-3 sütun (KumruApp kırılımları). Yerel değişiklik: yeni derleme gerekir.
+    supportsTablet: true,
+    icon: { light: './assets/icon.png', dark: './assets/icon-dark.png' },
     infoPlist: {
       CFBundleDevelopmentRegion: 'tr',
       // Gömülü motor 127.0.0.1'de düz http dinler; keyfi yüklemeye izin yok.

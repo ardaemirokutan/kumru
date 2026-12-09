@@ -6,7 +6,7 @@ import { Sheet, type PushHandle } from '@kumru/ui/src/motion';
 import { Btn, Field, Note, P, Row, Screen, Section, Toggle, errText, useK, useLoad } from './kit';
 import type { PhoneKit } from './phone';
 
-const FEATS = ['summary', 'draft', 'ask', 'today', 'rewrite', 'translate', 'rules', 'classify'];
+const FEATS = ['today', 'summary', 'auto_summary', 'draft', 'classify', 'translate', 'ask', 'rewrite', 'rules'];
 // Hazır sağlayıcılar motorun türlerine iner (docs/API.md §12): OpenAI ve Gemini OpenAI uyumlu uçtur (adresle);
 // OpenRouter motorda ayrı sağlayıcı (adres sabit).
 type Preset = '' | 'openrouter' | 'anthropic' | 'openai' | 'gemini' | 'custom' | 'ollama' | 'mock';
@@ -68,7 +68,11 @@ export function AiPane({ back, settings, save, phone }: { back: () => void; sett
   return (
     <View style={{ flex: 1 }}>
       <Screen title={t('set.ai')} onBack={back} backLabel={t('settings')}>
+        {/* Ana anahtar (ai_enabled): kapalıyken hiçbir AI isteği yapılmaz; sağlayıcı ayarı saklanır ama gösterilmez. */}
+        <Section hint={s.ai_enabled === false ? t('ai.master.h') : undefined}><Toggle label={t('ai.master')} value={s.ai_enabled !== false} onChange={(v) => save({ ai_enabled: v })} /></Section>
+        {s.ai_enabled === false ? null : <>
         <P dim size={14}>{t('ai.intro')}</P>
+        <P dim size={14}>{t('ai.where')}</P>
         <Section title={t('ai.provider')}>
           {opts.map(([v, l, h]) => <Row key={v || 'off'} label={l} sub={h} selected={pre === v} onPress={() => pick(v)} />)}
         </Section>
@@ -97,6 +101,7 @@ export function AiPane({ back, settings, save, phone }: { back: () => void; sett
             </Section>
             <Btn label={t('ai.classify.now')} onPress={async () => { try { const r = await api.post('/api/ai/classify', {}); setRes({ ok: true, text: t('ai.classified', { n: r.classified, c: r.changed }) }); } catch (e) { setRes({ ok: false, text: errText(t, e) }); } }} />
           </>) : <Note>{t('ai.off.note')}</Note>}
+        </>}
       </Screen>
       {sheet ? <ModelSheet preset={pre} current={model} onPick={setModel} onClose={() => setSheet(false)} /> : null}
     </View>

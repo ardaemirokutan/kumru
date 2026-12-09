@@ -1,6 +1,7 @@
 // Hesap ekleme sihirbazı: sağlayıcı seç -> uygulama şifresi / OAuth / elle IMAP+SMTP -> bitti.
 import React, { useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
+import { SchoolSuggest } from './SchoolPane';
 import { Appear } from '@kumru/ui/src/motion';
 import { OAuthFlow, tOr } from './OAuthFlow';
 import type { PhoneKit } from './phone';
@@ -79,6 +80,7 @@ function Wizard({ first, onClose, onAdded, phone }: { first?: boolean; onClose?:
     <Screen title={t('wiz.done.t')}>
       <P>{t('wiz.done.d')}</P>
       <Note title={t('sync.first.t')}>{t('sync.first.d')}</Note>
+      <SchoolSuggest />
       <Btn kind="primary" label={t('wiz.done.go')} onPress={() => onClose?.()} />
     </Screen>
   );

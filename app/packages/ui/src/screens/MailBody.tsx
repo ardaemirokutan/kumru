@@ -37,7 +37,8 @@ export function MailBody({ html, text }: { html: string | null; text: string }) 
       <View onTouchStart={touch} onTouchEnd={touch} style={{ height: tall ? TALL : SHORT, backgroundColor: c.paper, borderRadius: 8, overflow: 'hidden' }}>
         <WebView
           source={{ html, baseUrl: 'about:blank' }}
-          originWhitelist={['about:*', 'data:*']}
+          // '*': kütüphane listeye uymayan URL'yi bize sormadan Linking ile açar; her karar allowLoad'da verilsin.
+          originWhitelist={['*']}
           javaScriptEnabled={false}
           domStorageEnabled={false}
           incognito

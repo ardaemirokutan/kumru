@@ -165,7 +165,17 @@ export function createAvatars(app) {
     return inflight.get(key);
   }
 
+  const files = () => { try { return fs.readdirSync(dir).map((f) => path.join(dir, f)); } catch { return []; } };
   return {
+    /** Önbellek boyutu (bayt): veri klasöründe avatars/, yoksa bellek. */
+    cacheBytes: () => (dir ? files().reduce((n, f) => n + (fs.statSync(f, { throwIfNoEntry: false })?.size || 0), 0) : [...mem.values()].reduce((n, b) => n + b.length, 0)),
+    /** Önbelleği boşaltır (yeniden indirilebilir). -> silinen bayt */
+    clearCache() {
+      const n = this.cacheBytes();
+      if (dir) for (const f of files()) fs.rmSync(f, { force: true }); else mem.clear();
+      contacts = { at: -Infinity, map: new Map(), loading: null };
+      return n;
+    },
     async get(emailRaw) {
       const email = String(emailRaw || '').trim().toLowerCase();
       if (email.length > 254 || !EMAIL.test(email)) throw new HttpError(400, 'bad_request', 'email geçersiz');

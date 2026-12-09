@@ -5,7 +5,7 @@ import { createElement, useRef } from 'react';
 import { Platform, StyleSheet } from 'react-native';
 import { requireOptionalNativeModule } from 'expo';
 import Constants from 'expo-constants';
-import type { PairCrypto, Pairing, PhoneKit } from '@kumru/ui';
+import { openRouterCallback, type PairCrypto, type Pairing, type PhoneKit } from '@kumru/ui';
 // Saf JS Ed25519 (yerel modül değil; OTA ile gidebilir). SHA-512 expo-crypto'dan (Hermes'te crypto.subtle yok).
 import * as ed from '@noble/ed25519';
 
@@ -37,7 +37,7 @@ async function googleSignIn() {
 async function openRouterSignIn() {
   const verifier = b64u(Crypto!.getRandomBytes(32));
   const challenge = b64u(new Uint8Array(await Crypto!.digest(Crypto!.CryptoDigestAlgorithm.SHA256, new TextEncoder().encode(verifier))));
-  const cb = `${Constants.expoConfig?.scheme ?? 'kumru'}://openrouter`;
+  const cb = openRouterCallback(Constants.expoConfig?.scheme);
   const r = await Browser!.openAuthSessionAsync(`https://openrouter.ai/auth?callback_url=${encodeURIComponent(cb)}&code_challenge=${challenge}&code_challenge_method=S256`, cb);
   const code = r.type === 'success' ? new URL(r.url).searchParams.get('code') : null;
   return code ? { code, code_verifier: verifier } : null;

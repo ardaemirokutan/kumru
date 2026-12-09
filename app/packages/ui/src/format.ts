@@ -1,5 +1,5 @@
 // Biçimlendirme yardımcıları: web/js/store.js ile aynı kurallar.
-import { lang } from './i18n';
+import { lang, t } from './i18n';
 import { HUES } from './theme';
 import type { Addr, Thread } from './api';
 
@@ -9,6 +9,14 @@ export function fmtShort(ms: number, now = new Date()): string {
   if (d.toDateString() === now.toDateString()) return fmt({ hour: '2-digit', minute: '2-digit' }).format(d);
   if (d.getFullYear() === now.getFullYear()) return fmt({ day: 'numeric', month: 'short' }).format(d);
   return fmt({ day: 'numeric', month: 'short', year: 'numeric' }).format(d);
+}
+/** Göreli zaman ("2 dk önce"); bir günden eskiyse kısa tarih. Eşitleme durumu satırları için. */
+export function ago(ms: number, now = Date.now()): string {
+  const m = Math.floor((now - ms) / 60000);
+  if (m < 1) return t('ago.now');
+  if (m < 60) return t('ago.m', { n: m });
+  if (m < 24 * 60) return t('ago.h', { n: Math.floor(m / 60) });
+  return fmtShort(ms, new Date(now));
 }
 export const fmtFull = (ms: number) => fmt({ weekday: 'short', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(ms));
 export function fmtSize(n: number): string {
@@ -36,3 +44,5 @@ export function people(th: Thread, mine: Set<string>) {
 }
 // Doğrulama kodu bir günden eskiyse satırda gösterilmez (web ile aynı karar).
 export const freshOtp = (th: Thread, now = Date.now()) => (th.otp && now - th.otp.date < 86400e3 ? th.otp : null);
+// OpenRouter dönüş adresi. app.config'te scheme dizi olabilir (Google istemci şeması eklenince); birincil şema ilk öğedir, varsayılan 'kumru'.
+export const openRouterCallback = (scheme: unknown) => `${[scheme].flat()[0] || 'kumru'}://openrouter`;

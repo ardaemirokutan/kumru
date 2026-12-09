@@ -40,8 +40,8 @@ const phone = q.get('phone') === '1' ? {
 } : undefined;
 
 function App() {
-  const [style, setStyle] = React.useState((q.get('style') || 'sade') as any);
-  const theme = makeTheme((q.get('mode') || 'light') as any, style);
+  const [look, setLook] = React.useState({ style: (q.get('style') || 'sade') as any, accent: 'auto' as any, density: 'rahat' as any });
+  const theme = makeTheme((q.get('mode') || 'light') as any, look.style, look.accent);
   const t = (k: string, v?: any) => webT(k, v);
   const screen = q.get('screen') || 'settings';
   const common = { api, theme, t, lang, onClose: () => {} };
@@ -49,7 +49,7 @@ function App() {
     <View style={{ flex: 1, backgroundColor: theme.colors.bg, maxWidth: 480 }}>
       {screen === 'wizard' ? <WizardScreen {...common} first={q.get('first') === '1'} phone={phone} />
         : screen === 'ai' ? <AiToolsScreen {...common} initialTab={(q.get('tab') as any) || 'today'} />
-          : <SettingsScreen {...common} style={style} onStyleChange={setStyle} initialPage={q.get('page') || 'root'} phone={phone} />}
+          : <SettingsScreen {...common} look={look} onLookChange={setLook} initialPage={q.get('page') || 'root'} phone={phone} />}
     </View>
   );
 }

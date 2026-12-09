@@ -2,12 +2,13 @@
 import { HttpError } from './http-error.js';
 import { PROVIDERS, UNSUPPORTED } from './providers.js';
 import { listAccounts, testAccount, addAccount, updateAccount, deleteAccount } from './accounts.js';
-import { listThreads, getThread, listFolders, suggestContacts } from './store.js';
+import { listThreads, getThread, listFolders, suggestContacts, search } from './store.js';
 import { applyAction, undo, snooze, screenerList, screenerDecide, setSenderImages, unsubscribe, loadAttachment, categorize, applyRuleToExisting } from './mail.js';
 import { queueSend, listOutbox, cancelOutbox, retryOutbox, saveDraft, listDrafts, saveUpload, composePrefill } from './outbox.js';
 import { CATEGORIES, ruleMatches, validateRule } from './classify.js';
 import { tx } from './db.js';
 import { pageSize } from './search.js';
+import { storageInfo, clearStorage } from './storage.js';
 
 const int = (v, name) => { const n = Number(v); if (!Number.isSafeInteger(n)) throw new HttpError(400, 'bad_request', `${name} sayı olmalı`); return n; };
 
@@ -64,6 +65,9 @@ export const routes = [
   ['GET', '/api/oauth/flows/:id', ({ app, params }) => app.oauth.flowStatus(params.id)],
   ['DELETE', '/api/oauth/flows/:id', ({ app, params }) => app.oauth.cancel(params.id)],
 
+  ['GET', '/api/storage', ({ app }) => storageInfo(app)],
+  ['POST', '/api/storage/clear', async ({ app, json }) => clearStorage(app, await json())],
+
   ['GET', '/api/folders', ({ app }) => listFolders(app)],
   ['POST', '/api/folders/:id/older', async ({ app, params, json }) => {
     const f = app.db.prepare('SELECT * FROM folders WHERE id = ?').get(int(params.id, 'id'));
@@ -73,6 +77,7 @@ export const routes = [
   }],
 
   ['GET', '/api/threads', ({ app, query }) => listThreads(app, Object.fromEntries(query))],
+  ['GET', '/api/search', ({ app, query }) => search(app, Object.fromEntries(query))],
   ['GET', '/api/threads/:id', ({ app, params, query, origin }) => {
     const t = getThread(app, int(params.id, 'id'), { remote: query.get('images') === '1', origin });
     if (!t) throw new HttpError(404, 'not_found', 'konuşma yok');

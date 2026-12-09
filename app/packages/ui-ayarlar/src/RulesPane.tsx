@@ -97,7 +97,7 @@ function Editor({ rule, aiRules, back, saved }: { rule: any | null; aiRules: boo
   };
   return (
     <View style={{ flex: 1 }}>
-      <Screen title={t(rule ? 'rule.edit' : 'rule.new')} onBack={back} backLabel={t('set.rules')}>
+      <Screen sub title={t(rule ? 'rule.edit' : 'rule.new')} onBack={back} backLabel={t('set.rules')}>
         {aiRules && !rule ? (
           <View style={{ gap: 8 }}>
             <Field label={t('rule.nl')} hint={t('rule.nl.hint')} value={nl} onChange={setNl} placeholder={t('rule.nl.ph')} />

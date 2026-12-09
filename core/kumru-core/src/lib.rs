@@ -28,6 +28,7 @@ pub mod search;
 pub mod secret;
 pub mod server;
 pub mod settings;
+pub mod storage;
 pub mod store;
 pub mod unsubscribe;
 pub mod util;

@@ -56,6 +56,8 @@ export const P: Record<string, string> = {
   print: '<path d="M7 8V4h10v4M7 17H5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="7" y="14" width="10" height="6" rx="1"/>',
   box: '<circle cx="12" cy="12" r="8.6" stroke-width="1.5"/>',
   boxOn: '<circle cx="12" cy="12" r="9.4" fill="currentColor" stroke="none"/><path d="M7.800 12.400l2.900 2.900 5.500-6" stroke="#fff" stroke-width="2.1"/>',
+  // Yapay zekâ işareti (SF Symbols "sparkles" karşılığı): AI'nın ürettiği ya da çıkardığı her şeyde aynı simge.
+  sparkles: '<path d="M10 3.5l1.5 4.4a3 3 0 0 0 1.9 1.9l4.4 1.5-4.4 1.5a3 3 0 0 0-1.9 1.9L10 19.1l-1.5-4.4a3 3 0 0 0-1.9-1.9L2.2 11.3l4.4-1.5a3 3 0 0 0 1.9-1.9z"/><path d="M18.5 2.5v4M16.5 4.5h4M18.5 16.5v3M17 18h3"/>',
   wand: '<path d="M5 19L16 8M14 6l4 4M18.500 3.500v3M17 5h3M7 4v2.500M5.800 5.200h2.500M19 14v2.500M17.800 15.200h2.500"/>',
   up: '<path d="M6 14.500l6-6 6 6"/>',
   block: '<circle cx="12" cy="12" r="8.500"/><path d="M6 6l12 12"/>',

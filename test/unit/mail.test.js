@@ -64,6 +64,37 @@ test('kural tabanlı sınıflandırma', () => {
   assert.equal(c({ from_email: 'yabanci@example.org', to: [{ email: 'liste@example.org' }] }).category, 'other');
 });
 
+// Arda (2026-12-09): "Gereksiz postalarda da 'Yanıt bekliyor' diyor." Uydurma ama gerçekçi postalar.
+test('yanıt bekliyor: yalnız kişiden, doğrudan Kime\'de, gerçek soru/istek', () => {
+  const h = (o) => new Map(Object.entries(o));
+  const ctx = { myEmails: new Set(['ben@example.com']), isContact: (e) => e === 'selin@sirket.example.com' || e === 'elif@example.net' };
+  const nr = (m) => classify({ to: [{ email: 'ben@example.com' }], headers: h({}), text: '', subject: '', ...m }, ctx).needs_reply;
+  // Bülten başlığı olmadan gelen kampanya, bağlantıda "?" var.
+  assert.equal(nr({ from_email: 'kampanya@magaza.example.com', subject: 'Kışa hazır mısınız', text: 'Sezon sonu %50 indirim başladı.\nhttps://magaza.example.com/kis?utm_source=eposta' }), 0);
+  assert.equal(nr({ from_email: 'satis@firsat.example.net', subject: 'İşletmeniz için özel SEO teklifi', text: 'Sitenizi ilk sayfaya taşımamızı ister misiniz? Hemen arayın.' }), 0);
+  // Banka giriş kodu (konu "kodunuz", kod kalıbı tutmuyor).
+  assert.equal(nr({ from_email: 'bilgi@banka.example.com', subject: 'Giriş kodunuz', text: 'Kodunuz 482913. Bu işlemi siz yapmadınız mı? Bizi arayın.' }), 0);
+  // Sipariş bildirimi: soru işareti yalnız takip bağlantısında.
+  assert.equal(nr({ from_email: 'siparis@magaza.example.com', subject: 'Siparişiniz kargoda', text: 'Siparişiniz yola çıktı. Takip: https://kargo.example.com/takip?no=123' }), 0);
+  assert.equal(nr({ from_email: 'ayse@example.net', subject: 'Fotoğraflar', text: 'Albüm burada: https://foto.example.com/a?id=7' }), 0);
+  // Takvim daveti (kişiden bile olsa yanıtı davet düğmeleriyle verilir).
+  assert.equal(nr({ from_email: 'selin@sirket.example.com', subject: 'Davet: Ürün yol haritası toplantısı', text: 'Katılacak mısınız?', attachments: [{ filename: 'invite.ics' }] }), 0);
+  assert.equal(nr({ from_email: 'selin@sirket.example.com', subject: 'Invitation: Roadmap review', text: 'Going?' }), 0);
+  // Bilgi (CC) olarak eklendiğim soru bana sorulmuyor.
+  assert.equal(nr({ from_email: 'elif@example.net', to: [{ email: 'can@example.net' }], text: 'Ne dersin?' }), 0);
+  // Kişisel soru ve soru işaretsiz istek: bekliyor.
+  assert.equal(nr({ from_email: 'elif@example.net', subject: 'Cumartesi kahvaltı?', text: 'Selam, Cumartesi Kordon\'da kahvaltı yapalım mı?' }), 1);
+  assert.equal(nr({ from_email: 'selin@sirket.example.com', subject: 'Q4 raporu', text: 'Raporu lütfen cuma gününe kadar gönder.' }), 1);
+  assert.equal(nr({ from_email: 'alex.morgan@partner.example.com', subject: 'Contract renewal', text: 'Could you sign the renewal by Friday.' }), 1);
+});
+
+test('ingest: kullanıcı kuralı postayı Önemli dışına taşırsa yanıt beklemez', async () => {
+  const { app, add, msg } = await makeApp();
+  app.db.prepare('INSERT INTO rules (description, rule, created_at) VALUES (?,?,?)').run('x', JSON.stringify({ match: { from: 'ali@example.net' }, category: 'newsletter' }), 1);
+  const id = await add({ text: 'Yarın geliyor musun?' });
+  assert.deepEqual([msg(id).category, msg(id).needs_reply], ['newsletter', 0]);
+});
+
 test('kullanıcı kuralı eşleşmesi ve doğrulaması', () => {
   const m = { from_email: 'fatura@alt.sepetim.example.com', subject: 'Sipariş ÖZETİ', text: 'toplam tutar' };
   assert.equal(ruleMatches({ match: { from_domain: 'sepetim.example.com' } }, m), true);
@@ -87,11 +118,16 @@ test('ingest: kullanıcı kuralı kural tabanlı kategoriyi ezer', async () => {
 
 test('arama: süzgeç ayrıştırma her zaman parametreli SQL üretir', () => {
   const p = parseQuery('from:"Ali Veli" has:attachment is:unread fatura "son ödeme" in:inbox x\' OR 1=1 --');
-  assert.deepEqual(p.where, ['(lower(m.from_email) LIKE ? OR lower(m.from_name) LIKE ?)', 'm.has_attachments = 1', 'm.seen = 0', 'f.role = ?']);
+  assert.equal(p.where.length, 4);
+  assert.match(p.where[0], /^\(replace\(.*lower\(m\.from_email\).* LIKE \? OR .*lower\(m\.from_name\).* LIKE \?\)$/);
+  assert.deepEqual(p.where.slice(1), ['m.has_attachments = 1', 'm.seen = 0', 'f.role = ?']);
+  assert.ok(p.where.every((w) => !/ali|veli|inbox|1=1/i.test(w)), 'kullanıcı metni SQL metnine girmez');
   assert.deepEqual(p.params, ['%ali veli%', '%ali veli%', 'inbox']);
-  assert.equal(p.fts, '"fatura"* AND "son ödeme"* AND "x\'"* AND "OR"* AND "1=1"* AND "--"*');
+  // tırnaklı parça tam ifadedir (önek yıldızı yok)
+  assert.equal(p.fts, '"fatura"* AND "son ödeme" AND "x\'"* AND "OR"* AND "1=1"* AND "--"*');
+  assert.deepEqual(p.filters, [{ key: 'from', value: 'Ali Veli' }, { key: 'has', value: 'attachment' }, { key: 'is', value: 'unread' }, { key: 'in', value: 'inbox' }]);
   assert.equal(parseQuery('').fts, null);
-  assert.equal(questionToFts('Elektrik faturası ne zaman ödenecek?'), '"elektrik"* OR "faturası"* OR "ödenecek"*');
+  assert.equal(questionToFts('Elektrik faturası ne zaman ödenecek?'), '"elektrik"* OR "faturasi"* OR "ödenecek"*');
 });
 
 test('arama: FTS + süzgeçler konuşma listesinde çalışır', async () => {

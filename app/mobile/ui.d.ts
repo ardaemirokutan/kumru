@@ -5,8 +5,11 @@ declare module '@kumru/ui' {
     engine: { baseUrl: string; token?: string };
     platform: 'ios' | 'android' | 'windows' | 'macos';
     device?: DeviceKit;
+    store?: { get(k: string): string | null; set(k: string, v: string): void };   // görünüm seçimleri (cihazda kalıcı)
   }> | null;
   export function lockStep(s: string, st: { on: boolean; busy: boolean; locked: boolean; cover: boolean }): { locked: boolean; cover: boolean; ask: boolean };
+  export function readPrefs(get: () => string | null | undefined): { prefs: { lock: boolean; badge: boolean }; failed: boolean };
+  export function openRouterCallback(scheme: unknown): string;
   export type DeviceKit = {
     prefs: { lock: boolean; badge: boolean };
     setPref: (k: 'lock' | 'badge', v: boolean) => Promise<'ok' | 'denied' | 'unavailable'>;

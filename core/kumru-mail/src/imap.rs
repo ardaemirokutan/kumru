@@ -75,6 +75,10 @@ pub struct LocalFolder {
     pub messages: Vec<(u32, Flags)>,
 }
 
+/// Tek FETCH komutundaki posta sayısı. Her küme 2 gidiş-dönüş (yapı + gövde); büyük ekler zaten tembel indiğinden 100 posta
+/// komut zaman aşımına sığar. Çekirdek de eşitlemede aynı kümeyi tek SQLite işlemine yazar.
+pub const FETCH_CHUNK: usize = 100;
+
 /// Bir klasörün sunucu ile farkı. Çekirdek bunu veritabanına uygular, sonra `new_uids` için `fetch_messages` çağırır.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FolderDelta {
@@ -490,6 +494,8 @@ impl ImapClient {
                 }
             }
         }
+        // \Deleted işaretli (başka istemcide silinmiş, henüz EXPUNGE edilmemiş) posta silinmiş sayılır: indirilmez, yerelde kalmaz.
+        remote.retain(|_, f| !f.as_ref().is_some_and(|f| f.deleted));
         let mut removed: Vec<u32> = known.keys().filter(|u| !remote.contains_key(u)).copied().collect();
         removed.sort_unstable();
         delta.removed = removed;
@@ -522,7 +528,7 @@ impl ImapClient {
     pub async fn fetch_messages(&mut self, path: &str, uids: &[u32], lazy_threshold: u64) -> Result<Vec<FetchedMessage>> {
         let t = self.timeouts.command;
         let mut out = Vec::new();
-        for chunk in uids.chunks(20) {
+        for chunk in uids.chunks(FETCH_CHUNK) {
             let r = within(t, "posta indirme", self.fetch_chunk(path, chunk, lazy_threshold)).await;
             self.note(&r);
             out.extend(r?);
@@ -645,7 +651,8 @@ impl ImapClient {
         let t = self.timeouts.command;
         let r = within(t, "eski postalar", async {
             self.ensure_selected(path).await?;
-            let mut v = self.raw(&format!("UID SEARCH UID 1:{}", below - 1)).await?.search;
+            // \Deleted işaretli (EXPUNGE edilmemiş) posta silinmiş sayılır: sync_folder ile aynı kural.
+            let mut v = self.raw(&format!("UID SEARCH UID 1:{} UNDELETED", below - 1)).await?.search;
             v.retain(|u| *u < below);
             v.sort_unstable();
             let skip = v.len().saturating_sub(count);

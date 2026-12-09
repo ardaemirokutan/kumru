@@ -36,6 +36,9 @@ describe('tema', () => {
     expect(darkTheme.colors.bg).toBe('#000000');
     expect(makeTheme('dark', 'canli').colors.accent).toBe('#ff5c9d');
     expect(makeTheme('light', 'keskin').radius.btn).toBe(6);
+    // Vurgu rengi stilin rengini ezer; koyu Canlı'da koyu yazı yerine beyaz yazı (dolgu koyu ton).
+    expect(makeTheme('dark', 'canli', 'yesil').colors).toMatchObject({ accent: '#5bd88a', accentFill: '#1d7a3e', onAccent: '#ffffff' });
+    expect(makeTheme('light', 'sade', 'auto').colors.accent).toBe('#0060df');
   });
 });
 
@@ -135,6 +138,33 @@ describe('ayarlar', () => {
     await waitFor(() => expect(changed).toHaveBeenCalled());
   });
 
+  it('görselleri otomatik göster varsayılan kapalı; açılınca images_auto gider, açıklama görünür', async () => {
+    const { api, calls } = mkApi({ ...base, 'PATCH /api/settings': { images_auto: true } });
+    render(<SettingsScreen api={api} theme={lightTheme} t={t} initialPage="look" />);
+    const sw = await screen.findByLabelText(T('set.images_auto'));
+    expect((sw as HTMLInputElement).checked).toBe(false);
+    expect(screen.getByText('Açıkken gönderen postayı açtığını görebilir; görseller Kumru üzerinden yüklenir.')).toBeTruthy();
+    fireEvent.click(sw);
+    await waitFor(() => expect(calls.find((c) => c[0] === 'PATCH')?.[2]).toEqual({ images_auto: true }));
+  });
+
+  it('görünüm: stil, vurgu ve yoğunluk motora gitmez, onLookChange ile cihazda saklanır; önizleme ve simge satırı var', async () => {
+    const { api, calls } = mkApi(base);
+    const changed = jest.fn();
+    render(<SettingsScreen api={api} theme={lightTheme} t={t} initialPage="look" look={{ style: 'sade', accent: 'auto', density: 'rahat' }} onLookChange={changed} />);
+    expect(await screen.findByText(T('look.demo.s1'))).toBeTruthy();
+    expect(screen.getByText(T('set.appicon'))).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: T('accent.mor') }));
+    expect(changed).toHaveBeenLastCalledWith({ style: 'sade', accent: 'mor', density: 'rahat' });
+    expect(screen.getByRole('radio', { name: T('accent.mor') }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(T('density.siki')) }));
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${T('style.keskin')}`) }));
+    expect(changed).toHaveBeenLastCalledWith({ style: 'keskin', accent: 'mor', density: 'siki' });
+    expect(calls.some((c) => c[0] === 'PATCH')).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${T('set.dark')}`) }));
+    await waitFor(() => expect(calls.find((c) => c[0] === 'PATCH')?.[2]).toEqual({ theme: 'dark' }));
+  });
+
   it('AI anahtarı alanı kayıtlı anahtarı göstermez; yazılan anahtar ai_api_key olarak gider', async () => {
     const { api, calls } = mkApi({ ...base, 'PATCH /api/settings': { ai_has_key: true } });
     render(<SettingsScreen api={api} theme={lightTheme} t={t} initialPage="ai" />);
@@ -144,6 +174,26 @@ describe('ayarlar', () => {
     fireEvent.change(key, { target: { value: 'sk-test-123' } });
     click('save');
     await waitFor(() => expect(calls.find((c) => c[0] === 'PATCH')?.[2]).toMatchObject({ ai_provider: 'anthropic', ai_api_key: 'sk-test-123' }));
+  });
+
+  it('klavye kısayolları: yalnız keys verilince satır görünür; sayfa tuşları listeler', async () => {
+    const { api } = mkApi(base);
+    const v = render(<SettingsScreen api={api} theme={lightTheme} t={t} />);
+    expect(await screen.findByText(T('set.language'))).toBeTruthy();
+    expect(screen.queryByText(T('help.title'))).toBeNull();
+    v.unmount();
+    render(<SettingsScreen api={api} theme={lightTheme} t={t} keys />);
+    fireEvent.click(await screen.findByRole('button', { name: new RegExp(T('help.title')) }));
+    expect(await screen.findByText(T('help.jk'))).toBeTruthy();
+    expect(screen.getByText('j / k')).toBeTruthy();
+    expect(screen.getByText('#')).toBeTruthy();
+    expect(screen.getByText('Esc')).toBeTruthy();
+  });
+
+  it('AI sayfası postanın nereye gittiğini söyler', async () => {
+    const { api } = mkApi(base);
+    render(<SettingsScreen api={api} theme={lightTheme} t={t} initialPage="ai" />);
+    expect(await screen.findByText(T('ai.where'))).toBeTruthy();
   });
 
   it('hesap sil: onay sorar, onaylanınca DELETE', async () => {
@@ -172,6 +222,42 @@ describe('AI araçları', () => {
     const item = await screen.findByText('<b>Selin</b> onay bekliyor');   // etiket yorumlanmadı
     fireEvent.click(item);
     expect(open).toHaveBeenCalledWith(20);
+  });
+
+  const TODAY = { empty: false, summary: 'Selin yanıtını bekliyor.', items: [
+    { text: 'Rapor için onayını bekliyor.', kind: 'waiting', group: 'reply', thread_id: 20, from: { name: 'Selin Aydın', email: 's@example.com' }, date: 1796667497000 },
+    { text: 'Yeni dönem başladı.', kind: 'important', group: 'info', thread_id: 21, from: { name: 'Liste', email: 'l@example.com' }, date: 1796667497000 }] };
+  const todayApi = () => mkApi({ 'GET /api/ai/status': { configured: true, features: { today: true, ask: true } }, 'POST /api/ai/today': TODAY });
+
+  it('Bugün A: özet paragrafı, yalnız dolu gruplar; "Gelen kutuna sor" girişi soru ekranını açar, geri Bugün', async () => {
+    render(<AiToolsScreen api={todayApi().api} theme={lightTheme} t={t} />);
+    expect(await screen.findByText('Selin yanıtını bekliyor.')).toBeTruthy();
+    expect(screen.getByText(T('today.g.reply'))).toBeTruthy();
+    expect(screen.getByText(T('today.g.info'))).toBeTruthy();
+    expect(screen.queryByText(T('today.g.important'))).toBeNull();   // boş grup gizli
+    expect(screen.queryByRole('radiogroup')).toBeNull();               // segment yok
+    expect(screen.queryByText(T('today.refresh'))).toBeNull();         // dev "Yenile" düğmesi yok
+    expect(screen.getAllByText(T('ai.note'))).toHaveLength(1);
+    click('ask.title');
+    expect(await screen.findByLabelText(T('ask.title'))).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: T('box.today') }));
+    expect(await screen.findByText('Selin yanıtını bekliyor.')).toBeTruthy();
+  });
+
+  it('Bugün: yapıldı işareti sayacı düşürür, postaya dokunmaz; Bilgi için grubunda çip ve işaret yok; satır konuşmayı açar', async () => {
+    const { api, calls } = todayApi();
+    const open = jest.fn();
+    render(<AiToolsScreen api={api} theme={darkTheme} t={t} onOpenThread={open} />);
+    expect(await screen.findByText(T('today.todo.n', { n: 1 }))).toBeTruthy();
+    expect(screen.getAllByText(T('today.act.reply'))).toHaveLength(1);
+    expect(screen.queryByText(T('today.act.read'))).toBeNull();
+    expect(screen.getAllByRole('checkbox')).toHaveLength(1);          // yalnız eylem isteyen satırda
+    fireEvent.click(screen.getByRole('checkbox', { name: T('today.done') }));
+    expect(screen.getByText(T('today.todo.all'))).toBeTruthy();
+    expect(screen.queryByText(T('today.act.reply'))).toBeNull();
+    expect(calls.filter((c) => c[0] !== 'GET' && c[1] !== '/api/ai/today')).toHaveLength(0);
+    fireEvent.click(screen.getByText('Yeni dönem başladı.'));
+    expect(open).toHaveBeenCalledWith(21);
   });
 
   it('Sor: yanıt ve kaynaklar; yeni soruda eski yanıt temizlenir', async () => {

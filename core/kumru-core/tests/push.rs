@@ -355,3 +355,24 @@ async fn yabanci_adresle_qr_uretilmez() {
     s.read_to_string(&mut raw).await.unwrap();
     assert!(raw.starts_with("HTTP/1.1 403") && raw.contains("lan_only") && !raw.contains("kumru_pair"), "{raw}");
 }
+
+#[tokio::test]
+async fn ortak_hesap_son_cihaz_kalkinca_silinir() {
+    let c = start(expo()).await;
+    let mut devs = Vec::new();
+    for _ in 0..2 {
+        let (k, key) = code_key(&c).await;
+        let inner = json!({ "credentials_consent": true, "accounts": [account()] });
+        let (st, v, _) = pair(&c, json!({ "code": k, "expo_token": TOKEN, "sealed": sealed(&k, &key, inner) })).await;
+        assert_eq!(st, 200, "{v}");
+        devs.push((v["device_id"].as_str().unwrap().to_string(), unseal(&k, &key, &v)["accounts"][0]["account_id"].as_i64().unwrap()));
+    }
+    assert_eq!(devs[0].1, devs[1].1, "iki telefon aynı hesabı izler");
+    let exists = || kumru_core::db::exists(&c.app.db(), "SELECT 1 FROM accounts WHERE id = ?", [devs[0].1]).unwrap();
+    // Hesabı yaratan ilk cihaz kalkınca ikincisi hâlâ izlediği için hesap kalır...
+    assert_eq!(api(&c, "DELETE", &format!("/api/push/devices/{}", devs[0].0), "").await.0, 200);
+    assert!(exists());
+    // ...ikincisi (son cihaz) kalkınca hesap sunucudan silinir.
+    assert_eq!(api(&c, "DELETE", &format!("/api/push/devices/{}", devs[1].0), "").await.0, 200);
+    assert!(!exists(), "son cihaz kalkınca eşleştirmenin yarattığı hesap silinmeli");
+}

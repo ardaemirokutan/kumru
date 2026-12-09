@@ -140,10 +140,32 @@ pub async fn remove(app: &Arc<App>, id: &str) -> Res<J> {
 }
 
 /// Eşleştirmeyle eklenen hesaplar, başka cihaz izlemiyorsa silinir (sunucuda kimlik ve posta kalmasın).
+/// Hâlâ izleniyorsa temizlik sahipliği izleyen ilk cihaza devredilir: son cihaz kalkınca hesap gider.
 async fn drop_created_accounts(app: &Arc<App>, d: &Obj) {
     app.push.sent.guard().remove(gs(d, "id"));
-    let still: HashSet<i64> = load(app, &app.db()).unwrap_or_default().iter().flat_map(|o| o["accounts"].as_array().cloned().unwrap_or_default()).filter_map(|v| v.as_i64()).collect();
-    for id in d["created_accounts"].as_array().cloned().unwrap_or_default().iter().filter_map(|v| v.as_i64()).filter(|i| !still.contains(i)) {
+    let mine: Vec<i64> = d["created_accounts"].as_array().cloned().unwrap_or_default().iter().filter_map(|v| v.as_i64()).collect();
+    let mut gone = Vec::new();
+    {
+        let db = app.db();
+        let mut all = load(app, &db).unwrap_or_default();
+        for id in mine {
+            let watcher = all.iter().position(|o| o["accounts"].as_array().is_some_and(|a| a.contains(&json!(id))));
+            match watcher {
+                None => gone.push(id),
+                Some(i) => {
+                    let mut owned = all[i]["created_accounts"].as_array().cloned().unwrap_or_default();
+                    if !owned.contains(&json!(id)) {
+                        owned.push(json!(id));
+                        all[i].insert("created_accounts".into(), json!(owned));
+                    }
+                }
+            }
+        }
+        if let Err(e) = save(app, &db, &all) {
+            app.log(&format!("hesap sahipliği devredilemedi: {}", e.code));
+        }
+    }
+    for id in gone {
         if let Err(e) = crate::accounts::delete_account(app, &id.to_string()).await {
             if e.status != 404 {
                 app.log(&format!("eşleşme kaldırıldı, hesap silinemedi: {}", e.code));

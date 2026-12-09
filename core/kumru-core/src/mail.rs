@@ -152,6 +152,9 @@ async fn move_to(app: &Arc<App>, msgs: &[&Obj], dest: &Obj) -> Res<()> {
             for m in &group {
                 let uid = gio(m, "uid").and_then(|u| map.get(&(u as u32)).copied());
                 exec(&db, "UPDATE messages SET folder_id = ?, uid = ?, snoozed_until = NULL, woke_at = NULL WHERE id = ?", params![dest_id, uid, gi(m, "id")])?;
+                if uid.is_none() {
+                    app.moved_no_uid.guard().insert(gi(m, "id"));
+                }
             }
             Ok(())
         })?;
@@ -183,6 +186,11 @@ pub async fn apply_action(app: &Arc<App>, body: &Obj, o: &ActOpts) -> Res<J> {
     if !ACTIONS.contains(&action) {
         return Err(bad("geçersiz action"));
     }
+    // Eylemler hesap başına sıraya girer: aynı postaya eşzamanlı iki taşıma (arşiv + çöp) bayat klasör/uid ile çalışmasın
+    // (ikinci taşıma sunucuda boşa gider, yerelde uid'siz hayalet kalırdı); bir hesabın yavaş taşıması başkasını bekletmesin.
+    // Postalar kilit alındıktan sonra yeniden okunur (posta hesap değiştirmez).
+    let accounts = resolve_messages(&app.db(), g(body, "message_ids"), g(body, "thread_ids")).map(|m| m.iter().map(|r| gi(r, "account_id")).collect()).unwrap_or_default();
+    let _sira = app.lock_accounts(accounts).await;
     let msgs = resolve_messages(&app.db(), g(body, "message_ids"), g(body, "thread_ids"))?;
     if msgs.is_empty() {
         return Err(bad("message_ids ya da thread_ids gerekli"));
@@ -395,6 +403,11 @@ pub fn fire_reminders(app: &App, db: &Connection, now: i64) -> Res<usize> {
 }
 
 pub async fn undo(app: &Arc<App>, token: &str) -> Res<J> {
+    let accounts = {
+        let ids: Vec<i64> = app.undo.guard().iter().find(|e| e.0 == token).map(|e| e.2.iter().map(|p| p.id).collect()).unwrap_or_default();
+        rows_for(&app.db(), &ids)?.iter().map(|r| gi(r, "account_id")).collect()
+    };
+    let _sira = app.lock_accounts(accounts).await; // apply_action ile aynı sıra
     let prior = {
         let mut u = app.undo.guard();
         let i = u.iter().position(|e| e.0 == token).ok_or_else(|| err(404, "not_found", "Geri alınacak işlem bulunamadı ya da süresi doldu"))?;

@@ -24,7 +24,7 @@ mod watch;
 
 pub use config::{is_loopback_host, AccountConfig, Auth, Credentials, Security, ServerConfig, Timeouts};
 pub use error::{ErrorKind, MailError, Result};
-pub use imap::{test_connection, transfer_for, xoauth2_string, Capabilities, FetchedMessage, Flags, FolderDelta, ImapClient, LocalFolder, TestResult, Transfer};
+pub use imap::{test_connection, FETCH_CHUNK, transfer_for, xoauth2_string, Capabilities, FetchedMessage, Flags, FolderDelta, ImapClient, LocalFolder, TestResult, Transfer};
 pub use net::{tls_connect, Stream};
 pub use parse::{parse_message, Addr, Attachment, ParsedMessage};
 pub use roles::{Folder, Role};

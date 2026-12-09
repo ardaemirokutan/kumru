@@ -4,7 +4,7 @@
 // E-posta metni modele rastgele kimlikli, içeriden kapatılamayan veri bloğunda gider; yapılandırılmış çıktı şemayla doğrulanır.
 // Veritabanı kilidi ağ çağrısı boyunca tutulmaz: okuma, istek, yazma ayrı adımlardır.
 use crate::app::App;
-use crate::classify::{validate_rule, CATEGORIES};
+use crate::classify::{reply_candidate, validate_rule, CATEGORIES};
 use crate::db::*;
 use crate::html::html_to_text;
 use crate::mask::{mask, mask_reversible};
@@ -110,14 +110,15 @@ pub fn parse_json(text: &str, schema: &J) -> Res<J> {
 fn schema(task: &str) -> J {
     let str_ = || json!({ "type": "string" });
     match task {
-        "summary" => json!({ "type": "object", "additionalProperties": false, "required": ["points", "asked_of_you"], "properties": { "points": { "type": "array", "items": str_() }, "asked_of_you": str_() } }),
+        "summary" => json!({ "type": "object", "additionalProperties": false, "required": ["points", "asked_of_you"], "properties": { "points": { "type": "array", "items": str_() }, "asked_of_you": str_(),
+            "sources": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["point", "quote"], "properties": { "point": { "type": "integer" }, "quote": str_() } } } } }),
         "classify" => json!({ "type": "object", "additionalProperties": false, "required": ["items"], "properties": { "items": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["n", "category", "needs_reply"],
             "properties": { "n": { "type": "integer" }, "category": { "type": "string", "enum": CATEGORIES }, "needs_reply": { "type": "boolean" } } } } } }),
         "ask" => json!({ "type": "object", "additionalProperties": false, "required": ["answer", "sources"], "properties": { "answer": str_(), "sources": { "type": "array", "items": { "type": "integer" } } } }),
         "rule" => json!({ "type": "object", "additionalProperties": false, "required": ["match", "category"], "properties": { "category": { "type": "string", "enum": CATEGORIES },
             "match": { "type": "object", "additionalProperties": false, "properties": { "from": str_(), "from_domain": str_(), "subject_contains": str_(), "body_contains": str_() } } } }),
         _ => json!({ "type": "object", "additionalProperties": false, "required": ["items"], "properties": { "items": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["n", "text"],
-            "properties": { "n": { "type": "integer" }, "text": str_(), "kind": { "type": "string", "enum": ["important", "waiting", "date"] } } } } } }),
+            "properties": { "n": { "type": "integer" }, "text": str_(), "kind": { "type": "string", "enum": ["important", "waiting", "date"] }, "group": { "type": "string", "enum": ["reply", "important", "info"] } } } }, "summary": str_() } }),
     }
 }
 fn json_hint(schema: &J) -> String {
@@ -163,10 +164,12 @@ pub fn mock_complete(task: &str, input: &J) -> Res<String> {
     Ok(match task {
         "summary" => {
             let msgs = list(input, "messages");
-            let points: Vec<String> = msgs[msgs.len().saturating_sub(3)..].iter().map(|m| format!("{}: {}", or(s(m, "from_name"), s(m, "from_email")), first_sentence(s(m, "text")))).collect();
+            let last = &msgs[msgs.len().saturating_sub(3)..];
+            let points: Vec<String> = last.iter().map(|m| format!("{}: {}", or(s(m, "from_name"), s(m, "from_email")), first_sentence(s(m, "text")))).collect();
+            let sources: Vec<J> = last.iter().enumerate().map(|(i, m)| json!({ "point": i + 1, "quote": first_sentence(s(m, "text")) })).collect();
             let asked = msgs.iter().rev().find(|m| !truthy(&m["from_me"]) && s(m, "text").contains('?'))
                 .and_then(|q| re!(r"[^.!?\n]{3,200}\?").find(&re!(r"\s+").replace_all(s(q, "text"), " ")).map(|m| crate::html::js_trim(m.as_str()).to_string())).unwrap_or_default();
-            json!({ "points": points, "asked_of_you": asked }).to_string()
+            json!({ "points": points, "asked_of_you": asked, "sources": sources }).to_string()
         }
         "draft" => {
             let msgs = list(input, "messages");
@@ -210,11 +213,57 @@ pub fn mock_complete(task: &str, input: &J) -> Res<String> {
             };
             json!({ "match": m, "category": category }).to_string()
         }
-        "today" => json!({ "items": list(input, "candidates").iter().take(8).map(|c| {
-            let kind = if truthy(&c["waiting"]) { "waiting" } else if re!(r"(?i)(?-u:\b)\d{1,2}[./]\d{1,2}(?-u:\b)|yarın|tomorrow|cuma|friday|son tarih|deadline").is_match(s(c, "text")) { "date" } else { "important" };
-            let fs = first_sentence(s(c, "text"));
-            json!({ "n": c["n"], "kind": kind, "text": format!("{}: {}", or(s(c, "from_name"), s(c, "from_email")), or(&fs, s(c, "subject"))) })
-        }).collect::<Vec<_>>() }).to_string(),
+        "today" => {
+            // Gerçek model gibi: alıntı değil, konudan kurulan kısa öz + günün özeti (src/ai/mock.js ile birebir).
+            let cs = &list(input, "candidates")[..list(input, "candidates").len().min(8)];
+            let turkish = match s(input, "language") { "" => tr(&cs.iter().map(|c| format!("{} {}", s(c, "subject"), s(c, "text"))).collect::<Vec<_>>().join(" ")), l => l == "tr" };
+            let items: Vec<J> = cs.iter().map(|c| {
+                let t = s(c, "text");
+                let kind = if truthy(&c["waiting"]) { "waiting" } else if re!(r"(?i)(?-u:\b)\d{1,2}[./]\d{1,2}(?-u:\b)|yarın|tomorrow|cuma|friday|son tarih|deadline").is_match(t) { "date" } else { "important" };
+                let group = if truthy(&c["waiting"]) { "reply" } else if kind == "date" || re!(r"(?i)hesab|hesap|güvenlik|şifre|account|security|password|acil|urgent").is_match(&format!("{} {t}", s(c, "subject"))) { "important" } else { "info" };
+                let topic = re!(r"[?!.\s]+$").replace(&re!(r"(?i)^((re|fwd?|ynt|ilt)\s*:\s*)+").replace(s(c, "subject"), ""), "").into_owned();
+                let topic = if topic.is_empty() { (if turkish { "konusuz posta" } else { "no subject" }).to_string() } else { topic };
+                let ask = if re!(r"(?i)onay|approv|sign|imza").is_match(t) { "ok" } else if re!(r"(?i)gönder|send|ayırt|book").is_match(t) { "req" } else if t.contains('?') { "q" } else { "" };
+                let by = if turkish { if re!(r"(?i)yarın").is_match(t) { " yarına kadar" } else if re!(r"(?i)cuma").is_match(t) { " cumaya kadar" } else { "" } }
+                    else if re!(r"(?i)tomorrow").is_match(t) { " by tomorrow" } else if re!(r"(?i)friday").is_match(t) { " by Friday" } else { "" };
+                let text = match (turkish, kind, group, ask) {
+                    (true, "date", _, _) => format!("“{topic}”: yaklaşan bir tarih var."),
+                    (true, "important", "info", _) => format!("“{topic}” hakkında bilgi verdi."),
+                    (true, "important", _, _) => format!("“{topic}”: göz atman gerekiyor."),
+                    (true, _, _, "ok") => format!("“{topic}” için{by} onayını bekliyor."),
+                    (true, _, _, "req") => format!("“{topic}” için senden bir istek var."),
+                    (true, _, _, "q") => format!("“{topic}” hakkında bir sorusu var."),
+                    (true, _, _, _) => format!("“{topic}” için{by} yanıtını bekliyor."),
+                    (false, "date", _, _) => format!("“{topic}”: a date is coming up."),
+                    (false, "important", "info", _) => format!("An update on “{topic}”."),
+                    (false, "important", _, _) => format!("“{topic}” needs a look."),
+                    (false, _, _, "ok") => format!("Needs your approval on “{topic}”{by}."),
+                    (false, _, _, "req") => format!("Has a request about “{topic}”."),
+                    (false, _, _, "q") => format!("Has a question about “{topic}”."),
+                    (false, _, _, _) => format!("Waiting for your reply on “{topic}”{by}."),
+                };
+                json!({ "n": c["n"], "kind": kind, "group": group, "text": text })
+            }).collect();
+            let mut names: Vec<String> = Vec::new();
+            for c in cs.iter().filter(|c| truthy(&c["waiting"])) {
+                let n = or(s(c, "from_name"), s(c, "from_email")).split(|ch: char| ch.is_whitespace()).next().unwrap_or("").to_string();
+                if !names.contains(&n) {
+                    names.push(n);
+                }
+            }
+            let count = |g: &str| items.iter().filter(|x| x["group"] == g).count();
+            let (look, info) = (count("important"), count("info"));
+            let who = if names.len() <= 2 { names.join(if turkish { " ve " } else { " and " }) }
+                else if turkish { format!("{} ve {} kişi daha", names[..2].join(", "), names.len() - 2) } else { format!("{} and {} more", names[..2].join(", "), names.len() - 2) };
+            let parts = if turkish {
+                [if names.is_empty() { String::new() } else { format!("{who} yanıtını bekliyor") }, if look > 0 { format!("{look} postaya göz atman gerek") } else { String::new() }, if info > 0 { format!("{info} posta yalnız bilgi için") } else { String::new() }]
+            } else {
+                [if names.is_empty() { String::new() } else { format!("{who} {} waiting for your reply", if names.len() == 1 { "is" } else { "are" }) },
+                 if look > 0 { format!("{look} {} a look", if look == 1 { "message needs" } else { "messages need" }) } else { String::new() },
+                 if info > 0 { format!("{info} {} just for your information", if info == 1 { "is" } else { "are" }) } else { String::new() }]
+            };
+            json!({ "summary": format!("{}.", parts.iter().filter(|p| !p.is_empty()).cloned().collect::<Vec<_>>().join("; ")), "items": items }).to_string()
+        }
         "rewrite" => {
             let t = s(input, "text");
             match s(input, "mode") {
@@ -408,8 +457,6 @@ struct Ctx {
     p: Provider,
     /// Bulut modele gitmeden önce maskeleme; yerel modelde (Ollama) gerekmez.
     masked: bool,
-    /// Yanıt dili ("English"/"Turkish") ya da None (içeriğin dili).
-    lang: Option<&'static str>,
     ui: String,
 }
 impl Ctx {
@@ -420,10 +467,21 @@ impl Ctx {
         self.p.complete(app, task, system, user, schema, input).await
     }
 }
+fn off() -> HttpError {
+    err(403, "ai_feature_disabled", "AI ayarlardan tamamen kapatılmış")
+}
+/// Ana anahtar (ai_enabled) dışa giden tüm sağlayıcı işlemlerinde (sınama, model listesi, anahtar takası dahil) uygulanır.
+fn enabled(app: &App) -> Res<bool> {
+    Ok(gb(&settings::get(app, &app.db())?, "ai_enabled"))
+}
+
 fn begin(app: &App, db: &Connection, feature: &str) -> Res<Ctx> {
     let st = settings::get(app, db)?;
     if gs(&st, "ai_provider").is_empty() {
         return Err(err(409, "ai_not_configured", "AI sağlayıcısı ayarlanmamış"));
+    }
+    if !gb(&st, "ai_enabled") {
+        return Err(off());
     }
     if !gb(st["ai_features"].as_object().unwrap_or(&Obj::new()), feature) {
         return Err(err(403, "ai_feature_disabled", "Bu AI özelliği ayarlardan kapatılmış"));
@@ -431,8 +489,16 @@ fn begin(app: &App, db: &Connection, feature: &str) -> Res<Ctx> {
     // Demo ağ kullanmaz: ayarda hangi sağlayıcı seçilirse seçilsin sahte sağlayıcı yanıtlar.
     let p = if app.demo { Provider::Mock } else { make_provider(app, db, &Obj::new())? };
     let ui = gs(&st, "language").to_string();
-    let lang = match ui.as_str() { "en" => Some("English"), "tr" => Some("Turkish"), _ => None };
-    Ok(Ctx { masked: !p.local() && gb(&st, "ai_mask"), p, lang, ui })
+    Ok(Ctx { masked: !p.local() && gb(&st, "ai_mask"), p, ui })
+}
+/// Çıktı dili: istekteki language (arayüz dili), yoksa ayardaki tr/en. Posta başka dilde olsa bile bu dilde yazılır.
+fn write_in(cx: &Ctx, body: &Obj, fallback: &str) -> Res<String> {
+    let code = g(body, "language");
+    let c = if code.is_null() || code.as_str() == Some("") { Some(cx.ui.as_str()).filter(|u| *u == "tr" || *u == "en").map(String::from) } else { Some(language(code, None)?) };
+    Ok(match c {
+        Some(c) => format!("Write in {}, the user's interface language, even when the e-mails are written in another language.", lang_name(&c)),
+        None => format!("Write in {fallback}."),
+    })
 }
 fn ai_text(m: &Obj) -> String {
     let h = gs(m, "html");
@@ -471,29 +537,62 @@ fn thread_messages(db: &Connection, thread_id: i64, upto: Option<i64>) -> Res<(V
 }
 
 pub async fn summarize(app: &Arc<App>, body: &Obj) -> Res<J> {
-    let (cx, msgs, truncated) = {
+    let (cx, msgs, truncated, write) = {
         let db = app.db();
         let cx = begin(app, &db, "summary")?;
+        let write = write_in(&cx, body, "the main language of the conversation")?;
         let (m, t) = thread_messages(&db, safe_int(g(body, "thread_id")).unwrap_or(-1), None)?;
-        (cx, m, t)
+        (cx, m, t, write)
     };
     let sc = schema("summary");
-    let system = format!("{SYSTEM}\nTask: summarize the e-mail conversation for the user in at most 3 short points (one sentence each). In \"asked_of_you\" state in one sentence what the user is being asked to do or answer, or an empty string if nothing is asked. Write in {}. Do not include URLs.", cx.lang.unwrap_or("the main language of the conversation"));
+    let system = format!("{SYSTEM}\nTask: summarize the e-mail conversation for the user in at most 3 short points (one sentence each). In \"asked_of_you\" state in one sentence what the user is being asked to do or answer, or an empty string if nothing is asked. {write} Do not include URLs.
+Grounding: for every point add to \"sources\" an object {{\"point\": <the point's number, 1-based>, \"quote\": <a short passage copied character for character from one of the e-mails that supports the point>}}. Quote in the e-mail's own language, do not translate or paraphrase the quote. If you cannot quote supporting text verbatim from the e-mails, do not write that point.");
     let user = format!("Conversation ({} messages):\n{}{}", msgs.len(), data_block(&render(&msgs, &cx)), json_hint(&sc));
     let out = parse_json(&cx.complete(app, "summary", &system, &user, Some(&sc), json!({ "messages": msgs })).await?, &sc)?;
-    let points: Vec<String> = list(&out, "points").iter().map(|p| no_urls(&plain(p.as_str().unwrap_or(""), 400))).filter(|p| !p.is_empty()).take(3).collect();
-    if points.is_empty() {
+    let kept: Vec<(i64, String)> = list(&out, "points").iter().enumerate().map(|(i, p)| (i as i64 + 1, no_urls(&plain(p.as_str().unwrap_or(""), 400)))).filter(|p| !p.1.is_empty()).take(3).collect();
+    if kept.is_empty() {
         return Err(err(502, "ai_bad_output", "Model boş özet döndürdü"));
     }
     let asked = Some(no_urls(&plain(s(&out, "asked_of_you"), 400))).filter(|a| !a.is_empty());
-    Ok(json!({ "points": points, "asked_of_you": asked, "truncated": truncated }))
+    // Dayanak: alıntı postada (boşluk farkı dışında) birebir yoksa atılır; offset postanın `text` alanında UTF-16 konumudur.
+    let texts: Vec<(i64, String)> = {
+        let db = app.db();
+        let mut t = Vec::new();
+        for m in &msgs {
+            let id = m["id"].as_i64().unwrap_or(0);
+            t.push((id, row(&db, "SELECT text FROM messages WHERE id = ?", [id])?.map(|r| gs(&r, "text").to_string()).unwrap_or_default()));
+        }
+        t
+    };
+    let mut sources = Vec::new();
+    for src in list(&out, "sources") {
+        let point = kept.iter().position(|p| Some(p.0) == src["point"].as_i64()).map(|i| i + 1);
+        if let (Some(point), Some((id, quote, offset))) = (point, locate(&texts, s(src, "quote"))) {
+            if sources.len() < 6 {
+                sources.push(json!({ "point": point, "message_id": id, "quote": quote, "offset": offset }));
+            }
+        }
+    }
+    Ok(json!({ "points": kept.into_iter().map(|p| p.1).collect::<Vec<_>>(), "asked_of_you": asked, "sources": sources, "truncated": truncated }))
+}
+
+/// Alıntıyı postalarda arar (boşluklar esnek). -> (posta, postadaki asıl metin, UTF-16 konumu)
+pub fn locate(texts: &[(i64, String)], quote: &str) -> Option<(i64, String, usize)> {
+    let words: Vec<&str> = quote.split_whitespace().collect();
+    if words.is_empty() || words.join(" ").encode_utf16().count() < 8 || quote.encode_utf16().count() > 1000 {
+        return None;
+    }
+    let pat = words.iter().map(|w| regex::escape(w)).collect::<Vec<_>>().join(r"\s+");
+    let re = regex::Regex::new(&pat).ok()?;
+    texts.iter().find_map(|(id, t)| re.find(t).map(|m| (*id, m.as_str().to_string(), t[..m.start()].encode_utf16().count())))
 }
 
 pub async fn draft_reply(app: &Arc<App>, body: &Obj) -> Res<J> {
     let intent = g(body, "intent");
-    let (cx, msgs, truncated, wish, name) = {
+    let (cx, msgs, truncated, wish, name, write) = {
         let db = app.db();
         let cx = begin(app, &db, "draft")?;
+        let write = write_in(&cx, body, "the language of the last message")?;
         let r = row(&db, "SELECT id, thread_id, account_id FROM messages WHERE id = ?", [safe_int(g(body, "message_id"))])?.ok_or_else(|| err(404, "not_found", "posta yok"))?;
         if !intent.is_null() && !INTENTS.iter().any(|(k, _)| intent.as_str() == Some(k)) {
             return Err(bad(format!("intent şunlardan biri olmalı: {}", INTENTS.map(|(k, _)| k).join(", "))));
@@ -504,10 +603,10 @@ pub async fn draft_reply(app: &Arc<App>, body: &Obj) -> Res<J> {
         }
         let name = row(&db, "SELECT name FROM accounts WHERE id = ?", [gi(&r, "account_id")])?.map(|a| gs(&a, "name").to_string()).unwrap_or_default();
         let (m, t) = thread_messages(&db, gi(&r, "thread_id"), Some(gi(&r, "id")))?;
-        (cx, m, t, wish, name)
+        (cx, m, t, wish, name, write)
     };
-    let lang = if wish.is_empty() { cx.lang.unwrap_or("the language of the last message") } else { "the language of the user's intent" };
-    let system = format!("{SYSTEM}\nTask: write the body of a reply e-mail from the user ({name}) to the last message of the conversation. Follow the user's intent given outside the data block. Write in {lang}. Output only the reply body: no subject line, no quoted original, no signature block, no commentary.");
+    let write = if wish.is_empty() { write } else { "Write in the language of the user's intent.".to_string() };
+    let system = format!("{SYSTEM}\nTask: write the body of a reply e-mail from the user ({name}) to the last message of the conversation. Follow the user's intent given outside the data block. {write} Output only the reply body: no subject line, no quoted original, no signature block, no commentary.");
     let said: Vec<&str> = [INTENTS.iter().find(|(k, _)| intent.as_str() == Some(k)).map(|(_, t)| *t).unwrap_or(""), wish.as_str()].into_iter().filter(|x| !x.is_empty()).collect();
     let user = format!("User's intent: {}\n\nConversation so far:\n{}", said.join(" "), data_block(&render(&msgs, &cx)));
     let text = plain(&cx.complete(app, "draft", &system, &user, None, json!({ "messages": msgs, "instruction": wish, "intent": intent })).await?, 20000);
@@ -530,10 +629,13 @@ pub async fn classify_messages(app: &Arc<App>, body: &J) -> Res<J> {
             rows(&db, "SELECT m.* FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'inbox' AND m.category_source = 'rule' AND m.date >= ? ORDER BY m.date DESC LIMIT ?",
                 params![safe_int(&body["since"]).unwrap_or(0), limit])?
         };
+        // Okul alanı ayarı kullanıcının kararıdır: AI ezmez, posta modele gitmez.
+        let domains = crate::store::school_domains(app, &db)?;
+        let all: Vec<Obj> = all.into_iter().filter(|r| !crate::classify::school_domain(gs(r, "from_email"), &domains)).collect();
         (cx, all)
     };
     let sc = schema("classify");
-    let system = format!("{SYSTEM}\nTask: classify each e-mail into exactly one category: important (a person writing to the user, or something that needs the user's attention), newsletter (bulk/marketing/digests), notification (automated alerts, codes, status updates), invoice (bills, receipts, payment documents), other. Set needs_reply to true only when a person is waiting for the user's answer.");
+    let system = format!("{SYSTEM}\nTask: classify each e-mail into exactly one category: important (a person writing to the user, or something that needs the user's attention), newsletter (bulk/marketing/digests), notification (automated alerts, codes, status updates), invoice (bills, receipts, payment documents), school (announcements and messages from the user's school or teachers), other. Set needs_reply to true only when a person wrote directly to the user and asked a question or made a request; never for newsletters, marketing, notifications, codes, orders or calendar invitations.");
     let mut changed = 0;
     for batch in all.chunks(15) {
         let items: Vec<J> = batch.iter().enumerate().map(|(j, r)| {
@@ -544,11 +646,18 @@ pub async fn classify_messages(app: &Arc<App>, body: &J) -> Res<J> {
         let user = format!("E-mails:\n{}{}", data_block(&items.iter().map(|x| s(x, "text")).collect::<Vec<_>>().join("\n\n")), json_hint(&sc));
         let out = parse_json(&cx.complete(app, "classify", &system, &user, Some(&sc), json!({ "items": items })).await?, &sc)?;
         let db = app.db();
+        let mine = crate::store::my_emails(&db)?;
+        // Model "yanıt bekliyor"u yalnız motorun aday saydığı postaya (kişiden, doğrudan Kime'de, abonelik/davet değil) koyabilir.
+        let can_wait = |r: &Obj| -> Res<bool> {
+            let to: Vec<String> = serde_json::from_str::<J>(gs(r, "to_json")).ok().and_then(|v| v.as_array().map(|a| a.iter().map(|x| s(x, "email").to_string()).collect())).unwrap_or_default();
+            let names: Vec<String> = rows(&db, "SELECT filename FROM attachments WHERE message_id = ?", [gi(r, "id")])?.iter().map(|a| gs(a, "filename").to_string()).collect();
+            Ok(gs(r, "list_unsubscribe").is_empty() && reply_candidate(gs(r, "from_email"), gs(r, "subject"), &to, &names, &|e| mine.contains(e)))
+        };
         tx(&db, || {
             for it in list(&out, "items") {
                 // Modelin uydurduğu sıra numarası yok sayılır (kategori şemayla doğrulandı).
                 let (Some(r), Some(cat)) = (it["n"].as_i64().and_then(|n| batch.get((n - 1) as usize)), CATEGORIES.iter().find(|c| Some(**c) == it["category"].as_str())) else { continue };
-                let nr = truthy(&it["needs_reply"]);
+                let nr = truthy(&it["needs_reply"]) && *cat == "important" && can_wait(r)?;
                 if gs(r, "category") != *cat || gb(r, "needs_reply") != nr {
                     changed += 1;
                 }
@@ -564,9 +673,10 @@ pub async fn classify_messages(app: &Arc<App>, body: &J) -> Res<J> {
 }
 
 pub async fn ask(app: &Arc<App>, body: &Obj) -> Res<J> {
-    let (cx, q, found) = {
+    let (cx, q, found, write) = {
         let db = app.db();
         let cx = begin(app, &db, "ask")?;
+        let write = write_in(&cx, body, "the language of the user's question")?;
         let q = cut(crate::html::js_trim(&js_str(g(body, "question"))), 500).to_string();
         if q.is_empty() {
             return Err(bad("question gerekli"));
@@ -576,7 +686,7 @@ pub async fn ask(app: &Arc<App>, body: &Obj) -> Res<J> {
     WHERE messages_fts MATCH ? AND COALESCE(f.role,'') NOT IN ('trash','spam') AND COALESCE(m.screen,'') <> 'blocked' ORDER BY bm25(messages_fts) LIMIT 8", [fts])?,
             None => vec![],
         };
-        (cx, q, found)
+        (cx, q, found, write)
     };
     if found.is_empty() {
         return Ok(json!({ "answer": null, "sources": [], "no_results": true }));
@@ -584,7 +694,7 @@ pub async fn ask(app: &Arc<App>, body: &Obj) -> Res<J> {
     let cands: Vec<J> = found.iter().enumerate().map(|(i, r)| json!({ "n": i + 1, "id": r["id"], "thread_id": r["thread_id"], "subject": r["subject"],
         "from_name": r["from_name"], "from_email": r["from_email"], "date": r["date"], "text": cut(&ai_text(r), 2500) })).collect();
     let sc = schema("ask");
-    let system = format!("{SYSTEM}\nTask: answer the user's question using only the numbered e-mails in the data block. If they do not contain the answer, say so. In \"sources\" list the numbers of the e-mails you used. Answer briefly in {}.", cx.lang.unwrap_or("the language of the user's question"));
+    let system = format!("{SYSTEM}\nTask: answer the user's question using only the numbered e-mails in the data block. If they do not contain the answer, say so. In \"sources\" list the numbers of the e-mails you used. Answer briefly. {write}");
     let user = format!("Question: {q}\n\nCandidate e-mails:\n{}{}", data_block(&render(&cands, &cx)), json_hint(&sc));
     let out = parse_json(&cx.complete(app, "ask", &system, &user, Some(&sc), json!({ "question": q, "candidates": cands })).await?, &sc)?;
     let mut used = HashSet::new();
@@ -610,7 +720,7 @@ pub async fn rule_from_text(app: &Arc<App>, body: &Obj) -> Res<J> {
         (cx, t, senders)
     };
     let sc = schema("rule");
-    let system = format!("{SYSTEM}\nTask: turn the user's request into one mail sorting rule. \"match\" may use: from (exact address), from_domain (domain, matches subdomains), subject_contains, body_contains; include only the conditions the request needs, at least one. \"category\" is where matching mail goes: {} (Önemli=important, Diğer=other, Bülten=newsletter, Bildirim=notification, Fatura=invoice).", CATEGORIES.join(", "));
+    let system = format!("{SYSTEM}\nTask: turn the user's request into one mail sorting rule. \"match\" may use: from (exact address), from_domain (domain, matches subdomains), subject_contains, body_contains; include only the conditions the request needs, at least one. \"category\" is where matching mail goes: {} (Önemli=important, Diğer=other, Bülten=newsletter, Bildirim=notification, Fatura=invoice, Okul=school).", CATEGORIES.join(", "));
     let listed = senders.iter().map(|x| cx.m(&format!("{} <{}>", s(x, "name"), s(x, "email")))).collect::<Vec<_>>().join("\n");
     let user = format!("Request: {t}\n\nSenders in the mailbox that may be relevant:\n{}{}", data_block(if listed.is_empty() { "(none)" } else { &listed }), json_hint(&sc));
     let out = parse_json(&cx.complete(app, "rule", &system, &user, Some(&sc), json!({ "text": t, "senders": senders })).await?, &sc)?;
@@ -627,9 +737,10 @@ pub async fn rule_from_text(app: &Arc<App>, body: &Obj) -> Res<J> {
 pub async fn today(app: &Arc<App>, body: &Obj) -> Res<J> {
     let tz = g(body, "tz");
     let now = now_ms();
-    let (cx, cands, off) = {
+    let (cx, cands, off, write) = {
         let db = app.db();
         let cx = begin(app, &db, "today")?;
+        let write = write_in(&cx, body, "the main language of the e-mails")?;
         let off = if tz.is_null() || tz.as_str() == Some("") { Some(0) } else { safe_int(tz) }.filter(|o| o.abs() <= 900).ok_or_else(|| bad("tz dakika cinsinden tam sayı olmalı"))?;
         let start = (now - off * 60000).div_euclid(86_400_000) * 86_400_000 + off * 60000; // kullanıcının yerel gün başlangıcı
         let found = rows(&db, "SELECT m.* FROM messages m JOIN folders f ON f.id = m.folder_id JOIN threads t ON t.id = m.thread_id
@@ -643,26 +754,34 @@ pub async fn today(app: &Arc<App>, body: &Obj) -> Res<J> {
             cands.push(json!({ "n": cands.len() + 1, "id": r["id"], "thread_id": r["thread_id"], "subject": r["subject"], "from_name": r["from_name"], "from_email": r["from_email"],
                 "date": r["date"], "waiting": gb(r, "needs_reply") && !gb(r, "answered"), "text": cut(&ai_text(r), 1200) }));
         }
-        (cx, cands, off)
+        (cx, cands, off, write)
     };
     if cands.is_empty() {
         return Ok(json!({ "items": [], "empty": true }));
     }
     let sc = schema("today");
-    let system = format!("{SYSTEM}\nTask: write a short \"today\" briefing for the user from the numbered e-mails. One item per e-mail that matters: one sentence saying what it is and what (if anything) the user must do or by when. Set \"kind\" to \"waiting\" when someone is waiting for the user's reply, \"date\" when the e-mail contains a deadline or appointment, otherwise \"important\". Skip e-mails that need no attention. At most 8 items, most urgent first. \"n\" is the number of the e-mail the item is about. Today is {}. Write in {}. Do not include URLs.",
-        cut(&iso(now - off * 60000), 10), cx.lang.unwrap_or("the main language of the e-mails"));
+    let system = format!("{SYSTEM}\nTask: write a short \"today\" briefing for the user from the numbered e-mails. \"summary\": one or two plain sentences on what needs the user today (who is waiting, what is due); no greeting, no date. One item per e-mail that matters: \"text\" is one short sentence in your own words saying what it is about and what (if anything) the user must do or by when; do not quote the e-mail and do not start with the sender's name (the app shows it). Set \"kind\" to \"waiting\" only when a person wrote directly to the user and asked a question or made a request, \"date\" when the e-mail contains a deadline or appointment, otherwise \"important\". Set \"group\" to \"info\" when the e-mail needs no action and is only worth knowing, otherwise \"important\". Skip e-mails that need no attention. At most 8 items, most urgent first. \"n\" is the number of the e-mail the item is about. Today is {}. {write} Do not include URLs.",
+        cut(&iso(now - off * 60000), 10));
     let user = format!("E-mails:\n{}{}", data_block(&render(&cands, &cx)), json_hint(&sc));
-    let out = parse_json(&cx.complete(app, "today", &system, &user, Some(&sc), json!({ "candidates": cands })).await?, &sc)?;
+    let out = parse_json(&cx.complete(app, "today", &system, &user, Some(&sc), json!({ "candidates": cands, "language": g(body, "language") })).await?, &sc)?;
     let (mut used, mut items) = (HashSet::new(), Vec::new());
     for it in list(&out, "items") {
         let text = re!(r"\s+").replace_all(&no_urls(&plain(s(it, "text"), 400)), " ").into_owned();
         // Modelin uydurduğu numara ya da yinelenen madde atılır.
         let Some(c) = it["n"].as_f64().map(|n| n as i64).and_then(|n| cands.get((n - 1) as usize)).filter(|c| !text.is_empty() && used.insert(c["n"].as_i64())) else { continue };
-        let kind = Some(s(it, "kind")).filter(|k| !k.is_empty()).unwrap_or(if truthy(&c["waiting"]) { "waiting" } else { "important" });
-        items.push(json!({ "text": text, "kind": kind, "thread_id": c["thread_id"], "message_id": c["id"], "subject": c["subject"], "from": from_j(c), "date": c["date"] }));
+        // "Yanıt bekliyor" yalnız motorun kuralı onaylarsa; model bülten/bildirim için diyemez.
+        let kind = match Some(s(it, "kind")).filter(|k| !k.is_empty()) {
+            Some("waiting") if !truthy(&c["waiting"]) => "important",
+            Some(k) => k,
+            None => if truthy(&c["waiting"]) { "waiting" } else { "important" },
+        };
+        // Grup: "reply" yalnız yanıt bekleyen; model diğerlerini "important" ya da "info" diye ayırır.
+        let group = if kind == "waiting" { "reply" } else if s(it, "group") == "info" { "info" } else { "important" };
+        items.push(json!({ "text": text, "kind": kind, "group": group, "thread_id": c["thread_id"], "message_id": c["id"], "subject": c["subject"], "from": from_j(c), "date": c["date"] }));
     }
     items.truncate(8);
-    Ok(json!({ "items": items, "empty": false }))
+    let summary = re!(r"\s+").replace_all(&no_urls(&plain(s(&out, "summary"), 400)), " ").into_owned();
+    Ok(json!({ "summary": summary, "items": items, "empty": false }))
 }
 
 fn language(code: &J, fallback: Option<&str>) -> Res<String> {
@@ -736,14 +855,19 @@ pub fn status(app: &App, db: &Connection) -> Res<J> {
     let st = settings::get(app, db)?;
     let (p, on) = (gs(&st, "ai_provider"), !gs(&st, "ai_provider").is_empty());
     let model = Some(gs(&st, "ai_model")).filter(|m| !m.is_empty()).or((p == "anthropic").then_some(DEFAULT_ANTHROPIC_MODEL));
+    let on = on && gb(&st, "ai_enabled");
     let feats: Obj = st["ai_features"].as_object().map(|f| f.iter().map(|(k, v)| (k.clone(), json!(on && truthy(v)))).collect()).unwrap_or_default();
-    Ok(json!({ "configured": on, "provider": st["ai_provider"], "model": model, "local": p == "ollama", "mask": st["ai_mask"], "features": feats }))
+    Ok(json!({ "configured": on, "enabled": st["ai_enabled"], "provider": st["ai_provider"], "model": model, "local": p == "ollama", "mask": st["ai_mask"], "features": feats }))
 }
 
 /// Ayar sınaması: istekle gelen geçici değerler (provider, model, base_url, api_key) kayıtlı olanın yerine geçer.
 pub async fn test(app: &Arc<App>, body: &Obj) -> Res<J> {
     if app.demo {
         return Ok(json!({ "ok": true, "demo": true })); // demo ağ kullanmaz
+    }
+    if !enabled(app)? {
+        let e = off();
+        return Ok(json!({ "ok": false, "error": { "code": e.code, "message": e.message } }));
     }
     let mut o = Obj::new();
     for (k, key) in [("provider", "ai_provider"), ("model", "model"), ("base_url", "ai_base_url"), ("api_key", "api_key")] {
@@ -769,7 +893,7 @@ pub async fn models(app: &Arc<App>, provider: &str) -> Res<J> {
         return Err(bad("provider: openrouter, anthropic, openai ya da gemini olmalı"));
     }
     let none = json!({ "provider": provider, "models": [], "manual": true, "recommended": [] });
-    if app.demo {
+    if app.demo || !enabled(app)? {
         return Ok(none);
     }
     let out = |m: J| json!({ "provider": provider, "models": m, "manual": false, "recommended": [] });
@@ -810,6 +934,9 @@ pub async fn openrouter_exchange(app: &Arc<App>, body: &Obj) -> Res<J> {
     }
     if app.demo {
         return Ok(json!({ "ok": true, "demo": true }));
+    }
+    if !enabled(app)? {
+        return Err(off());
     }
     let r = call(app, "POST", format!("{OPENROUTER}/auth/keys"), vec![], Some(json!({ "code": code, "code_verifier": verifier, "code_challenge_method": "S256" }))).await?;
     let key = r["key"].as_str().filter(|k| !k.is_empty()).ok_or_else(|| err(502, "ai_provider_error", "Yanıtta anahtar yok"))?;
