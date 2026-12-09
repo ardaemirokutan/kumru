@@ -119,11 +119,13 @@ test('sınıflandırma: AI yanıt bekliyor etiketini yalnız kişiden doğrudan 
 });
 
 test('Bugün: model "waiting" dese de yalnız gerçekten yanıt bekleyen madde öyle görünür', async () => {
-  const { app, add } = await setup('{"items":[{"n":1,"text":"Kampanya başladı.","kind":"waiting"}]}');
+  const { app, add } = await setup('{"summary":"Bir duyuru var.","items":[{"n":1,"text":"Kampanya başladı.","kind":"waiting","group":"reply"}]}');
   app.settings.patch({ ai_features: { today: true } });
   await add({ subject: 'Duyuru', text: 'Yeni dönem başladı.' });
   const out = await today(app, {});
   assert.equal(out.items[0].kind, 'important');
+  assert.equal(out.items[0].group, 'important');   // "reply" grubu da yalnız gerçekten bekleyende
+  assert.equal(out.summary, 'Bir duyuru var.');
 });
 
 // Arda (2026-12-09): "Özetler bazen İngilizce." Çıktı dili arayüz dili; posta İngilizce olsa bile.

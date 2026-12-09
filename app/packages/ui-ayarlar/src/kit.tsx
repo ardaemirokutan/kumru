@@ -1,6 +1,6 @@
 // Ortak yapı taşları + bağlam. Yalnız react-native bileşenleri; WebView yok.
 import React, { createContext, useContext, useMemo } from 'react';
-import { ActivityIndicator, Linking, Pressable, ScrollView, Switch, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Linking, Pressable, RefreshControl, ScrollView, Switch, Text, TextInput, View } from 'react-native';
 import { Icon } from '@kumru/ui/src/ui';
 import { useNavHeader } from '@kumru/ui/src/nav';
 import type { Theme } from './theme';
@@ -33,7 +33,8 @@ export const openUrl = (u?: string | null) => { if (u && /^https:\/\//.test(u)) 
 
 /** Ekran. native: başlık sistemin üst çubuğunda (yığındaki her sayfa ayrı ekran). sub: aynı sayfanın iç durumu (kural düzenleme
  *  gibi); sistem geri düğmesi bütün sayfayı kapattığı için iç durum kendi geri düğmesini çizer. large: kök sayfa (büyük başlık). */
-export function Screen({ title, onBack, backLabel, children, footer, large, sub }: { title: string; onBack?: () => void; backLabel?: string; children: React.ReactNode; footer?: React.ReactNode; large?: boolean; sub?: boolean }) {
+export function Screen({ title, onBack, backLabel, children, footer, large, sub, refresh }: { title: string; onBack?: () => void; backLabel?: string; children: React.ReactNode; footer?: React.ReactNode; large?: boolean; sub?: boolean;
+  refresh?: { busy: boolean; run: () => void } }) {   // refresh: çek-yenile
   const { theme: th, native } = useK();
   const sys = native && !sub;
   useNavHeader(sys ? { title, large } : null);
@@ -43,7 +44,7 @@ export function Screen({ title, onBack, backLabel, children, footer, large, sub 
         {onBack ? <Pressable accessibilityRole="button" accessibilityLabel={backLabel} onPress={onBack} hitSlop={8} style={{ minHeight: th.hit, flexDirection: 'row', alignItems: 'center', gap: 2, alignSelf: 'flex-start' }}><Icon name="back" size={22} color={th.colors.accent} /><Text style={{ color: th.colors.accent, fontSize: 17 }}>{backLabel}</Text></Pressable> : null}
         <Text accessibilityRole="header" style={{ color: th.colors.text, fontSize: sub ? 28 : th.title.size, fontWeight: th.title.weight as '700', letterSpacing: -0.7 }}>{title}</Text>
       </View>}
-      <ScrollView contentInsetAdjustmentBehavior={sys ? 'automatic' : undefined} contentContainerStyle={{ padding: 16, paddingBottom: 40, gap: 24 }} keyboardShouldPersistTaps="handled">{children}</ScrollView>
+      <ScrollView contentInsetAdjustmentBehavior={sys ? 'automatic' : undefined} refreshControl={refresh ? <RefreshControl refreshing={refresh.busy} onRefresh={refresh.run} tintColor={th.colors.text3} /> : undefined} contentContainerStyle={{ padding: 16, paddingBottom: 40, gap: 24 }} keyboardShouldPersistTaps="handled">{children}</ScrollView>
       {footer}
     </View>
   );

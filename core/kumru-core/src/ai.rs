@@ -117,7 +117,7 @@ fn schema(task: &str) -> J {
         "rule" => json!({ "type": "object", "additionalProperties": false, "required": ["match", "category"], "properties": { "category": { "type": "string", "enum": CATEGORIES },
             "match": { "type": "object", "additionalProperties": false, "properties": { "from": str_(), "from_domain": str_(), "subject_contains": str_(), "body_contains": str_() } } } }),
         _ => json!({ "type": "object", "additionalProperties": false, "required": ["items"], "properties": { "items": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["n", "text"],
-            "properties": { "n": { "type": "integer" }, "text": str_(), "kind": { "type": "string", "enum": ["important", "waiting", "date"] } } } } } }),
+            "properties": { "n": { "type": "integer" }, "text": str_(), "kind": { "type": "string", "enum": ["important", "waiting", "date"] }, "group": { "type": "string", "enum": ["reply", "important", "info"] } } } }, "summary": str_() } }),
     }
 }
 fn json_hint(schema: &J) -> String {
@@ -210,11 +210,57 @@ pub fn mock_complete(task: &str, input: &J) -> Res<String> {
             };
             json!({ "match": m, "category": category }).to_string()
         }
-        "today" => json!({ "items": list(input, "candidates").iter().take(8).map(|c| {
-            let kind = if truthy(&c["waiting"]) { "waiting" } else if re!(r"(?i)(?-u:\b)\d{1,2}[./]\d{1,2}(?-u:\b)|yarın|tomorrow|cuma|friday|son tarih|deadline").is_match(s(c, "text")) { "date" } else { "important" };
-            let fs = first_sentence(s(c, "text"));
-            json!({ "n": c["n"], "kind": kind, "text": format!("{}: {}", or(s(c, "from_name"), s(c, "from_email")), or(&fs, s(c, "subject"))) })
-        }).collect::<Vec<_>>() }).to_string(),
+        "today" => {
+            // Gerçek model gibi: alıntı değil, konudan kurulan kısa öz + günün özeti (src/ai/mock.js ile birebir).
+            let cs = &list(input, "candidates")[..list(input, "candidates").len().min(8)];
+            let turkish = match s(input, "language") { "" => tr(&cs.iter().map(|c| format!("{} {}", s(c, "subject"), s(c, "text"))).collect::<Vec<_>>().join(" ")), l => l == "tr" };
+            let items: Vec<J> = cs.iter().map(|c| {
+                let t = s(c, "text");
+                let kind = if truthy(&c["waiting"]) { "waiting" } else if re!(r"(?i)(?-u:\b)\d{1,2}[./]\d{1,2}(?-u:\b)|yarın|tomorrow|cuma|friday|son tarih|deadline").is_match(t) { "date" } else { "important" };
+                let group = if truthy(&c["waiting"]) { "reply" } else if kind == "date" || re!(r"(?i)hesab|hesap|güvenlik|şifre|account|security|password|acil|urgent").is_match(&format!("{} {t}", s(c, "subject"))) { "important" } else { "info" };
+                let topic = re!(r"[?!.\s]+$").replace(&re!(r"(?i)^((re|fwd?|ynt|ilt)\s*:\s*)+").replace(s(c, "subject"), ""), "").into_owned();
+                let topic = if topic.is_empty() { (if turkish { "konusuz posta" } else { "no subject" }).to_string() } else { topic };
+                let ask = if re!(r"(?i)onay|approv|sign|imza").is_match(t) { "ok" } else if re!(r"(?i)gönder|send|ayırt|book").is_match(t) { "req" } else if t.contains('?') { "q" } else { "" };
+                let by = if turkish { if re!(r"(?i)yarın").is_match(t) { " yarına kadar" } else if re!(r"(?i)cuma").is_match(t) { " cumaya kadar" } else { "" } }
+                    else if re!(r"(?i)tomorrow").is_match(t) { " by tomorrow" } else if re!(r"(?i)friday").is_match(t) { " by Friday" } else { "" };
+                let text = match (turkish, kind, group, ask) {
+                    (true, "date", _, _) => format!("“{topic}”: yaklaşan bir tarih var."),
+                    (true, "important", "info", _) => format!("“{topic}” hakkında bilgi verdi."),
+                    (true, "important", _, _) => format!("“{topic}”: göz atman gerekiyor."),
+                    (true, _, _, "ok") => format!("“{topic}” için{by} onayını bekliyor."),
+                    (true, _, _, "req") => format!("“{topic}” için senden bir istek var."),
+                    (true, _, _, "q") => format!("“{topic}” hakkında bir sorusu var."),
+                    (true, _, _, _) => format!("“{topic}” için{by} yanıtını bekliyor."),
+                    (false, "date", _, _) => format!("“{topic}”: a date is coming up."),
+                    (false, "important", "info", _) => format!("An update on “{topic}”."),
+                    (false, "important", _, _) => format!("“{topic}” needs a look."),
+                    (false, _, _, "ok") => format!("Needs your approval on “{topic}”{by}."),
+                    (false, _, _, "req") => format!("Has a request about “{topic}”."),
+                    (false, _, _, "q") => format!("Has a question about “{topic}”."),
+                    (false, _, _, _) => format!("Waiting for your reply on “{topic}”{by}."),
+                };
+                json!({ "n": c["n"], "kind": kind, "group": group, "text": text })
+            }).collect();
+            let mut names: Vec<String> = Vec::new();
+            for c in cs.iter().filter(|c| truthy(&c["waiting"])) {
+                let n = or(s(c, "from_name"), s(c, "from_email")).split(|ch: char| ch.is_whitespace()).next().unwrap_or("").to_string();
+                if !names.contains(&n) {
+                    names.push(n);
+                }
+            }
+            let count = |g: &str| items.iter().filter(|x| x["group"] == g).count();
+            let (look, info) = (count("important"), count("info"));
+            let who = if names.len() <= 2 { names.join(if turkish { " ve " } else { " and " }) }
+                else if turkish { format!("{} ve {} kişi daha", names[..2].join(", "), names.len() - 2) } else { format!("{} and {} more", names[..2].join(", "), names.len() - 2) };
+            let parts = if turkish {
+                [if names.is_empty() { String::new() } else { format!("{who} yanıtını bekliyor") }, if look > 0 { format!("{look} postaya göz atman gerek") } else { String::new() }, if info > 0 { format!("{info} posta yalnız bilgi için") } else { String::new() }]
+            } else {
+                [if names.is_empty() { String::new() } else { format!("{who} {} waiting for your reply", if names.len() == 1 { "is" } else { "are" }) },
+                 if look > 0 { format!("{look} {} a look", if look == 1 { "message needs" } else { "messages need" }) } else { String::new() },
+                 if info > 0 { format!("{info} {} just for your information", if info == 1 { "is" } else { "are" }) } else { String::new() }]
+            };
+            json!({ "summary": format!("{}.", parts.iter().filter(|p| !p.is_empty()).cloned().collect::<Vec<_>>().join("; ")), "items": items }).to_string()
+        }
         "rewrite" => {
             let t = s(input, "text");
             match s(input, "mode") {
@@ -666,10 +712,10 @@ pub async fn today(app: &Arc<App>, body: &Obj) -> Res<J> {
         return Ok(json!({ "items": [], "empty": true }));
     }
     let sc = schema("today");
-    let system = format!("{SYSTEM}\nTask: write a short \"today\" briefing for the user from the numbered e-mails. One item per e-mail that matters: one sentence saying what it is and what (if anything) the user must do or by when. Set \"kind\" to \"waiting\" only when a person wrote directly to the user and asked a question or made a request, \"date\" when the e-mail contains a deadline or appointment, otherwise \"important\". Skip e-mails that need no attention. At most 8 items, most urgent first. \"n\" is the number of the e-mail the item is about. Today is {}. {write} Do not include URLs.",
+    let system = format!("{SYSTEM}\nTask: write a short \"today\" briefing for the user from the numbered e-mails. \"summary\": one or two plain sentences on what needs the user today (who is waiting, what is due); no greeting, no date. One item per e-mail that matters: \"text\" is one short sentence in your own words saying what it is about and what (if anything) the user must do or by when; do not quote the e-mail and do not start with the sender's name (the app shows it). Set \"kind\" to \"waiting\" only when a person wrote directly to the user and asked a question or made a request, \"date\" when the e-mail contains a deadline or appointment, otherwise \"important\". Set \"group\" to \"info\" when the e-mail needs no action and is only worth knowing, otherwise \"important\". Skip e-mails that need no attention. At most 8 items, most urgent first. \"n\" is the number of the e-mail the item is about. Today is {}. {write} Do not include URLs.",
         cut(&iso(now - off * 60000), 10));
     let user = format!("E-mails:\n{}{}", data_block(&render(&cands, &cx)), json_hint(&sc));
-    let out = parse_json(&cx.complete(app, "today", &system, &user, Some(&sc), json!({ "candidates": cands })).await?, &sc)?;
+    let out = parse_json(&cx.complete(app, "today", &system, &user, Some(&sc), json!({ "candidates": cands, "language": g(body, "language") })).await?, &sc)?;
     let (mut used, mut items) = (HashSet::new(), Vec::new());
     for it in list(&out, "items") {
         let text = re!(r"\s+").replace_all(&no_urls(&plain(s(it, "text"), 400)), " ").into_owned();
@@ -681,10 +727,13 @@ pub async fn today(app: &Arc<App>, body: &Obj) -> Res<J> {
             Some(k) => k,
             None => if truthy(&c["waiting"]) { "waiting" } else { "important" },
         };
-        items.push(json!({ "text": text, "kind": kind, "thread_id": c["thread_id"], "message_id": c["id"], "subject": c["subject"], "from": from_j(c), "date": c["date"] }));
+        // Grup: "reply" yalnız yanıt bekleyen; model diğerlerini "important" ya da "info" diye ayırır.
+        let group = if kind == "waiting" { "reply" } else if s(it, "group") == "info" { "info" } else { "important" };
+        items.push(json!({ "text": text, "kind": kind, "group": group, "thread_id": c["thread_id"], "message_id": c["id"], "subject": c["subject"], "from": from_j(c), "date": c["date"] }));
     }
     items.truncate(8);
-    Ok(json!({ "items": items, "empty": false }))
+    let summary = re!(r"\s+").replace_all(&no_urls(&plain(s(&out, "summary"), 400)), " ").into_owned();
+    Ok(json!({ "summary": summary, "items": items, "empty": false }))
 }
 
 fn language(code: &J, fallback: Option<&str>) -> Res<String> {

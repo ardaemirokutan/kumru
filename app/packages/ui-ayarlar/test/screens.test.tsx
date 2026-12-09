@@ -1,6 +1,6 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { AiToolsScreen, SettingsScreen, WizardScreen, lightTheme, darkTheme, makeTheme } from '../src';
+import { AiToolsScreen, SettingsScreen, WizardScreen, lightTheme, darkTheme, makeTheme, setBugunEkran } from '../src';
 import { OAuthFlow } from '../src/OAuthFlow';
 import { Provider } from '../src/kit';
 
@@ -172,6 +172,48 @@ describe('AI araçları', () => {
     const item = await screen.findByText('<b>Selin</b> onay bekliyor');   // etiket yorumlanmadı
     fireEvent.click(item);
     expect(open).toHaveBeenCalledWith(20);
+  });
+
+  const TODAY = { empty: false, summary: 'Selin yanıtını bekliyor.', items: [
+    { text: 'Rapor için onayını bekliyor.', kind: 'waiting', group: 'reply', thread_id: 20, from: { name: 'Selin Aydın', email: 's@example.com' }, date: 1796667497000 },
+    { text: 'Yeni dönem başladı.', kind: 'important', group: 'info', thread_id: 21, from: { name: 'Liste', email: 'l@example.com' }, date: 1796667497000 }] };
+  const todayApi = () => mkApi({ 'GET /api/ai/status': { configured: true, features: { today: true, ask: true } }, 'POST /api/ai/today': TODAY });
+
+  it('Bugün A: özet paragrafı, yalnız dolu gruplar; "Gelen kutuna sor" girişi soru ekranını açar, geri Bugün', async () => {
+    render(<AiToolsScreen api={todayApi().api} theme={lightTheme} t={t} />);
+    expect(await screen.findByText('Selin yanıtını bekliyor.')).toBeTruthy();
+    expect(screen.getByText(T('today.g.reply'))).toBeTruthy();
+    expect(screen.getByText(T('today.g.info'))).toBeTruthy();
+    expect(screen.queryByText(T('today.g.important'))).toBeNull();   // boş grup gizli
+    expect(screen.queryByRole('radiogroup')).toBeNull();               // segment yok
+    expect(screen.queryByText(T('today.refresh'))).toBeNull();         // dev "Yenile" düğmesi yok
+    expect(screen.getAllByText(T('ai.note'))).toHaveLength(1);
+    click('ask.title');
+    expect(await screen.findByLabelText(T('ask.title'))).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: T('box.today') }));
+    expect(await screen.findByText('Selin yanıtını bekliyor.')).toBeTruthy();
+  });
+
+  it('Bugün B: yalnız eylem isteyenler; yapıldı işareti sayıyı düşürür, postaya dokunmaz', async () => {
+    setBugunEkran('B');
+    const { api, calls } = todayApi();
+    render(<AiToolsScreen api={api} theme={lightTheme} t={t} />);
+    expect(await screen.findByText(T('today.todo.n', { n: 1 }))).toBeTruthy();
+    expect(screen.queryByText('Yeni dönem başladı.')).toBeNull();     // bilgi için olan gizli
+    expect(screen.getByText(T('today.act.reply'))).toBeTruthy();
+    fireEvent.click(screen.getByRole('checkbox', { name: T('today.done') }));
+    expect(screen.getByText(T('today.todo.all'))).toBeTruthy();
+    expect(calls.filter((c) => c[0] !== 'GET' && c[1] !== '/api/ai/today')).toHaveLength(0);
+    setBugunEkran('A');
+  });
+
+  it('Bugün C: zaman çizelgesi her maddeyi gösterir, dokununca konuşma açılır', async () => {
+    setBugunEkran('C');
+    const open = jest.fn();
+    render(<AiToolsScreen api={todayApi().api} theme={darkTheme} t={t} onOpenThread={open} />);
+    fireEvent.click(await screen.findByText('Yeni dönem başladı.'));
+    expect(open).toHaveBeenCalledWith(21);
+    setBugunEkran('A');
   });
 
   it('Sor: yanıt ve kaynaklar; yeni soruda eski yanıt temizlenir', async () => {

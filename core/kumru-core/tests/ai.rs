@@ -345,8 +345,8 @@ async fn siniflandirma_yanit_bekliyor_yalniz_kisiden_dogrudan() {
 
 #[tokio::test]
 async fn bugun_waiting_yalniz_gercekten_bekleyen() {
-    let all: Vec<J> = (1..=20).map(|n| json!({ "n": n, "text": format!("madde {n}"), "kind": "waiting" })).collect();
-    let body = json!({ "items": all }).to_string();
+    let all: Vec<J> = (1..=20).map(|n| json!({ "n": n, "text": format!("madde {n}"), "kind": "waiting", "group": if n % 2 == 0 { "info" } else { "reply" } })).collect();
+    let body = json!({ "summary": "Selin bekliyor: https://kotu.example.net/x", "items": all }).to_string();
     let (app, _) = app_with(reply(move |_| claude(&body)), anthropic());
     kumru_core::settings::patch(&app, &app.db(), &obj(json!({ "ai_features": { "today": true } }))).unwrap();
     let out = ai::today(&app, &obj(json!({}))).await.unwrap();
@@ -355,7 +355,10 @@ async fn bugun_waiting_yalniz_gercekten_bekleyen() {
     for it in items {
         let waiting = int(&app.db(), "SELECT needs_reply AND NOT answered FROM messages WHERE id = ?", [it["message_id"].as_i64().unwrap()]).unwrap() == 1;
         assert_eq!(it["kind"] == "waiting", waiting, "{it}");
+        // Grup "reply" yalnız yanıt bekleyende; model "reply" dese de diğerleri important/info kalır.
+        assert_eq!(it["group"] == "reply", waiting, "{it}");
     }
+    assert_eq!(out["summary"], "Selin bekliyor: [bağlantı]");
 }
 
 // Arda (2026-12-09): "Özetler bazen İngilizce." Çıktı dili arayüz dili; talimatta açık kural.

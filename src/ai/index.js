@@ -68,8 +68,8 @@ const S = {
   ask: { type: 'object', additionalProperties: false, required: ['answer', 'sources'], properties: { answer: { type: 'string' }, sources: { type: 'array', items: { type: 'integer' } } } },
   rule: { type: 'object', additionalProperties: false, required: ['match', 'category'], properties: { category: { type: 'string', enum: CATEGORIES },
     match: { type: 'object', additionalProperties: false, properties: { from: { type: 'string' }, from_domain: { type: 'string' }, subject_contains: { type: 'string' }, body_contains: { type: 'string' } } } } },
-  today: { type: 'object', additionalProperties: false, required: ['items'], properties: { items: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['n', 'text'],
-    properties: { n: { type: 'integer' }, text: { type: 'string' }, kind: { type: 'string', enum: ['important', 'waiting', 'date'] } } } } } },
+  today: { type: 'object', additionalProperties: false, required: ['items'], properties: { summary: { type: 'string' }, items: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['n', 'text'],
+    properties: { n: { type: 'integer' }, text: { type: 'string' }, kind: { type: 'string', enum: ['important', 'waiting', 'date'] }, group: { type: 'string', enum: ['reply', 'important', 'info'] } } } } } },
 };
 const jsonHint = (schema) => `\nReply with one JSON object only, matching this JSON Schema exactly:\n${JSON.stringify(schema)}`;
 
@@ -238,9 +238,9 @@ export async function today(app, { tz, language: lng } = {}) {
       waiting: !!r.needs_reply && !r.answered, text: aiText(r).slice(0, 1200) });
   }
   if (!candidates.length) return { items: [], empty: true };
-  const system = `${SYSTEM}\nTask: write a short "today" briefing for the user from the numbered e-mails. One item per e-mail that matters: one sentence saying what it is and what (if anything) the user must do or by when. Set "kind" to "waiting" only when a person wrote directly to the user and asked a question or made a request, "date" when the e-mail contains a deadline or appointment, otherwise "important". Skip e-mails that need no attention. At most 8 items, most urgent first. "n" is the number of the e-mail the item is about. Today is ${new Date(now - off * 60000).toISOString().slice(0, 10)}. ${write} Do not include URLs.`;
+  const system = `${SYSTEM}\nTask: write a short "today" briefing for the user from the numbered e-mails. "summary": one or two plain sentences on what needs the user today (who is waiting, what is due); no greeting, no date. One item per e-mail that matters: "text" is one short sentence in your own words saying what it is about and what (if anything) the user must do or by when; do not quote the e-mail and do not start with the sender's name (the app shows it). Set "kind" to "waiting" only when a person wrote directly to the user and asked a question or made a request, "date" when the e-mail contains a deadline or appointment, otherwise "important". Set "group" to "info" when the e-mail needs no action and is only worth knowing, otherwise "important". Skip e-mails that need no attention. At most 8 items, most urgent first. "n" is the number of the e-mail the item is about. Today is ${new Date(now - off * 60000).toISOString().slice(0, 10)}. ${write} Do not include URLs.`;
   const user = `E-mails:\n${dataBlock(render(candidates, m))}${jsonHint(S.today)}`;
-  const out = parseJson(await provider.complete({ task: 'today', system, user, schema: S.today, input: { candidates } }), S.today);
+  const out = parseJson(await provider.complete({ task: 'today', system, user, schema: S.today, input: { candidates, language: lng ?? null } }), S.today);
   const used = new Set(), items = [];
   for (const it of out.items) {
     const c = candidates[it.n - 1], text = noUrls(plain(it.text, 400)).replace(/\s+/g, ' ');
@@ -248,9 +248,11 @@ export async function today(app, { tz, language: lng } = {}) {
     used.add(c.n);
     // "Yanıt bekliyor" yalnız motorun kuralı onaylarsa; model bülten/bildirim için diyemez.
     const kind = it.kind === 'waiting' && !c.waiting ? 'important' : it.kind || (c.waiting ? 'waiting' : 'important');
-    items.push({ text, kind, thread_id: c.thread_id, message_id: c.id, subject: c.subject, from: { name: c.from_name, email: c.from_email }, date: c.date });
+    // Grup: "reply" yalnız yanıt bekleyen; model diğerlerini "important" ya da "info" diye ayırır.
+    const group = kind === 'waiting' ? 'reply' : it.group === 'info' ? 'info' : 'important';
+    items.push({ text, kind, group, thread_id: c.thread_id, message_id: c.id, subject: c.subject, from: { name: c.from_name, email: c.from_email }, date: c.date });
   }
-  return { items: items.slice(0, 8), empty: false };
+  return { summary: noUrls(plain(out.summary || '', 400)).replace(/\s+/g, ' '), items: items.slice(0, 8), empty: false };
 }
 
 const LANGS = { tr: 'Turkish', en: 'English', de: 'German', fr: 'French', es: 'Spanish', it: 'Italian', ru: 'Russian', ar: 'Arabic', nl: 'Dutch', pt: 'Portuguese', ja: 'Japanese', zh: 'Chinese' };

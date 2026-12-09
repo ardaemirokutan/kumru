@@ -32,7 +32,7 @@ export type ComposeBody = {
   subject: string; text: string; reply_to_message_id?: number; forward_attachment_ids?: number[]; attachments?: number[];
 };
 export type Prefill = ComposeBody & { signature?: string; forward_attachments?: { id: number; filename: string; size: number }[] };
-export type AiToday = { empty: boolean; items: { text: string; kind: 'waiting' | 'date' | 'important'; thread_id: number; message_id?: number; subject?: string; from?: Addr; date?: number }[] };
+export type AiToday = { empty: boolean; summary?: string; items: { text: string; kind: 'waiting' | 'date' | 'important'; group?: 'reply' | 'important' | 'info'; thread_id: number; message_id?: number; subject?: string; from?: Addr; date?: number }[] };
 export type AiSummary = { points: string[]; asked_of_you: string | null; truncated: boolean };
 export type AiAnswer = { answer: string | null; no_results: boolean; sources: { message_id: number; thread_id: number; subject: string; from: Addr; date: number }[] };
 export type ListParams = { box?: string; folder_id?: number; account_id?: number; tab?: string; q?: string; limit?: number; cursor?: string | null };

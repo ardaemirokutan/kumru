@@ -695,12 +695,12 @@ Hiçbir şey kaydedilmez. Arayüz kuralı ve "N postayı etkiler" önizlemesini 
 ### `POST /api/ai/today` - "Bugün" özeti (v0.2, kullanıcı isteyince)
 İstek: `{"tz": -180, "language": "tr"}` (`new Date().getTimezoneOffset()`; "bugün"ün başlangıcı buna göre hesaplanır, verilmezse UTC).
 ```json
-{"empty": false, "items": [
-  {"text": "Selin sunum için yarın öğlene kadar son onayını bekliyor.", "kind": "waiting", "thread_id": 20, "message_id": 61,
+{"empty": false, "summary": "Selin ve Elif yanıtını bekliyor; sözleşme için son gün 20 Aralık.", "items": [
+  {"text": "Sunum için yarın öğlene kadar son onayını bekliyor.", "kind": "waiting", "group": "reply", "thread_id": 20, "message_id": 61,
    "subject": "Q4 raporu taslağı", "from": {"name": "Selin Aydın", "email": "selin@sirket.example.com"}, "date": 1796667497000}
 ]}
 ```
-Girdi: bugün gelen Önemli postalar + son 14 günün yanıt bekleyen postaları (en çok 20 konuşma). `kind`: `waiting` (yanıt bekliyor), `date` (tarih/son gün içeriyor), `important`. En çok 8 madde; her madde tıklanınca `thread_id` açılır. Aday posta yoksa model çağrılmaz: `{"items": [], "empty": true}`. Hiçbir şeyi değiştirmez.
+Girdi: bugün gelen Önemli postalar + son 14 günün yanıt bekleyen postaları (en çok 20 konuşma). `summary`: günün bir iki cümlelik özeti (selam/tarih yok; model vermezse `""`). `text`: maddenin modelin kendi sözüyle tek cümlelik özü (alıntı değil, gönderen adıyla başlamaz; arayüz adı ayrıca gösterir). `kind`: `waiting` (yanıt bekliyor), `date` (tarih/son gün içeriyor), `important`. `group` (arayüzde gruplama): `reply` yalnız `kind` `waiting` ise (motorun yanıt bekliyor kuralı), diğerleri `important` (eylem ister) ya da `info` (yalnız bilgi için). En çok 8 madde; her madde tıklanınca `thread_id` açılır. Aday posta yoksa model çağrılmaz: `{"items": [], "empty": true}`. Hiçbir şeyi değiştirmez.
 
 ### `POST /api/ai/rewrite` - yazarken metni dönüştür (v0.2)
 İstek: `{"text": "toplantı yarın 3te gelirmisin", "mode": "fix"}`; `mode`: `shorten` (kısalt), `formal` (resmileştir), `friendly` (samimileştir), `fix` (yazımı düzelt), `translate` (çevir; `"language"` zorunlu).

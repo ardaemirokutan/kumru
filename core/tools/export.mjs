@@ -124,6 +124,13 @@ const mock = [
   { task: 'rule', input: { text: 'Sepetim postaları faturaya gitsin', senders: [{ name: 'Elif', email: 'e@example.net' }, { name: 'Sepetim', email: 'fatura@sepetim.example.com' }] } },
   { task: 'rule', input: { text: '"haftalık" geçenler bülten olsun', senders: [] } },
   { task: 'today', input: { candidates: [{ n: 1, waiting: true, from_name: 'A', from_email: 'a@example.net', text: 'Cuma gününe kadar döner misin?', subject: 's' }, { n: 2, waiting: false, from_name: '', from_email: 'b@example.net', text: 'Son tarih 15.12 unutma', subject: 's2' }, { n: 3, waiting: false, from_name: 'C', from_email: 'c@example.net', text: '', subject: 'yalnız konu' }] } },
+  ...[null, 'tr', 'en', 'de'].map((language) => ({ task: 'today', input: { language, candidates: [
+    { n: 1, waiting: true, from_name: 'Selin Aydın', from_email: 's@example.net', text: 'Yarın öğlene kadar onayını verebilir misin?', subject: 'Re: Re: Q4 raporu taslağı' },
+    { n: 2, waiting: true, from_name: '', from_email: 'can@example.net', text: 'Kaporayı sen gönderebilir misin? cumaya kadar', subject: 'Fwd: Gezi?' },
+    { n: 3, waiting: true, from_name: 'Alex Morgan', from_email: 'a@example.org', text: 'Hi, are you free tomorrow?', subject: 'Call' },
+    { n: 4, waiting: true, from_name: 'Selin Aydın', from_email: 's@example.net', text: 'Tamam.', subject: '' },
+    { n: 5, waiting: false, from_name: 'Banka', from_email: 'b@example.com', text: 'Hesabınızda olağan dışı hareket var.', subject: 'Güvenlik' },
+    { n: 6, waiting: false, from_name: 'Liste', from_email: 'l@example.com', text: 'Yeni dönem başladı.', subject: 'Duyuru!' }] } })),
   ...['shorten', 'formal', 'friendly', 'fix', 'translate'].flatMap((mode) => [{ task: 'rewrite', input: { text: 'merhaba  dünya .  nasılsın ? iyi misin', mode, language: 'en' } }, { task: 'rewrite', input: { text: 'hello  world . how are you ? ıssız', mode, language: 'tr' } }]),
   { task: 'translate', input: { subject: 'Konu', text: 'Metin', language: 'en' } },
 ];
