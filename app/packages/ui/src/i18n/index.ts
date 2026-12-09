@@ -4,7 +4,8 @@ import { D as WEB } from './strings';
 // Yalnız yerel uygulamada olan metinler (web'de karşılığı yok).
 const D: Record<string, [string, string]> = {
   ...WEB,
-  'native.settings.soon': ['Ayarlar, hesap ekleme ve yapay zekâ araçları bir sonraki sürümde bu ekrana gelecek.', 'Settings, adding accounts and AI tools will arrive on this screen in the next version.'],
+  // Telefonda adımlar şifre kutusunun yanında değil üstünde durur (web yan yana gösterir).
+  'wiz.password.h': ['Normal şifreniz değil; yukarıdaki adımlarla aldığınız özel şifre.', 'Not your normal password; the special one from the steps above.'],
 };
 
 export type Lang = 'tr' | 'en';

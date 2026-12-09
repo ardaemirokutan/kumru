@@ -3,8 +3,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Platform as RNPlatform, Pressable, SafeAreaView, Text, TextInput, View, useColorScheme, useWindowDimensions } from 'react-native';
 import { KumruClient, type Account, type Counts, type Folder, type Message, type Session, type Category } from './api';
-import { setLang, t, errText } from './i18n';
-import { colors, ThemeContext, size, hair } from './theme';
+import { SettingsScreen, WizardScreen, AiToolsScreen, makeTheme, type StyleName } from '@kumru/ui-ayarlar';
+import { setLang, lang as curLang, t, errText } from './i18n';
+import { ThemeContext, size, hair, type Colors } from './theme';
 import { Icon, Toast, type ToastMsg } from './ui';
 import { Sidebar } from './screens/Sidebar';
 import { MailList, title } from './screens/MailList';
@@ -35,14 +36,24 @@ export function KumruApp({ engine, platform }: KumruAppProps) {
   const [route, setRoute] = useState<Route>({ box: 'inbox', tab: 'important', q: '' });
   const [openId, setOpenId] = useState<number | null>(null);
   const [compose, setCompose] = useState<ComposeReq | null>(null);
-  const [settings, setSettings] = useState(false);
+  const [panel, setPanel] = useState<null | 'settings' | 'ai'>(null);
+  const [aiTab, setAiTab] = useState<'today' | 'ask'>('today');
+  const [ai, setAi] = useState<{ today?: boolean; ask?: boolean }>({});
+  const [firstRun, setFirstRun] = useState(false);
+  const [styleName, setStyleName] = useState<StyleName>('sade');   // yalnız bellekte: cihazda saklama sonraki iş
+  const settings = panel === 'settings';
   const [navOpen, setNavOpen] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [toast, setToast] = useState<ToastMsg | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const dark = themePref === 'dark' || (themePref !== 'light' && sys === 'dark');
-  const theme = useMemo(() => ({ c: dark ? colors.dark : colors.light, dark }), [dark]);
+  const ayarTheme = useMemo(() => makeTheme(dark ? 'dark' : 'light', styleName), [dark, styleName]);
+  const theme = useMemo(() => ({ c: ayarTheme.colors, dark }), [ayarTheme, dark]);
+  const api = useMemo(() => ({
+    get: (p: string) => client.request('GET', p), post: (p: string, b: unknown = {}) => client.request('POST', p, b),
+    patch: (p: string, b: unknown) => client.request('PATCH', p, b), del: (p: string) => client.request('DELETE', p),
+  }), [client]);
 
   const show = useCallback((text: string, action?: ToastMsg['action'], ms = 5000) => {
     if (toastTimer.current) clearTimeout(toastTimer.current);
@@ -52,8 +63,10 @@ export function KumruApp({ engine, platform }: KumruAppProps) {
   const notify = useCallback((s: string) => show(s), [show]);
 
   const refreshMeta = useCallback(async () => {
-    const [f, a] = await Promise.all([client.folders(), client.accounts()]);
+    const [f, a, st] = await Promise.all([client.folders(), client.accounts(), client.request<{ configured?: boolean; features?: { today?: boolean; ask?: boolean } }>('GET', '/api/ai/status').catch(() => null)]);
     setFolders(f.folders); setCounts(f.counts); setAccounts(a.accounts);
+    setAi(st?.configured ? st.features || {} : {});
+    return a.accounts;
   }, [client]);
 
   const boot = useCallback(async () => {
@@ -64,7 +77,7 @@ export function KumruApp({ engine, platform }: KumruAppProps) {
       if (s.authenticated) {
         const st = await client.settings().catch(() => ({} as { language?: string; theme?: string; undo_send_seconds?: number }));
         setLang(st.language); setThemePref(st.theme || 'auto'); setUndoSec(st.undo_send_seconds ?? 10); setLangTick((x) => x + 1);
-        await refreshMeta();
+        if (!(await refreshMeta()).length) setFirstRun(true);   // hesap yoksa sihirbaz
       } else setLang(null);
       setSession(s);
     } catch (e) { setLang(null); setFatal(errText(e as Error)); }
@@ -73,7 +86,7 @@ export function KumruApp({ engine, platform }: KumruAppProps) {
 
   const go = useCallback((r: Partial<Route>) => {
     setRoute((o) => ({ ...o, ...r, tab: r.tab || (r.box && r.box !== o.box ? 'important' : o.tab) }));
-    setSettings(false); setNavOpen(false);
+    setPanel(null); setNavOpen(false);
     if (r.box !== undefined || r.q !== undefined || r.accountId !== undefined || r.folderId !== undefined || r.tab) setOpenId(null);
   }, []);
 
@@ -106,37 +119,46 @@ export function KumruApp({ engine, platform }: KumruAppProps) {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (compose) { setCompose(null); return true; }
       if (navOpen) { setNavOpen(false); return true; }
-      if (settings) { setSettings(false); return true; }
+      if (panel) { setPanel(null); return true; }
       if (openId != null && phone) { setOpenId(null); return true; }
       return false;
     });
     return () => sub.remove();
-  }, [compose, navOpen, settings, openId, phone]);
+  }, [compose, navOpen, panel, openId, phone]);
 
   const { c } = theme;
   let body: React.ReactNode;
   if (fatal) body = <Center c={c} text={fatal} action={{ label: t('retry'), run: boot }} />;
   else if (!session) body = <Center c={c} text={t('loading')} />;
   else if (!session.authenticated) body = <Login client={client} session={session} onDone={boot} c={c} />;
-  else {
+  else if (firstRun) {
+    const done = () => { setFirstRun(false); refreshMeta().catch(() => {}); };
+    body = <WizardScreen api={api} theme={ayarTheme} t={(k, v) => t(k, v)} lang={curLang()} first onAdded={() => { refreshMeta().catch(() => {}); }} onClose={done} />;
+  } else {
     const folderName = folders.find((f) => f.id === route.folderId)?.name;
     const sidebar = (drawer: boolean) => (
       <Sidebar route={route} counts={counts} folders={folders} accounts={accounts} demo={session.demo} drawer={drawer} go={go}
-        onCompose={() => { setNavOpen(false); setCompose({ mode: 'new' }); }} onSettings={() => { setSettings(true); setNavOpen(false); setOpenId(null); }}
+        onCompose={() => { setNavOpen(false); setCompose({ mode: 'new' }); }} onSettings={() => { setPanel('settings'); setNavOpen(false); setOpenId(null); }}
+        ai={ai} onAi={(tab) => { setAiTab(tab); setPanel('ai'); setNavOpen(false); setOpenId(null); }} panelOn={panel !== null} aiOn={panel === 'ai' ? aiTab : null}
         onClose={drawer ? () => setNavOpen(false) : undefined} settingsOn={settings} />
     );
     const list = (
-      <MailList client={client} route={route} go={go} counts={counts} accounts={accounts} openId={openId} onOpen={(id) => { setSettings(false); setOpenId(id); }}
+      <MailList client={client} route={route} go={go} counts={counts} accounts={accounts} openId={openId} onOpen={(id) => { setPanel(null); setOpenId(id); }}
         onOpenDraft={(d) => setCompose({ mode: 'new', draft: d })} onMenu={layout === 'wide' ? undefined : () => setNavOpen(true)}
         act={act} reloadKey={reloadKey} touch={touch} phone={phone} notify={notify} />
     );
-    const reader = settings ? <SettingsSoon c={c} onBack={phone ? () => setSettings(false) : undefined} />
+    const close = layout === 'wide' ? undefined : () => setPanel(null);
+    const common = { api, theme: ayarTheme, t: (k: string, v?: Record<string, string | number>) => t(k, v), lang: curLang(), onClose: close };
+    const reader = settings ? (
+      <SettingsScreen {...common} style={styleName} onStyleChange={setStyleName}
+        onSettingsChange={(st: { language?: string; theme?: string; undo_send_seconds?: number }) => { setLang(st.language); setThemePref(st.theme || 'auto'); setUndoSec(st.undo_send_seconds ?? 10); setLangTick((x) => x + 1); }} />
+    ) : panel === 'ai' ? <AiToolsScreen key={aiTab} {...common} initialTab={aiTab} onOpenThread={(id) => { setPanel(null); setOpenId(id); }} />
       : openId != null ? (
         <ThreadView key={openId} client={client} id={openId} phone={phone} accounts={accounts} backLabel={title(route, folderName)} onBack={phone ? () => setOpenId(null) : undefined}
           act={act} notify={notify} reloadKey={reloadKey}
           onReply={(mode, m: Message) => setCompose({ mode, messageId: m.id })} />
       ) : phone ? null : <Greeting c={c} counts={counts} />;
-    const fab = (phone || layout === 'mid') && !compose && !(phone && (openId != null || settings)) ? (
+    const fab = (phone || layout === 'mid') && !compose && !(phone && (openId != null || panel)) ? (
       <Pressable accessibilityRole="button" accessibilityLabel={t('compose')} onPress={() => setCompose({ mode: 'new' })}
         style={({ pressed }) => ({ position: 'absolute', right: phone ? 18 : undefined, left: phone ? undefined : Math.max(340, width * 0.38) - 76, bottom: 20, width: 58, height: 58, borderRadius: 29,
           backgroundColor: c.accentFill, alignItems: 'center', justifyContent: 'center', transform: [{ scale: pressed ? 0.9 : 1 }],
@@ -183,7 +205,7 @@ export function KumruApp({ engine, platform }: KumruAppProps) {
   );
 }
 
-type C = typeof colors.light;
+type C = Colors;
 function Center({ c, text, action }: { c: C; text: string; action?: { label: string; run: () => void } }) {
   return (
     <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 14 }}>
@@ -225,21 +247,6 @@ function Greeting({ c, counts }: { c: C; counts: Counts }) {
       </View>
       <Text style={{ fontSize: 26, fontWeight: '700', letterSpacing: -0.5, color: c.text }}>{t(`greet.${g}`)}</Text>
       <Text style={{ fontSize: 15.5, color: c.text2 }}>{n ? t('greet.unread', { n }) : t('greet.clear')}</Text>
-    </View>
-  );
-}
-
-// Ayarlar sonraki turda gelecek (hesap sihirbazı, AI araçları ile birlikte); şimdilik yer tutucu.
-function SettingsSoon({ c, onBack }: { c: C; onBack?: () => void }) {
-  return (
-    <View style={{ flex: 1, backgroundColor: c.bg }}>
-      {onBack ? (
-        <Pressable accessibilityRole="button" onPress={onBack} style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, paddingHorizontal: 4 }}>
-          <Icon name="back" size={24} color={c.accent} /><Text style={{ fontSize: 17, color: c.accent }}>{t('back')}</Text>
-        </Pressable>
-      ) : null}
-      <Text accessibilityRole="header" style={{ fontSize: 30, fontWeight: '700', color: c.text, padding: 16 }}>{t('settings')}</Text>
-      <Text style={{ fontSize: 15.5, color: c.text2, paddingHorizontal: 16 }}>{t('native.settings.soon')}</Text>
     </View>
   );
 }
