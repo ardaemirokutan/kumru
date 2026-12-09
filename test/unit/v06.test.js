@@ -8,11 +8,11 @@ import path from 'node:path';
 import { makeApp, serve } from './helpers.js';
 import { createApp } from '../../src/app.js';
 import { insertAccount } from '../../src/accounts.js';
-import { listThreads, getThread } from '../../src/store.js';
+import { listThreads, getThread, ingest } from '../../src/store.js';
 import { parseQuery } from '../../src/search.js';
 import { openDb, MIGRATIONS } from '../../src/db.js';
 import { summarize, classifyMessages, ask, today, draftReply, translate } from '../../src/ai/index.js';
-import { FakeImapServer } from './fake-imap.js';
+import { FakeImapServer, compose } from './fake-imap.js';
 
 const subjects = (app, q, extra = {}) => listThreads(app, { box: 'all', q, ...extra }).threads.map((t) => t.subject);
 
@@ -48,6 +48,17 @@ test('arama: from/to/subject/has/is/in/before/after süzgeçleri, tam ifade, Tü
   assert.deepEqual(p.params, [d0.getTime(), d0.getTime() - day]);
   assert.deepEqual(p.filters, [{ key: 'after', value: 'bugün' }, { key: 'before', value: 'dün' }]);
   await app.close();
+});
+
+test('arama: göreli gün yaz saati geçişinde de takvim günüyle hesaplanır (dün = önceki günün yerel gece yarısı)', () => {
+  const tz = process.env.TZ;
+  process.env.TZ = 'Europe/Berlin'; // 2026-03-29 03:00'te yaz saatine geçer (o gün 23 saat)
+  try {
+    const now = new Date(2026, 2, 30, 12).getTime();
+    assert.deepEqual(parseQuery('after:dün before:hafta', now).params, [new Date(2026, 2, 29).getTime(), new Date(2026, 2, 23).getTime()]);
+    const fall = new Date(2026, 9, 26, 12).getTime(); // 2026-10-25 kış saatine dönüş (o gün 25 saat)
+    assert.deepEqual(parseQuery('after:dün', fall).params, [new Date(2026, 9, 25).getTime()]);
+  } finally { if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz; }
 });
 
 test('arama: yeni gelen posta FTS dizinine anında girer; /api/search süzgeçleri ve alaka sırası döner', async () => {
@@ -253,6 +264,47 @@ test('AI anahtarları: ana anahtar kapalıyken hiçbir özellik (ve otomatik sı
   } finally { await s.close(); }
 });
 
+test('AI ana anahtarı kapalıyken sağlayıcıya hiç ağ isteği gitmez: bağlantı sınama, model listesi, OpenRouter anahtar takası', async () => {
+  const urls = [];
+  const fetch = async (url) => { urls.push(String(url)); return new Response('{"models":[],"data":[]}', { status: 200, headers: { 'content-type': 'application/json' } }); };
+  const { app } = await makeApp({ fetch });
+  app.settings.patch({ ai_provider: 'ollama', ai_base_url: 'http://127.0.0.1:11434', ai_model: 'm1', ai_enabled: false });
+  const s = await serve(app);
+  try {
+    const t = (await s.post('/api/ai/test', {})).json;
+    assert.deepEqual([t.ok, t.error?.code], [false, 'ai_feature_disabled']);
+    const ml = await s.get('/api/ai/models?provider=openrouter');
+    assert.deepEqual([ml.status, ml.json.models, ml.json.manual], [200, [], true]);
+    const ex = await s.post('/api/ai/openrouter/exchange', { code: 'k', code_verifier: 'v' });
+    assert.deepEqual([ex.status, ex.json.error?.code], [403, 'ai_feature_disabled']);
+    assert.deepEqual(urls, []);
+    await s.req('PATCH', '/api/settings', { ai_enabled: true });
+    await s.post('/api/ai/test', {});
+    assert.equal(urls.length, 1, 'açıkken sınama sağlayıcıya gider');
+  } finally { await s.close(); }
+});
+
+test('eylem sırası hesap başınadır: bir hesaptaki yavaş taşıma başka hesabın eylemini bekletmez', async () => {
+  const { app, backend, add } = await makeApp();
+  const { ingest: put } = await import('../../src/store.js');
+  const b = insertAccount(app, { name: 'İş', email: 'is@example.com', provider: 'other', imap_host: 'imap.example.com', imap_port: 993, imap_security: 'tls',
+    smtp_host: 'smtp.example.com', smtp_port: 465, smtp_security: 'tls', username: 'is@example.com', password: 'gizli' });
+  const fb = {};
+  for (const role of ['inbox', 'archive']) fb[role] = Number(app.db.prepare('INSERT INTO folders (account_id, path, name, role) VALUES (?,?,?,?)').run(b, role, role, role).lastInsertRowid);
+  const slow = await add({ subject: 'Yavaş hesap' });
+  const other = await put(app, { accountId: b, folderId: fb.inbox, uid: 1, raw: await compose({ subject: 'Diğer hesap' }) });
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  backend.move = async (folder) => { if (folder.account_id !== b) await gate; return new Map(); };
+  const { applyAction } = await import('../../src/mail.js');
+  const first = applyAction(app, { action: 'archive', message_ids: [slow] });
+  const second = await Promise.race([applyAction(app, { action: 'archive', message_ids: [other] }).then(() => 'bitti'), new Promise((r) => setTimeout(() => r('bekledi'), 1000))]);
+  release();
+  await first;
+  assert.equal(second, 'bitti');
+  await app.close();
+});
+
 // Test mühendisi bulgusu (Rust kenar_greenmail_dusen): aynı postaya aynı anda arşiv + çöp; sunucuda tek kopya kalırken
 // yerelde uid'siz bayat kopya kalıyordu. Eylemler sıraya girer; tam eşitleme uid'siz bayat kopyayı uzlaştırır.
 test('aynı postaya eşzamanlı arşiv + çöp: yerelde ve sunucuda tek kopya, aynı klasör', async () => {
@@ -275,5 +327,25 @@ test('aynı postaya eşzamanlı arşiv + çöp: yerelde ve sunucuda tek kopya, a
   assert.equal(rows.length, 1, JSON.stringify(rows));
   assert.ok(rows[0].uid != null);
   assert.deepEqual(onServer, [rows[0].path]);
+  await app.close();
+});
+
+test('uzlaştırma: taşıma kanıtı olmayan uid\'siz kopya silinmez (kendine gönderilen posta: Gönderilenler uid\'siz + Gelen kutusu)', async () => {
+  const server = new FakeImapServer({ gmail: false, boxes: [{ path: 'INBOX', name: 'INBOX', label: 'INBOX' }, { path: 'Sent', name: 'Sent', specialUse: '\\Sent', label: 'Sent' }] });
+  const app = await createApp({ quiet: true, imapClient: () => server.client(), retryMs: 15 });
+  const id = insertAccount(app, { name: 'Ben', email: 'ben@example.com', provider: 'other', imap_host: 'imap.example.com', imap_port: 993, imap_security: 'tls',
+    smtp_host: 'smtp.example.com', smtp_port: 465, smtp_security: 'tls', username: 'ben@example.com', password: 'gizli' });
+  const b = app.backend(id);
+  b.stopped = false;
+  await b.syncAll();
+  // Gönderilenler eşitlenmiyor; APPEND uid vermedi (processOutbox uid'siz yazar). Aynı posta kendimize de geldi.
+  const sent = app.db.prepare("SELECT * FROM folders WHERE path = 'Sent'").get();
+  app.db.prepare('UPDATE folders SET synced = 0 WHERE id = ?').run(sent.id);
+  const raw = await compose({ subject: 'Kendime not', from: 'ben@example.com', messageId: '<kendime@example.com>' });
+  await ingest(app, { accountId: id, folderId: sent.id, uid: null, raw, flags: new Set(['\\Seen']) });
+  await server.deliver(raw);
+  await b.syncAll();
+  const rows = app.db.prepare('SELECT f.path, m.uid FROM messages m JOIN folders f ON f.id = m.folder_id ORDER BY f.path').all().map((r) => [r.path, r.uid != null]);
+  assert.deepEqual(rows, [['INBOX', true], ['Sent', false]]);
   await app.close();
 });

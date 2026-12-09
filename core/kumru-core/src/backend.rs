@@ -341,7 +341,8 @@ impl Backend {
             }
             if !self.is_gmail(app) {
                 let db = app.db();
-                let stale: Vec<i64> = rows(&db, crate::store::STALE_COPIES, [self.account_id])?.iter().map(|r| gi(r, "id")).collect();
+                // Yalnız taşıma kanıtı olan kopya: uid'siz her satır bayat değildir (ör. APPEND uid vermeyen Gönderilenler kopyası).
+                let stale: Vec<i64> = rows(&db, crate::store::STALE_COPIES, [self.account_id])?.iter().map(|r| gi(r, "id")).filter(|id| app.moved_no_uid.guard().remove(id)).collect();
                 if !stale.is_empty() {
                     delete_messages(&db, &stale)?;
                     app.emit(&db, "mail", json!({}));
@@ -508,26 +509,32 @@ impl Backend {
         // Gmail "Tüm Postalar": başka klasörde (aynı Gmail kimliğiyle) yerel kopyası olan posta burada tutulmaz (sync_folder ile aynı kural;
         // "daha eskileri getir" de buradan geçer).
         let all_mail = gmail && gs(folder, "role") == "archive";
-        for chunk in uids.chunks(20) {
+        for chunk in uids.chunks(kumru_mail::FETCH_CHUNK) {
             let fetched = c.fetch_messages(path, chunk, threshold).await?;
             let db = app.db();
-            for m in fetched {
-                let before = int(&db, "SELECT MAX(id) n FROM messages", [])?;
-                let mut msg = new_message(m.parsed, self.account_id, folder_id, Some(m.uid as i64), m.flags);
-                msg.gm_thrid = m.gm_thrid.map(|g| g.to_string());
-                msg.gm_msgid = m.gm_msgid.filter(|_| gmail).map(|g| g.to_string());
-                if let (true, Some(g)) = (all_mail, &msg.gm_msgid) {
-                    if exists(&db, "SELECT 1 FROM messages WHERE account_id = ? AND gm_msgid = ? AND folder_id <> ?", params![self.account_id, g, folder_id])? {
-                        continue;
+            // Küme tek işlemde yazılır (posta başına commit/fsync yerine); yarıda hata olursa küme geri alınır, sayaçlara yalnız commit'lenen girer.
+            let mut new_ids = Vec::new();
+            tx(&db, || {
+                for m in fetched {
+                    let before = int(&db, "SELECT MAX(id) n FROM messages", [])?;
+                    let mut msg = new_message(m.parsed, self.account_id, folder_id, Some(m.uid as i64), m.flags);
+                    msg.gm_thrid = m.gm_thrid.map(|g| g.to_string());
+                    msg.gm_msgid = m.gm_msgid.filter(|_| gmail).map(|g| g.to_string());
+                    if let (true, Some(g)) = (all_mail, &msg.gm_msgid) {
+                        if exists(&db, "SELECT 1 FROM messages WHERE account_id = ? AND gm_msgid = ? AND folder_id <> ?", params![self.account_id, g, folder_id])? {
+                            continue;
+                        }
+                    }
+                    let id = ingest(app, &db, &msg)?;
+                    if id > before {
+                        new_ids.push(id);
                     }
                 }
-                let id = ingest(app, &db, &msg)?;
-                if id > before {
-                    *added += 1;
-                    if gs(folder, "role") == "inbox" {
-                        arrived.push(id);
-                    }
-                }
+                Ok(())
+            })?;
+            *added += new_ids.len();
+            if gs(folder, "role") == "inbox" {
+                arrived.extend(new_ids);
             }
         }
         Ok(())

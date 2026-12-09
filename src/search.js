@@ -16,12 +16,11 @@ function ftsTerm(word) {
   return w ? (quoted ? `"${w}"` : `"${w}"*`) : null;
 }
 
-const DAY = 86400e3;
-// Göreli günler: yerel gün başı (sunucu saati) - n gün.
+// Göreli günler: n takvim günü önceki yerel gece yarısı (sunucu saati). Yaz saati geçişinde gün 23/25 saattir: ms çıkarılmaz.
 const RELATIVE = { 'bugün': 0, bugun: 0, today: 0, 'dün': 1, dun: 1, yesterday: 1, hafta: 7, week: 7 };
 function day(s, now = Date.now()) {
   const k = s.toLocaleLowerCase('tr');
-  if (k in RELATIVE) { const d = new Date(now); d.setHours(0, 0, 0, 0); return d.getTime() - RELATIVE[k] * DAY; }
+  if (k in RELATIVE) { const d = new Date(now); d.setDate(d.getDate() - RELATIVE[k]); d.setHours(0, 0, 0, 0); return d.getTime(); }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
   const t = Date.parse(s + 'T00:00:00');
   return Number.isFinite(t) ? t : null;

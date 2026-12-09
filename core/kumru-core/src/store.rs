@@ -210,7 +210,7 @@ pub fn ingest(app: &App, db: &Connection, m: &NewMessage) -> Res<i64> {
     })
 }
 
-/// Tam eşitlemeden sonra uzlaştırma (Gmail dışı; Gmail'in kendi hayalet temizliği var): uid'siz yerel kopya, aynı Message-ID'li
+/// Tam eşitlemeden sonra uzlaştırma (Gmail dışı; Gmail'in kendi hayalet temizliği var): taşınıp uid alamamış (App::moved_no_uid) yerel kopya, aynı Message-ID'li
 /// sunucuda doğrulanmış (uid'li) kopya BAŞKA klasörde varsa bayattır (ör. aynı postaya eşzamanlı arşiv + çöp). Yanlış silinse de
 /// posta sunucudaysa sonraki eşitleme onu yeniden indirir. Node: src/store.js STALE_COPIES (aynı metin).
 pub const STALE_COPIES: &str = "SELECT g.id FROM messages g WHERE g.account_id = ? AND g.uid IS NULL AND g.msgid IS NOT NULL

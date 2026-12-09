@@ -674,7 +674,7 @@ Ayarlar ekranındaki "Bağlantıyı sına" düğmesi. Kaydetmeden denemek için 
 ```json
 {"provider": "openai", "base_url": "https://llm.example.com/v1", "model": "m1", "api_key": "sk-..."}
 ```
-Yanıt her zaman 200: `{"ok": true}` ya da `{"ok": false, "error": {"code": "ai_auth", "message": "invalid x-api-key"}}`. Sınama ücretsiz bir uç okur (model listesi), metin üretmez. Demo modunda hiçbir sunucuya gidilmez, yanıt `{"ok": true, "demo": true}` olur. Kayıtlı bir anahtar varken `provider` ya da `base_url` değiştirilip `api_key` verilmezse `ai_key_required` döner (kayıtlı anahtar başka adrese gönderilmez).
+Yanıt her zaman 200: `{"ok": true}` ya da `{"ok": false, "error": {"code": "ai_auth", "message": "invalid x-api-key"}}`. Sınama ücretsiz bir uç okur (model listesi), metin üretmez. Demo modunda hiçbir sunucuya gidilmez, yanıt `{"ok": true, "demo": true}` olur. `ai_enabled: false` iken de sağlayıcıya gidilmez: `{"ok": false, "error": {"code": "ai_feature_disabled", ...}}` (model listesi boş + `manual: true`, OpenRouter anahtar takası `403 ai_feature_disabled`). Kayıtlı bir anahtar varken `provider` ya da `base_url` değiştirilip `api_key` verilmezse `ai_key_required` döner (kayıtlı anahtar başka adrese gönderilmez).
 
 ### `GET /api/ai/models?provider=` - model listesi (v0.5)
 `provider`: `openrouter`, `anthropic`, `openai`, `gemini` (başkası `400`). Ağ isteğini **motor** yapar (telefon doğrudan çekmez; yalnız seçilen AI sunucusuna gidilir).

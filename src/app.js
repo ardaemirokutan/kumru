@@ -28,6 +28,8 @@ export async function createApp(opts = {}) {
     demo, opts, key,
     db: openDb(dataDir ? path.join(dataDir, 'kumru.db') : ':memory:'),
     proxyKey: sub('img-proxy'), cookieKey: sub('cookie'),
+    // Taşınıp sunucudan yeni uid alamayan postalar (uzlaştırmanın tek kanıtı; STALE_COPIES yalnız bunları siler).
+    movedNoUid: new Set(),
     undo: new Map(), backends: new Map(), fetch: opts.fetch || globalThis.fetch,
     // Günlük: yalnız kısa durum satırı; şifre, anahtar, posta gövdesi yazılmaz.
     log: (line) => { if (!opts.quiet) console.error(`[kumru] ${line}`); },

@@ -76,7 +76,9 @@ async function moveTo(app, msgs, dest) {
     const map = uids.length ? await app.backend(folder.account_id).move(folder, uids, dest) : new Map();
     tx(app.db, () => {
       for (const m of group) {
-        app.db.prepare('UPDATE messages SET folder_id = ?, uid = ?, snoozed_until = NULL, woke_at = NULL WHERE id = ?').run(dest.id, map.get(m.uid) ?? null, m.id);
+        const uid = map.get(m.uid) ?? null;
+        app.db.prepare('UPDATE messages SET folder_id = ?, uid = ?, snoozed_until = NULL, woke_at = NULL WHERE id = ?').run(dest.id, uid, m.id);
+        if (uid == null) app.movedNoUid.add(m.id);
       }
     });
   }
@@ -90,16 +92,27 @@ function remember(app, prior) {
 }
 
 /** opts (yalnız sunucu içi; istek gövdesinden gelmez): silent = olay yayma, noUndo = geri alma jetonu üretme. */
-// Posta eylemleri (taşıma, bayrak, geri alma) tek sırada: aynı postaya eşzamanlı iki taşıma (arşiv + çöp) bayat klasör/uid ile
-// çalışmasın (ikinci taşıma sunucuda boşa gider, yerelde uid'siz hayalet kalırdı). Postalar sıra gelince okunur.
-function inOrder(app, fn) {
-  const run = (app.actionQueue || Promise.resolve()).then(fn, fn);
-  app.actionQueue = run.catch(() => {});
+// Posta eylemleri (taşıma, bayrak, geri alma) hesap başına tek sırada: aynı postaya eşzamanlı iki taşıma (arşiv + çöp) bayat klasör/uid ile
+// çalışmasın (ikinci taşıma sunucuda boşa gider, yerelde uid'siz hayalet kalırdı); bir hesabın yavaş taşıması başkasını bekletmesin.
+// Postalar sıra gelince okunur; burada yalnız hangi hesapların sırasına girileceği belirlenir (posta hesap değiştirmez).
+function inOrder(app, accounts, fn) {
+  const queues = app.actionQueues ||= new Map();
+  const run = Promise.all(accounts.map((a) => queues.get(a))).then(fn);
+  const tail = run.catch(() => {});
+  for (const a of accounts) queues.set(a, tail);
+  tail.then(() => { for (const a of accounts) if (queues.get(a) === tail) queues.delete(a); });
   return run;
 }
+function accountsOf(app, ids) {
+  try { return [...new Set(rowsFor(app.db, ids).map((m) => m.account_id))]; } catch { return []; }
+}
 
-export function applyAction(app, body, opts) { return inOrder(app, () => applyActionNow(app, body, opts)); }
-export function undo(app, token) { return inOrder(app, () => undoNow(app, token)); }
+export function applyAction(app, body, opts) {
+  let ids = [];
+  try { ids = resolveMessages(app.db, body).map((m) => m.id); } catch { /* geçersiz istek: applyActionNow anlaşılır hata verir */ }
+  return inOrder(app, accountsOf(app, ids), () => applyActionNow(app, body, opts));
+}
+export function undo(app, token) { return inOrder(app, accountsOf(app, (app.undo.get(token)?.prior || []).map((p) => p.id)), () => undoNow(app, token)); }
 
 async function applyActionNow(app, body, { silent = false, noUndo = false } = {}) {
   const { action } = body;
