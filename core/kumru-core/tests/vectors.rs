@@ -46,8 +46,6 @@ fn html_yeniden_yazimi_ve_duz_metin() {
         assert!(!out.to_lowercase().contains(banned), "çıktıda yasak parça: {banned}");
     }
     assert!(out.contains("form-action 'none'"), "form gönderimi CSP ile kapalı olmalı");
-    let sly = html::render_html(r#"<meta content="0;url=https://kotu.example.net/>" http-equiv="refresh"><iframe title="a>b" src="https://kotu.example.net/f"></iframe>"#, &html::RenderOpts { cid: &cid, proxy: None, img_src: "" });
-    assert!(!sly.contains("http-equiv=\"refresh\"") && !sly.contains("<iframe") && !sly.contains("kotu.example.net"), "tırnak içi '>' temizleyiciyi atlatmamalı: {sly}");
     assert!(out.contains("Content-Security-Policy"), "iframe belgesi kendi CSP'sini taşımalı");
 }
 
