@@ -71,6 +71,20 @@ test('okul: motorun önerisi soru olarak gelir, Evet alanı ekler; elle alan ad�
   await waitFor(() => expect(calls.filter((c) => c[0] === 'PATCH').pop()?.[2].school_domains).not.toContain('eski.example.org'));
 });
 
+test('okul: önce elle alan eklenip sonra öneri kabul edilince elle eklenen alan korunur', async () => {
+  const acc = [{ id: 1, email: 'veli@okul.example.com', provider: 'other', school_suggestion: 'okul.example.com', status: { state: 'connected' } }];
+  let cur = settings({ school_domains: ['eski.example.org'] });
+  const { api, calls } = mkApi({ ...base({}, acc), 'GET /api/settings': () => cur, 'PATCH /api/settings': (b: any) => (cur = { ...cur, ...b }) });
+  render(<SettingsScreen api={api} theme={lightTheme} t={t} initialPage="school" />);
+  expect(await screen.findByText(t('sch.q', { d: 'okul.example.com' }))).toBeTruthy();
+  fireEvent.change(screen.getByLabelText(t('sch.field')), { target: { value: 'lise.example.net' } });
+  fireEvent.click(screen.getByRole('button', { name: t('sch.add') }));
+  await waitFor(() => expect(calls.filter((c) => c[0] === 'PATCH').pop()?.[2].school_domains).toContain('lise.example.net'));
+  fireEvent.click(screen.getByRole('button', { name: t('sch.yes') }));
+  await waitFor(() => expect(calls.filter((c) => c[0] === 'PATCH').pop()?.[2].school_domains).toContain('okul.example.com'));
+  expect(cur.school_domains).toEqual(['eski.example.org', 'lise.example.net', 'okul.example.com']);
+});
+
 test('hesap ekleme bitince okul önerisi sorulur; "Hayır" soruyu kapatır', async () => {
   const acc = [{ id: 2, email: 'a@okul.example.com', school_suggestion: 'okul.example.com' }];
   const { api, calls } = mkApi({ ...base({ screener_asked: true }, acc), 'GET /api/providers': { providers: [{ id: 'fastmail', name: 'Posta', imap: { host: 'imap.example.com' }, smtp: {}, help: { tr: ['Adım'] } }] },

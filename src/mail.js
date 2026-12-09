@@ -78,7 +78,7 @@ async function moveTo(app, msgs, dest) {
       for (const m of group) {
         const uid = map.get(m.uid) ?? null;
         app.db.prepare('UPDATE messages SET folder_id = ?, uid = ?, snoozed_until = NULL, woke_at = NULL WHERE id = ?').run(dest.id, uid, m.id);
-        if (uid == null) app.movedNoUid.add(m.id);
+        if (uid == null) app.db.prepare('INSERT OR IGNORE INTO moved_no_uid (message_id) VALUES (?)').run(m.id);
       }
     });
   }

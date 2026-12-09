@@ -102,6 +102,20 @@ test('okul postası: auto_summary ile özet kendiliğinden; dayanağı olmayan m
   await waitFor(() => expect(screen.queryByLabelText(`${t('quote.t')}: Gezi ücreti cuma gününe kadar yatırılmalıdır.`)).toBeNull());
 });
 
+test('otomatik özet kapalıyken uzun posta özeti kendiliğinden istemez; elle "Özetle" ister', async () => {
+  const client: any = {
+    thread: async () => ({ thread: th(6, { category: 'school' }), messages: [msg(60, 'Uzun duyuru. '.repeat(200))], auto_summary: false }),
+    act: async () => ({}),
+    aiSummary: jest.fn(async () => ({ points: ['Elle özet.'], asked_of_you: null, truncated: false, sources: [] })),
+  };
+  render(<ThreadView client={client} id={6} phone accounts={[]} act={jest.fn()} onReply={jest.fn()} notify={jest.fn()} reloadKey={0}
+    ai={{ on: true, f: { summary: true, auto_summary: false }, setup: () => {} }} />);
+  const btn = await screen.findByRole('button', { name: t('ai.summarize') });
+  expect(client.aiSummary).not.toHaveBeenCalled();
+  fireEvent.click(btn);
+  await waitFor(() => expect(client.aiSummary).toHaveBeenCalledTimes(1));
+});
+
 // Uygulama düzeyi: sahte motor.
 function engine(ai: any) {
   (globalThis as any).fetch = jest.fn(async (u: string, init: any) => {
