@@ -74,7 +74,12 @@ const MIGRATION_1: &str = r#"
       CREATE TABLE templates (id INTEGER PRIMARY KEY, name TEXT NOT NULL, subject TEXT NOT NULL DEFAULT '', text TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
       CREATE TABLE saved_searches (id INTEGER PRIMARY KEY, name TEXT NOT NULL, query TEXT NOT NULL, created_at INTEGER NOT NULL);
     "#;
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
+
+pub fn migration_4() -> String {
+    use crate::search::fts_fold as f;
+    format!("DELETE FROM messages_fts;\nINSERT INTO messages_fts (rowid, subject, sender, body) SELECT id, {}, {}, {} FROM messages;", f("subject"), f("from_name || ' ' || from_email"), f("substr(text, 1, 100000)"))
+}
 
 pub fn open_db(file: Option<&std::path::Path>) -> Result<Connection, String> {
     let e = |e: rusqlite::Error| format!("veritabanı açılamadı: {e}");
@@ -118,7 +123,9 @@ pub fn migrate(db: &Connection) -> Result<(), String> {
                 // 2 (v0.2): engellenen göndericinin önceki screener durumu.
                 1 => db.execute_batch("ALTER TABLE contacts ADD COLUMN screen_before TEXT")?,
                 // 3 (v0.3): hesabın kimlik türü ('oauth' hesabında secret_enc yenileme anahtarını tutar).
-                _ => db.execute_batch("ALTER TABLE accounts ADD COLUMN auth TEXT NOT NULL DEFAULT 'password'")?,
+                2 => db.execute_batch("ALTER TABLE accounts ADD COLUMN auth TEXT NOT NULL DEFAULT 'password'")?,
+                // 4 (v0.6): arama dizini Türkçe ı/İ -> i katlamasıyla yeniden kurulur (src/db.js MIGRATION_4 ile aynı metin).
+                _ => db.execute_batch(&migration_4())?,
             }
             db.execute_batch(&format!("PRAGMA user_version = {}", v + 1))
         };

@@ -5,7 +5,7 @@ import { tx } from './db.js';
 import { classify, ruleMatches } from './classify.js';
 import { analyzeHtml, renderHtml, htmlToText } from './html.js';
 import { parseListUnsubscribe } from './unsubscribe.js';
-import { parseQuery, pageSize } from './search.js';
+import { parseQuery, pageSize, FTS_FOLD } from './search.js';
 import { detectCode } from './otp.js';
 import { senderWarning } from './authcheck.js';
 import { parseIcs } from './ics.js';
@@ -91,7 +91,7 @@ export async function ingest(app, { accountId, folderId, uid = null, raw, flags 
   const { remote_images, trackers } = analyzeHtml(html);
   const unsub = h.get('list-unsubscribe') || null;
   const cls = classify({ from_email: from.email, subject: parsed.subject || '', text, headers: h, to, attachments: atts }, {
-    myEmails: myEmails(db), isContact: (e) => !!db.prepare('SELECT 1 FROM contacts WHERE email = ? AND (sent_to = 1 OR screen = \'accepted\')').get(e),
+    myEmails: myEmails(db), schoolDomains: app.settings.get().school_domains, isContact: (e) => !!db.prepare('SELECT 1 FROM contacts WHERE email = ? AND (sent_to = 1 OR screen = \'accepted\')').get(e),
   });
   const rule = userRules(db).find((r) => r.category && ruleMatches(r, { from_email: from.email, subject: parsed.subject, text, to: [...to, ...cc] }));
   if (rule) { cls.category = rule.category; cls.source = 'user_rule'; if (cls.category !== 'important') cls.needs_reply = 0; }
@@ -124,7 +124,7 @@ export async function ingest(app, { accountId, folderId, uid = null, raw, flags 
       db.prepare('INSERT INTO attachments (message_id, filename, mime, size, cid, inline, content, part) VALUES (?,?,?,?,?,?,?,?)')
         .run(id, a.filename, a.mime, a.size, a.cid, a.inline ? 1 : 0, a.content, a.part);
     }
-    db.prepare('INSERT INTO messages_fts (rowid, subject, sender, body) VALUES (?,?,?,?)').run(id, parsed.subject || '', `${from.name} ${from.email}`, text.slice(0, 100000));
+    db.prepare(`INSERT INTO messages_fts (rowid, subject, sender, body) VALUES (?, ${FTS_FOLD('?')}, ${FTS_FOLD('?')}, ${FTS_FOLD('?')})`).run(id, parsed.subject || '', `${from.name} ${from.email}`, text.slice(0, 100000));
     if (folder?.role === 'sent') {
       for (const a of [...to, ...cc]) db.prepare('INSERT INTO contacts (email, sent_to) VALUES (?, 1) ON CONFLICT(email) DO UPDATE SET sent_to = 1').run(a.email);
     }
@@ -154,9 +154,13 @@ const BOX = {
 };
 export const BOXES = [...Object.keys(BOX), 'folder'];
 
-export function listThreads(app, { box = 'inbox', folder_id, account_id, tab, q, cursor, limit = 50 }) {
+/** sort: 'date' (varsayılan) ya da 'relevance' (FTS bm25; metin parçası yoksa tarih). Alaka sırasında cursor "r<kaydırma>" biçimindedir. */
+export function listThreads(app, { box = 'inbox', folder_id, account_id, tab, q, cursor, limit = 50, sort = 'date' }) {
   const db = app.db;
+  sort ||= 'date';
+  if (!['date', 'relevance'].includes(sort)) throw Object.assign(new Error("sort 'date' ya da 'relevance' olmalı"), { status: 400, code: 'bad_request' });
   const where = [], params = [];
+  let cte = '', join = '', rel = false;
   if (box === 'folder') { where.push('m.folder_id = ?'); params.push(Number(folder_id)); }
   else if (BOX[box]) where.push(BOX[box]);
   else throw Object.assign(new Error('geçersiz box'), { status: 400, code: 'bad_request' });
@@ -165,23 +169,37 @@ export function listThreads(app, { box = 'inbox', folder_id, account_id, tab, q,
   if (q) {
     const p = parseQuery(q);
     where.push(...p.where); params.push(...p.params);
-    if (p.fts) { where.push('m.id IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)'); params.push(p.fts); }
+    if (p.fts && sort === 'relevance') {
+      // Konu ve gönderen eşleşmesi gövdeden ağır basar; konuşmanın en iyi postası sırayı belirler.
+      // MATERIALIZED: düzleştirilen alt sorguda bm25() kullanılamaz ("unable to use function bm25").
+      cte = 'WITH s AS MATERIALIZED (SELECT rowid AS rid, bm25(messages_fts, 3.0, 2.0, 1.0) AS score FROM messages_fts WHERE messages_fts MATCH ?) ';
+      join = 'JOIN s ON s.rid = m.id';
+      params.unshift(p.fts); rel = true;
+    } else if (p.fts) { where.push('m.id IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)'); params.push(p.fts); }
   }
-  let having = '';
+  let having = '', offset = 0;
   const hp = [];
-  if (cursor) {
+  if (rel) offset = Math.max(0, Math.trunc(Number(String(cursor || 'r0').slice(1))) || 0);
+  else if (cursor) {
     const [k, i] = String(cursor).split(':').map(Number);
     if (Number.isFinite(k) && Number.isFinite(i)) { having = 'HAVING sort_key < ? OR (sort_key = ? AND tid < ?)'; hp.push(k, k, i); }
   }
   const lim = pageSize(limit);
-  const rows = db.prepare(`SELECT m.thread_id AS tid, MAX(COALESCE(m.woke_at, m.date), COALESCE((SELECT reminded_at FROM threads t WHERE t.id = m.thread_id), 0)) AS sort_key
-    FROM messages m JOIN folders f ON f.id = m.folder_id WHERE ${where.join(' AND ')}
-    GROUP BY m.thread_id ${having} ORDER BY sort_key DESC, tid DESC LIMIT ?`).all(...params, ...hp, lim + 1);
+  const rows = db.prepare(`${cte}SELECT m.thread_id AS tid, MAX(COALESCE(m.woke_at, m.date), COALESCE((SELECT reminded_at FROM threads t WHERE t.id = m.thread_id), 0)) AS sort_key${rel ? ', MIN(s.score) AS score' : ''}
+    FROM messages m JOIN folders f ON f.id = m.folder_id ${join} WHERE ${where.join(' AND ')}
+    GROUP BY m.thread_id ${having} ORDER BY ${rel ? 'score ASC, ' : ''}sort_key DESC, tid DESC LIMIT ? OFFSET ?`).all(...params, ...hp, lim + 1, offset);
   const more = rows.length > lim;
   const page = rows.slice(0, lim);
   const threads = page.map((r) => threadSummary(db, r.tid, box, r.sort_key));
   const last = page[page.length - 1];
-  return { threads, next_cursor: more && last ? `${last.sort_key}:${last.tid}` : null };
+  return { threads, next_cursor: more && last ? (rel ? `r${offset + lim}` : `${last.sort_key}:${last.tid}`) : null };
+}
+
+/** GET /api/search: listThreads (varsayılan box=all) + uygulanan süzgeçler ve metin parçaları. */
+export function search(app, query) {
+  const { fts, filters, terms } = parseQuery(query.q);
+  const res = listThreads(app, { box: 'all', ...query });
+  return { ...res, sort: query.sort === 'relevance' && fts ? 'relevance' : 'date', filters, terms };
 }
 
 function threadSummary(db, threadId, box, sortKey) {
@@ -232,14 +250,21 @@ export function checkProxySig(app, url, sig) {
   return got.length === want.length && crypto.timingSafeEqual(got, want);
 }
 
+const AUTO_SUMMARY_CHARS = 1500;
+
 export function getThread(app, threadId, { remote = false, origin = '' } = {}) {
   const db = app.db;
   const all = db.prepare('SELECT m.*, f.role, f.path FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.thread_id = ? ORDER BY m.date ASC').all(threadId);
   if (!all.length) return null;
   const live = all.filter((m) => !['trash', 'spam'].includes(m.role));
   const msgs = dedupe(live.length ? live : all);
+  const thread = threadSummary(db, threadId, live.length ? 'inbox' : 'trash', null);
+  const s = app.settings.get();
   return {
-    thread: threadSummary(db, threadId, live.length ? 'inbox' : 'trash', null),
+    thread,
+    // Uzun okul postası: arayüz açılışta özeti kendiliğinden ister (AI ve ilgili özellikler açıksa).
+    auto_summary: !!s.ai_provider && s.ai_enabled && s.ai_features.summary && s.ai_features.auto_summary && thread.category === 'school'
+      && msgs.some((m) => (m.text || '').length >= AUTO_SUMMARY_CHARS),
     messages: msgs.map((m) => {
       const atts = db.prepare('SELECT id, filename, mime, size, cid, inline, content IS NULL AND part IS NOT NULL AS remote FROM attachments WHERE message_id = ?').all(m.id);
       const ics = atts.find((a) => !a.remote && (/^text\/calendar/i.test(a.mime) || /\.ics$/i.test(a.filename)));

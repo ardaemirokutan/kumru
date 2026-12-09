@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { detectCode } from './otp.js';
+import { FTS_FOLD } from './search.js';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -70,6 +71,10 @@ export function openDb(file) {
 
 // Göçler: SCHEMA v0.1 tabanıdır (user_version 0) ve DEĞİŞTİRİLMEZ; her şema değişikliği buraya sıradaki işlev olarak eklenir.
 // Var olan veritabanı yalnız eksik adımları alır; her adım kendi işleminde yürür (yarıda kalırsa sürüm artmaz).
+// Rust motoru (core/kumru-core/src/db.rs) aynı metni çalıştırır.
+export const MIGRATION_4 = `DELETE FROM messages_fts;
+INSERT INTO messages_fts (rowid, subject, sender, body) SELECT id, ${FTS_FOLD('subject')}, ${FTS_FOLD("from_name || ' ' || from_email")}, ${FTS_FOLD('substr(text, 1, 100000)')} FROM messages;`;
+
 export const MIGRATIONS = [
   // 1 (v0.2): Gmail tekilleştirme, tembel ekler, doğrulama kodu, sessize alma, hatırlatma, kural sırası, şablonlar, kayıtlı aramalar.
   (db) => {
@@ -96,6 +101,8 @@ export const MIGRATIONS = [
   (db) => { db.exec('ALTER TABLE contacts ADD COLUMN screen_before TEXT'); },
   // 3 (v0.3): hesabın kimlik türü. 'oauth' hesabında secret_enc şifre yerine yenileme anahtarını (refresh token) tutar.
   (db) => { db.exec("ALTER TABLE accounts ADD COLUMN auth TEXT NOT NULL DEFAULT 'password'"); },
+  // 4 (v0.6): arama dizini Türkçe ı/İ -> i katlamasıyla yeniden kurulur (FTS5 unicode61 ı'yı katlamaz; search.js FTS_FOLD).
+  (db) => { db.exec(MIGRATION_4); },
 ];
 
 export function migrate(db) {

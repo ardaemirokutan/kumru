@@ -72,7 +72,7 @@ const htmls = [hostile, ...new Set(tables.messages.map((m) => m.html).filter(Boo
 ];
 const cid = (c) => (c === 'logo@x' ? 'data:image/png;base64,AAAA' : null);
 const proxy = (u) => `http://127.0.0.1:7878/img?u=${encodeURIComponent(u)}`;
-const queries = ['from:"Ali Veli" has:attachment is:unread fatura "son ödeme" in:inbox x\' OR 1=1 --', '', 'to:deniz subject:Rapor category:invoice is:starred is:read has:ek in:yok bilinmeyen:deger', 'is:okunmamış is:yıldızlı "tırnak içi" a"b', 'from:ELIF kahvaltı'];
+const queries = ['from:"Ali Veli" has:attachment is:unread fatura "son ödeme" in:inbox x\' OR 1=1 --', '', 'to:deniz subject:Rapor category:invoice is:starred is:read has:ek in:yok bilinmeyen:deger', 'is:okunmamış is:yıldızlı "tırnak içi" a"b', 'from:ELIF kahvaltı', 'from:İREM to:ÇAĞLA subject:"Işık Deneyi" in:"Okul/Duyurular" in:İNBOX "Son Ödeme" ılık after:2026-1-5 IS:UNREAD'];
 const otp = [
   ['Doğrulama kodunuz', 'Merhaba, doğrulama kodunuz: 482913. Kimseyle paylaşmayın.'], ['', 'Your verification code is 771 204'], ['', '123456 is your Example verification code'],
   ['482913 doğrulama kodunuz', ''], ['', 'G-482913 is your Google verification code.'], ['', 'Giriş kodu 9912 (10 dakika geçerli)'], ['', 'Tek kullanımlık şifreniz 55667788, 3 dakika geçerlidir.'],
@@ -141,7 +141,7 @@ const tryCall = (fn) => { try { return { ok: fn() }; } catch (e) { return { err:
 const mr = maskReversible('Kod: 482913, tel 0555 010 20 30, IBAN TR12 0006 4000 0011 2345 6789 01');
 const vectors = {
   html: htmls.map((h) => ({ in: h, analyze: html.analyzeHtml(h), blocked: html.renderHtml(h, { cid }), shown: html.renderHtml(h, { cid, proxy, imgSrc: 'http://127.0.0.1:7878/img' }), text: html.htmlToText(h) })),
-  query: queries.map((q) => ({ in: q, out: (({ fts, where, params }) => ({ fts, where, params }))(parseQuery(q)) })),
+  query: queries.map((q) => ({ in: q, out: parseQuery(q) })), // tarihli süzgeç saat dilimine, göreli gün ana bağlı: vektörde yok (her motorun kendi testinde)
   question: ['Kapadokya gezisi için kapora ne kadar?', 'What did Alex say about the contract?', 've ile bir', '', 'IŞIK ışık İstanbul'].map((q) => ({ in: q, out: questionToFts(q) })),
   page: [[undefined, 50, 200], ['5', 50, 200], ['0', 50, 200], ['-3', 50, 200], ['2.9', 50, 200], ['999', 50, 200], ['abc', 8, 20], [null, 8, 20], ['', 8, 20]].map(([v, d, m]) => ({ in: [v ?? null, d, m], out: pageSize(v, d, m) })),
   otp: otp.map(([s, t]) => ({ in: [s, t], out: detectCode(s, t) })),

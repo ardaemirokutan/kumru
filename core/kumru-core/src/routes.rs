@@ -33,7 +33,7 @@ const TABLE: &[(&str, &str)] = &[
     ("GET", "/api/avatar"), ("GET", "/api/providers"), ("GET", "/api/settings"), ("PATCH", "/api/settings"),
     ("GET", "/api/accounts"), ("POST", "/api/accounts/test"), ("POST", "/api/accounts"), ("PATCH", "/api/accounts/:id"), ("DELETE", "/api/accounts/:id"), ("POST", "/api/accounts/:id/sync"),
     ("GET", "/api/oauth/status"), ("POST", "/api/oauth/microsoft/start"), ("POST", "/api/oauth/google/start"), ("POST", "/api/oauth/google/exchange"), ("GET", "/api/oauth/flows/:id"), ("DELETE", "/api/oauth/flows/:id"),
-    ("GET", "/api/folders"), ("POST", "/api/folders/:id/older"),
+    ("GET", "/api/folders"), ("POST", "/api/folders/:id/older"), ("GET", "/api/search"), ("GET", "/api/storage"), ("POST", "/api/storage/clear"),
     ("GET", "/api/threads"), ("GET", "/api/threads/:id"), ("POST", "/api/actions"), ("POST", "/api/undo"), ("POST", "/api/snooze"), ("POST", "/api/categorize"),
     ("GET", "/api/attachments/:id"), ("POST", "/api/uploads"), ("DELETE", "/api/uploads/:id"),
     ("GET", "/api/compose/prefill"), ("GET", "/api/drafts"), ("POST", "/api/drafts"), ("PUT", "/api/drafts/:id"), ("DELETE", "/api/drafts/:id"),
@@ -288,6 +288,9 @@ fn sync_route(app: &Arc<App>, db: &Connection, rq: &Req, pat: &str, p: &[String]
         ("GET", "/api/folders") => store::list_folders(db)?,
 
         ("GET", "/api/threads") => store::list_threads(app, db, &qmap())?,
+        ("GET", "/api/search") => store::search(app, db, &qmap())?,
+        ("GET", "/api/storage") => crate::storage::info(app, db)?,
+        ("POST", "/api/storage/clear") => crate::storage::clear(app, db, &json()?)?,
         ("GET", "/api/threads/:id") => store::get_thread(app, db, id()?, q("images") == Some("1"), &rq.origin)?.ok_or_else(|| err(404, "not_found", "konuşma yok"))?,
         ("POST", "/api/snooze") => mail::snooze(app, db, &json()?)?,
         ("POST", "/api/categorize") => {

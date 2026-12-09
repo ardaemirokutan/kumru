@@ -62,7 +62,8 @@ export function parseJson(text, schema) {
 }
 
 const S = {
-  summary: { type: 'object', additionalProperties: false, required: ['points', 'asked_of_you'], properties: { points: { type: 'array', items: { type: 'string' } }, asked_of_you: { type: 'string' } } },
+  summary: { type: 'object', additionalProperties: false, required: ['points', 'asked_of_you'], properties: { points: { type: 'array', items: { type: 'string' } }, asked_of_you: { type: 'string' },
+    sources: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['point', 'quote'], properties: { point: { type: 'integer' }, quote: { type: 'string' } } } } } },
   classify: { type: 'object', additionalProperties: false, required: ['items'], properties: { items: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['n', 'category', 'needs_reply'],
     properties: { n: { type: 'integer' }, category: { type: 'string', enum: CATEGORIES }, needs_reply: { type: 'boolean' } } } } } },
   ask: { type: 'object', additionalProperties: false, required: ['answer', 'sources'], properties: { answer: { type: 'string' }, sources: { type: 'array', items: { type: 'integer' } } } },
@@ -88,6 +89,7 @@ export function aiConfig(app, override = {}) {
 function begin(app, feature) {
   const s = app.settings.get();
   if (!s.ai_provider) throw new HttpError(409, 'ai_not_configured', 'AI sağlayıcısı ayarlanmamış');
+  if (!s.ai_enabled) throw new HttpError(403, 'ai_feature_disabled', 'AI ayarlardan tamamen kapatılmış');
   if (!s.ai_features[feature]) throw new HttpError(403, 'ai_feature_disabled', 'Bu AI özelliği ayarlardan kapatılmış');
   // Demo ağ kullanmaz: ayarda hangi sağlayıcı seçilirse seçilsin sahte sağlayıcı yanıtlar.
   const provider = app.opts.aiProvider || (app.demo ? makeProvider({ provider: 'mock' }) : makeProvider(aiConfig(app), app.fetch));
@@ -126,12 +128,33 @@ export async function summarize(app, { thread_id, language: lng }) {
   const { provider, m } = begin(app, 'summary');
   const write = writeIn(app, lng, 'the main language of the conversation');
   const { msgs, truncated } = threadMessages(app, thread_id);
-  const system = `${SYSTEM}\nTask: summarize the e-mail conversation for the user in at most 3 short points (one sentence each). In "asked_of_you" state in one sentence what the user is being asked to do or answer, or an empty string if nothing is asked. ${write} Do not include URLs.`;
+  const system = `${SYSTEM}\nTask: summarize the e-mail conversation for the user in at most 3 short points (one sentence each). In "asked_of_you" state in one sentence what the user is being asked to do or answer, or an empty string if nothing is asked. ${write} Do not include URLs.
+Grounding: for every point add to "sources" an object {"point": <the point's number, 1-based>, "quote": <a short passage copied character for character from one of the e-mails that supports the point>}. Quote in the e-mail's own language, do not translate or paraphrase the quote. If you cannot quote supporting text verbatim from the e-mails, do not write that point.`;
   const user = `Conversation (${msgs.length} messages):\n${dataBlock(render(msgs, m))}${jsonHint(S.summary)}`;
   const out = parseJson(await provider.complete({ task: 'summary', system, user, schema: S.summary, input: { messages: msgs } }), S.summary);
-  const points = out.points.map((p) => noUrls(plain(p, 400))).filter(Boolean).slice(0, 3);
-  if (!points.length) throw new HttpError(502, 'ai_bad_output', 'Model boş özet döndürdü');
-  return { points, asked_of_you: out.asked_of_you ? noUrls(plain(out.asked_of_you, 400)) || null : null, truncated };
+  const kept = out.points.map((p, i) => ({ i: i + 1, text: noUrls(plain(p, 400)) })).filter((p) => p.text).slice(0, 3);
+  if (!kept.length) throw new HttpError(502, 'ai_bad_output', 'Model boş özet döndürdü');
+  // Dayanak: alıntı postada (boşluk farkı dışında) birebir yoksa atılır; offset postanın `text` alanında UTF-16 konumudur.
+  const texts = app.db.prepare(`SELECT id, text FROM messages WHERE id IN (${msgs.map(() => '?').join(',')})`).all(...msgs.map((x) => x.id));
+  const sources = [];
+  for (const src of out.sources || []) {
+    const point = kept.findIndex((p) => p.i === src.point) + 1;
+    const hit = point && locate(texts, src.quote);
+    if (hit && sources.length < 6) sources.push({ point, ...hit });
+  }
+  return { points: kept.map((p) => p.text), asked_of_you: out.asked_of_you ? noUrls(plain(out.asked_of_you, 400)) || null : null, sources, truncated };
+}
+
+/** Alıntıyı postalarda arar (boşluklar esnek). -> {message_id, quote (postadaki asıl metin), offset} ya da null. */
+export function locate(texts, quote) {
+  const words = String(quote || '').trim().split(/\s+/).filter(Boolean);
+  if (!words.length || words.join(' ').length < 8 || quote.length > 1000) return null;
+  const re = new RegExp(words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+'));
+  for (const t of texts) {
+    const m = re.exec(t.text || '');
+    if (m) return { message_id: t.id, quote: m[0], offset: m.index };
+  }
+  return null;
 }
 
 const INTENTS = { accept: 'Accept / agree to what is proposed.', decline: 'Politely decline.', later: 'Say that you received the message and will get back later.' };
@@ -164,7 +187,7 @@ export async function classifyMessages(app, { message_ids, limit = 30, since = 0
   // Model "yanıt bekliyor"u yalnız motorun aday saydığı postaya (kişiden, doğrudan Kime'de, abonelik/davet değil) koyabilir.
   const canWait = (r) => !r.list_unsubscribe && replyCandidate({ from_email: r.from_email, subject: r.subject, to: JSON.parse(r.to_json || '[]'),
     attachments: db.prepare('SELECT filename FROM attachments WHERE message_id = ?').all(r.id) }, mine);
-  const system = `${SYSTEM}\nTask: classify each e-mail into exactly one category: important (a person writing to the user, or something that needs the user's attention), newsletter (bulk/marketing/digests), notification (automated alerts, codes, status updates), invoice (bills, receipts, payment documents), other. Set needs_reply to true only when a person wrote directly to the user and asked a question or made a request; never for newsletters, marketing, notifications, codes, orders or calendar invitations.`;
+  const system = `${SYSTEM}\nTask: classify each e-mail into exactly one category: important (a person writing to the user, or something that needs the user's attention), newsletter (bulk/marketing/digests), notification (automated alerts, codes, status updates), invoice (bills, receipts, payment documents), school (announcements and messages from the user's school or teachers), other. Set needs_reply to true only when a person wrote directly to the user and asked a question or made a request; never for newsletters, marketing, notifications, codes, orders or calendar invitations.`;
   for (let i = 0; i < rows.length; i += 15) {
     const batch = rows.slice(i, i + 15);
     const items = batch.map((r, j) => ({ n: j + 1, rule_category: r.category, rule_needs_reply: r.needs_reply, text: `[${j + 1}] From: ${m(`${r.from_name} <${r.from_email}>`)}\nSubject: ${m(r.subject)}\n${m(aiText(r).replace(/\s+/g, ' ').slice(0, 300))}` }));
@@ -210,7 +233,7 @@ export async function ruleFromText(app, { text }) {
   const words = (t.toLocaleLowerCase('tr').match(/[\p{L}\p{N}]{3,}/gu) || []);
   const senders = app.db.prepare('SELECT from_name AS name, from_email AS email, COUNT(*) c FROM messages GROUP BY from_email ORDER BY c DESC').all()
     .filter((s) => words.some((w) => `${s.name} ${s.email}`.toLocaleLowerCase('tr').includes(w))).slice(0, 30);
-  const system = `${SYSTEM}\nTask: turn the user's request into one mail sorting rule. "match" may use: from (exact address), from_domain (domain, matches subdomains), subject_contains, body_contains; include only the conditions the request needs, at least one. "category" is where matching mail goes: ${CATEGORIES.join(', ')} (Önemli=important, Diğer=other, Bülten=newsletter, Bildirim=notification, Fatura=invoice).`;
+  const system = `${SYSTEM}\nTask: turn the user's request into one mail sorting rule. "match" may use: from (exact address), from_domain (domain, matches subdomains), subject_contains, body_contains; include only the conditions the request needs, at least one. "category" is where matching mail goes: ${CATEGORIES.join(', ')} (Önemli=important, Diğer=other, Bülten=newsletter, Bildirim=notification, Fatura=invoice, Okul=school).`;
   const user = `Request: ${t}\n\nSenders in the mailbox that may be relevant:\n${dataBlock(senders.map((s) => m(`${s.name} <${s.email}>`)).join('\n') || '(none)')}${jsonHint(S.rule)}`;
   const out = parseJson(await provider.complete({ task: 'rule', system, user, schema: S.rule, input: { text: t, senders } }), S.rule);
   const rule = { match: Object.fromEntries(Object.entries(out.match).filter(([, v]) => v !== '')), category: out.category };
@@ -307,7 +330,7 @@ export function attachAutoClassify(app) {
   let timer = null, running = false;
   return app.on(({ type }) => {
     const s = app.settings.get();
-    if (type !== 'mail' || !s.ai_provider || !s.ai_features.classify || running) return;
+    if (type !== 'mail' || !s.ai_provider || !s.ai_enabled || !s.ai_features.classify || running) return;
     clearTimeout(timer);
     timer = setTimeout(async () => {
       running = true;
@@ -355,7 +378,8 @@ export const aiRoutes = [
   ['POST', '/api/ai/openrouter/exchange', async ({ app, json }) => openrouterExchange(app, await json())],
   ['GET', '/api/ai/status', ({ app }) => {
     const s = app.settings.get(), c = aiConfig(app);
-    return { configured: !!s.ai_provider, provider: s.ai_provider, model: c.model || null, local: s.ai_provider === 'ollama', mask: s.ai_mask, features: s.ai_provider ? s.ai_features : Object.fromEntries(Object.keys(s.ai_features).map((k) => [k, false])) };
+    const on = !!s.ai_provider && s.ai_enabled;
+    return { configured: on, enabled: s.ai_enabled, provider: s.ai_provider, model: c.model || null, local: s.ai_provider === 'ollama', mask: s.ai_mask, features: on ? s.ai_features : Object.fromEntries(Object.keys(s.ai_features).map((k) => [k, false])) };
   }],
   ['POST', '/api/ai/test', async ({ app, json }) => {
     const b = await json();

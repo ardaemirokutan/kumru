@@ -199,6 +199,28 @@ async fn get_https(app: &App, url: &str, max_bytes: usize) -> Option<Vec<u8>> {
 }
 
 impl Avatars {
+    fn files(app: &App) -> Vec<std::path::PathBuf> {
+        let Some(dir) = app.opts.data_dir.as_ref().filter(|_| !app.demo) else { return vec![] };
+        std::fs::read_dir(dir.join("avatars")).map(|r| r.flatten().map(|e| e.path()).collect()).unwrap_or_default()
+    }
+    /// Önbellek boyutu (bayt): veri klasöründe avatars/, yoksa bellek.
+    pub fn cache_bytes(&self, app: &App) -> i64 {
+        if app.opts.data_dir.is_some() && !app.demo {
+            Self::files(app).iter().filter_map(|f| std::fs::metadata(f).ok()).map(|m| m.len() as i64).sum()
+        } else {
+            self.mem.guard().values().map(|v| v.len() as i64).sum()
+        }
+    }
+    /// Önbelleği boşaltır (yeniden indirilebilir). -> silinen bayt
+    pub fn clear_cache(&self, app: &App) -> i64 {
+        let n = self.cache_bytes(app);
+        for f in Self::files(app) {
+            let _ = std::fs::remove_file(f);
+        }
+        self.mem.guard().clear();
+        *self.contacts.guard() = None;
+        n
+    }
     fn file(app: &App, key: &str) -> Option<std::path::PathBuf> {
         let dir = app.opts.data_dir.as_ref().filter(|_| !app.demo)?;
         Some(dir.join("avatars").join(hex(&Sha256::digest(key.as_bytes()))))

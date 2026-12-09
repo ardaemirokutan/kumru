@@ -110,7 +110,8 @@ pub fn parse_json(text: &str, schema: &J) -> Res<J> {
 fn schema(task: &str) -> J {
     let str_ = || json!({ "type": "string" });
     match task {
-        "summary" => json!({ "type": "object", "additionalProperties": false, "required": ["points", "asked_of_you"], "properties": { "points": { "type": "array", "items": str_() }, "asked_of_you": str_() } }),
+        "summary" => json!({ "type": "object", "additionalProperties": false, "required": ["points", "asked_of_you"], "properties": { "points": { "type": "array", "items": str_() }, "asked_of_you": str_(),
+            "sources": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["point", "quote"], "properties": { "point": { "type": "integer" }, "quote": str_() } } } } }),
         "classify" => json!({ "type": "object", "additionalProperties": false, "required": ["items"], "properties": { "items": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["n", "category", "needs_reply"],
             "properties": { "n": { "type": "integer" }, "category": { "type": "string", "enum": CATEGORIES }, "needs_reply": { "type": "boolean" } } } } } }),
         "ask" => json!({ "type": "object", "additionalProperties": false, "required": ["answer", "sources"], "properties": { "answer": str_(), "sources": { "type": "array", "items": { "type": "integer" } } } }),
@@ -163,10 +164,12 @@ pub fn mock_complete(task: &str, input: &J) -> Res<String> {
     Ok(match task {
         "summary" => {
             let msgs = list(input, "messages");
-            let points: Vec<String> = msgs[msgs.len().saturating_sub(3)..].iter().map(|m| format!("{}: {}", or(s(m, "from_name"), s(m, "from_email")), first_sentence(s(m, "text")))).collect();
+            let last = &msgs[msgs.len().saturating_sub(3)..];
+            let points: Vec<String> = last.iter().map(|m| format!("{}: {}", or(s(m, "from_name"), s(m, "from_email")), first_sentence(s(m, "text")))).collect();
+            let sources: Vec<J> = last.iter().enumerate().map(|(i, m)| json!({ "point": i + 1, "quote": first_sentence(s(m, "text")) })).collect();
             let asked = msgs.iter().rev().find(|m| !truthy(&m["from_me"]) && s(m, "text").contains('?'))
                 .and_then(|q| re!(r"[^.!?\n]{3,200}\?").find(&re!(r"\s+").replace_all(s(q, "text"), " ")).map(|m| crate::html::js_trim(m.as_str()).to_string())).unwrap_or_default();
-            json!({ "points": points, "asked_of_you": asked }).to_string()
+            json!({ "points": points, "asked_of_you": asked, "sources": sources }).to_string()
         }
         "draft" => {
             let msgs = list(input, "messages");
@@ -469,6 +472,9 @@ fn begin(app: &App, db: &Connection, feature: &str) -> Res<Ctx> {
     if gs(&st, "ai_provider").is_empty() {
         return Err(err(409, "ai_not_configured", "AI sağlayıcısı ayarlanmamış"));
     }
+    if !gb(&st, "ai_enabled") {
+        return Err(err(403, "ai_feature_disabled", "AI ayarlardan tamamen kapatılmış"));
+    }
     if !gb(st["ai_features"].as_object().unwrap_or(&Obj::new()), feature) {
         return Err(err(403, "ai_feature_disabled", "Bu AI özelliği ayarlardan kapatılmış"));
     }
@@ -531,15 +537,46 @@ pub async fn summarize(app: &Arc<App>, body: &Obj) -> Res<J> {
         (cx, m, t, write)
     };
     let sc = schema("summary");
-    let system = format!("{SYSTEM}\nTask: summarize the e-mail conversation for the user in at most 3 short points (one sentence each). In \"asked_of_you\" state in one sentence what the user is being asked to do or answer, or an empty string if nothing is asked. {write} Do not include URLs.");
+    let system = format!("{SYSTEM}\nTask: summarize the e-mail conversation for the user in at most 3 short points (one sentence each). In \"asked_of_you\" state in one sentence what the user is being asked to do or answer, or an empty string if nothing is asked. {write} Do not include URLs.
+Grounding: for every point add to \"sources\" an object {{\"point\": <the point's number, 1-based>, \"quote\": <a short passage copied character for character from one of the e-mails that supports the point>}}. Quote in the e-mail's own language, do not translate or paraphrase the quote. If you cannot quote supporting text verbatim from the e-mails, do not write that point.");
     let user = format!("Conversation ({} messages):\n{}{}", msgs.len(), data_block(&render(&msgs, &cx)), json_hint(&sc));
     let out = parse_json(&cx.complete(app, "summary", &system, &user, Some(&sc), json!({ "messages": msgs })).await?, &sc)?;
-    let points: Vec<String> = list(&out, "points").iter().map(|p| no_urls(&plain(p.as_str().unwrap_or(""), 400))).filter(|p| !p.is_empty()).take(3).collect();
-    if points.is_empty() {
+    let kept: Vec<(i64, String)> = list(&out, "points").iter().enumerate().map(|(i, p)| (i as i64 + 1, no_urls(&plain(p.as_str().unwrap_or(""), 400)))).filter(|p| !p.1.is_empty()).take(3).collect();
+    if kept.is_empty() {
         return Err(err(502, "ai_bad_output", "Model boş özet döndürdü"));
     }
     let asked = Some(no_urls(&plain(s(&out, "asked_of_you"), 400))).filter(|a| !a.is_empty());
-    Ok(json!({ "points": points, "asked_of_you": asked, "truncated": truncated }))
+    // Dayanak: alıntı postada (boşluk farkı dışında) birebir yoksa atılır; offset postanın `text` alanında UTF-16 konumudur.
+    let texts: Vec<(i64, String)> = {
+        let db = app.db();
+        let mut t = Vec::new();
+        for m in &msgs {
+            let id = m["id"].as_i64().unwrap_or(0);
+            t.push((id, row(&db, "SELECT text FROM messages WHERE id = ?", [id])?.map(|r| gs(&r, "text").to_string()).unwrap_or_default()));
+        }
+        t
+    };
+    let mut sources = Vec::new();
+    for src in list(&out, "sources") {
+        let point = kept.iter().position(|p| Some(p.0) == src["point"].as_i64()).map(|i| i + 1);
+        if let (Some(point), Some((id, quote, offset))) = (point, locate(&texts, s(src, "quote"))) {
+            if sources.len() < 6 {
+                sources.push(json!({ "point": point, "message_id": id, "quote": quote, "offset": offset }));
+            }
+        }
+    }
+    Ok(json!({ "points": kept.into_iter().map(|p| p.1).collect::<Vec<_>>(), "asked_of_you": asked, "sources": sources, "truncated": truncated }))
+}
+
+/// Alıntıyı postalarda arar (boşluklar esnek). -> (posta, postadaki asıl metin, UTF-16 konumu)
+pub fn locate(texts: &[(i64, String)], quote: &str) -> Option<(i64, String, usize)> {
+    let words: Vec<&str> = quote.split_whitespace().collect();
+    if words.is_empty() || words.join(" ").encode_utf16().count() < 8 || quote.encode_utf16().count() > 1000 {
+        return None;
+    }
+    let pat = words.iter().map(|w| regex::escape(w)).collect::<Vec<_>>().join(r"\s+");
+    let re = regex::Regex::new(&pat).ok()?;
+    texts.iter().find_map(|(id, t)| re.find(t).map(|m| (*id, m.as_str().to_string(), t[..m.start()].encode_utf16().count())))
 }
 
 pub async fn draft_reply(app: &Arc<App>, body: &Obj) -> Res<J> {
@@ -587,7 +624,7 @@ pub async fn classify_messages(app: &Arc<App>, body: &J) -> Res<J> {
         (cx, all)
     };
     let sc = schema("classify");
-    let system = format!("{SYSTEM}\nTask: classify each e-mail into exactly one category: important (a person writing to the user, or something that needs the user's attention), newsletter (bulk/marketing/digests), notification (automated alerts, codes, status updates), invoice (bills, receipts, payment documents), other. Set needs_reply to true only when a person wrote directly to the user and asked a question or made a request; never for newsletters, marketing, notifications, codes, orders or calendar invitations.");
+    let system = format!("{SYSTEM}\nTask: classify each e-mail into exactly one category: important (a person writing to the user, or something that needs the user's attention), newsletter (bulk/marketing/digests), notification (automated alerts, codes, status updates), invoice (bills, receipts, payment documents), school (announcements and messages from the user's school or teachers), other. Set needs_reply to true only when a person wrote directly to the user and asked a question or made a request; never for newsletters, marketing, notifications, codes, orders or calendar invitations.");
     let mut changed = 0;
     for batch in all.chunks(15) {
         let items: Vec<J> = batch.iter().enumerate().map(|(j, r)| {
@@ -672,7 +709,7 @@ pub async fn rule_from_text(app: &Arc<App>, body: &Obj) -> Res<J> {
         (cx, t, senders)
     };
     let sc = schema("rule");
-    let system = format!("{SYSTEM}\nTask: turn the user's request into one mail sorting rule. \"match\" may use: from (exact address), from_domain (domain, matches subdomains), subject_contains, body_contains; include only the conditions the request needs, at least one. \"category\" is where matching mail goes: {} (Önemli=important, Diğer=other, Bülten=newsletter, Bildirim=notification, Fatura=invoice).", CATEGORIES.join(", "));
+    let system = format!("{SYSTEM}\nTask: turn the user's request into one mail sorting rule. \"match\" may use: from (exact address), from_domain (domain, matches subdomains), subject_contains, body_contains; include only the conditions the request needs, at least one. \"category\" is where matching mail goes: {} (Önemli=important, Diğer=other, Bülten=newsletter, Bildirim=notification, Fatura=invoice, Okul=school).", CATEGORIES.join(", "));
     let listed = senders.iter().map(|x| cx.m(&format!("{} <{}>", s(x, "name"), s(x, "email")))).collect::<Vec<_>>().join("\n");
     let user = format!("Request: {t}\n\nSenders in the mailbox that may be relevant:\n{}{}", data_block(if listed.is_empty() { "(none)" } else { &listed }), json_hint(&sc));
     let out = parse_json(&cx.complete(app, "rule", &system, &user, Some(&sc), json!({ "text": t, "senders": senders })).await?, &sc)?;
@@ -807,8 +844,9 @@ pub fn status(app: &App, db: &Connection) -> Res<J> {
     let st = settings::get(app, db)?;
     let (p, on) = (gs(&st, "ai_provider"), !gs(&st, "ai_provider").is_empty());
     let model = Some(gs(&st, "ai_model")).filter(|m| !m.is_empty()).or((p == "anthropic").then_some(DEFAULT_ANTHROPIC_MODEL));
+    let on = on && gb(&st, "ai_enabled");
     let feats: Obj = st["ai_features"].as_object().map(|f| f.iter().map(|(k, v)| (k.clone(), json!(on && truthy(v)))).collect()).unwrap_or_default();
-    Ok(json!({ "configured": on, "provider": st["ai_provider"], "model": model, "local": p == "ollama", "mask": st["ai_mask"], "features": feats }))
+    Ok(json!({ "configured": on, "enabled": st["ai_enabled"], "provider": st["ai_provider"], "model": model, "local": p == "ollama", "mask": st["ai_mask"], "features": feats }))
 }
 
 /// Ayar sınaması: istekle gelen geçici değerler (provider, model, base_url, api_key) kayıtlı olanın yerine geçer.

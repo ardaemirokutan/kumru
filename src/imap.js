@@ -327,7 +327,11 @@ export class ImapBackend {
         const limit = app.settings.get().sync_limit;
         const minUid = minOf(local.keys());
         const range = minUid ? `${minUid}:*` : `${Math.max(1, c.mailbox.exists - limit + 1)}:*`;
-        for await (const m of c.fetch(range, { uid: true, flags: true }, { uid: !!minUid })) { remote.set(m.uid, m.flags || new Set()); if (gmail && m.emailId) gmIds.set(m.uid, String(m.emailId)); }
+        for await (const m of c.fetch(range, { uid: true, flags: true }, { uid: !!minUid })) {
+          // \Deleted işaretli (başka istemcide silinmiş, henüz EXPUNGE edilmemiş) posta silinmiş sayılır: indirilmez, yerelde kalmaz.
+          if (m.flags?.has('\\Deleted')) continue;
+          remote.set(m.uid, m.flags || new Set()); if (gmail && m.emailId) gmIds.set(m.uid, String(m.emailId));
+        }
       }
       // Sunucuda silinenler + (Tüm Postalar'da) artık başka klasörde de yerel kopyası olanlar.
       const gone = [...local.values()].filter((r) => !remote.has(r.uid) || (allMail && elsewhere(r.gm_msgid)));

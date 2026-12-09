@@ -490,6 +490,8 @@ impl ImapClient {
                 }
             }
         }
+        // \Deleted işaretli (başka istemcide silinmiş, henüz EXPUNGE edilmemiş) posta silinmiş sayılır: indirilmez, yerelde kalmaz.
+        remote.retain(|_, f| !f.as_ref().is_some_and(|f| f.deleted));
         let mut removed: Vec<u32> = known.keys().filter(|u| !remote.contains_key(u)).copied().collect();
         removed.sort_unstable();
         delta.removed = removed;

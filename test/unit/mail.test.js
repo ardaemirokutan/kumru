@@ -118,11 +118,16 @@ test('ingest: kullanıcı kuralı kural tabanlı kategoriyi ezer', async () => {
 
 test('arama: süzgeç ayrıştırma her zaman parametreli SQL üretir', () => {
   const p = parseQuery('from:"Ali Veli" has:attachment is:unread fatura "son ödeme" in:inbox x\' OR 1=1 --');
-  assert.deepEqual(p.where, ['(lower(m.from_email) LIKE ? OR lower(m.from_name) LIKE ?)', 'm.has_attachments = 1', 'm.seen = 0', 'f.role = ?']);
+  assert.equal(p.where.length, 4);
+  assert.match(p.where[0], /^\(replace\(.*lower\(m\.from_email\).* LIKE \? OR .*lower\(m\.from_name\).* LIKE \?\)$/);
+  assert.deepEqual(p.where.slice(1), ['m.has_attachments = 1', 'm.seen = 0', 'f.role = ?']);
+  assert.ok(p.where.every((w) => !/ali|veli|inbox|1=1/i.test(w)), 'kullanıcı metni SQL metnine girmez');
   assert.deepEqual(p.params, ['%ali veli%', '%ali veli%', 'inbox']);
-  assert.equal(p.fts, '"fatura"* AND "son ödeme"* AND "x\'"* AND "OR"* AND "1=1"* AND "--"*');
+  // tırnaklı parça tam ifadedir (önek yıldızı yok)
+  assert.equal(p.fts, '"fatura"* AND "son ödeme" AND "x\'"* AND "OR"* AND "1=1"* AND "--"*');
+  assert.deepEqual(p.filters, [{ key: 'from', value: 'Ali Veli' }, { key: 'has', value: 'attachment' }, { key: 'is', value: 'unread' }, { key: 'in', value: 'inbox' }]);
   assert.equal(parseQuery('').fts, null);
-  assert.equal(questionToFts('Elektrik faturası ne zaman ödenecek?'), '"elektrik"* OR "faturası"* OR "ödenecek"*');
+  assert.equal(questionToFts('Elektrik faturası ne zaman ödenecek?'), '"elektrik"* OR "faturasi"* OR "ödenecek"*');
 });
 
 test('arama: FTS + süzgeçler konuşma listesinde çalışır', async () => {

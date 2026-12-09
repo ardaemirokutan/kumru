@@ -3,7 +3,13 @@ use crate::re;
 use crate::util::{cut, g, gs, tr_lower, truthy, Obj, J};
 use std::collections::HashMap;
 
-pub const CATEGORIES: [&str; 5] = ["important", "other", "newsletter", "notification", "invoice"];
+pub const CATEGORIES: [&str; 6] = ["important", "other", "newsletter", "notification", "invoice", "school"];
+
+/// Gönderen alanı (ya da alt alanı) okul alan adlarından biri mi (ayar: school_domains).
+pub fn school_domain(from: &str, domains: &[String]) -> bool {
+    let f = from.to_lowercase();
+    domains.iter().any(|d| f.ends_with(&format!("@{d}")) || f.ends_with(&format!(".{d}")))
+}
 pub const RULE_ACTIONS: [&str; 3] = ["archive", "mark_read", "star"];
 
 pub struct ClassifyIn<'a> {
@@ -14,6 +20,7 @@ pub struct ClassifyIn<'a> {
     pub headers: &'a HashMap<String, String>,
     pub to: &'a [String],
     pub attachment_names: &'a [String],
+    pub school_domains: &'a [String],
 }
 
 /// Yanıt beklenebilecek posta mı: kişiden (otomatik/rol adresi değil), kullanıcıya doğrudan Kime'de, takvim daveti değil.
@@ -38,7 +45,11 @@ pub fn classify(m: &ClassifyIn, is_mine: &dyn Fn(&str) -> bool, is_contact: &dyn
     let bulk = !h("list-unsubscribe").is_empty() || !h("list-id").is_empty() || re!(r"(?i)^(bulk|list|junk)$").is_match(h("precedence").trim());
     let auto = re!(r"(?i)^auto-").is_match(h("auto-submitted").trim()) || noreply.is_match(&from);
     let att_names = m.attachment_names.join(" ");
-    let category = if invoice.is_match(m.subject) || re!(r"(?i)fatura|invoice|receipt").is_match(&att_names) || (auto && invoice.is_match(cut(body, 800))) {
+    // Okul duyurusu kalıbı (konu): e-Okul, veli bilgilendirmesi, karne...
+    let school = re!(r"(?i)(^|[^a-zçğıöşü])((e-?okul|veli bilgilendirme|okul duyurusu|karne)([^a-zçğıöşü]|$)|veli toplant)");
+    let category = if school_domain(&from, m.school_domains) || school.is_match(m.subject) {
+        "school"
+    } else if invoice.is_match(m.subject) || re!(r"(?i)fatura|invoice|receipt").is_match(&att_names) || (auto && invoice.is_match(cut(body, 800))) {
         "invoice"
     } else if bulk {
         "newsletter"
