@@ -4,6 +4,7 @@
     "development": {
       "developmentClient": true,
       "distribution": "internal",
+      "channel": "development",
       "env": { "APP_DEMO": "1", "MOTOR_IOS": "ios" },
       "android": { "buildType": "apk" }
     },
@@ -14,11 +15,13 @@
     },
     "preview": {
       "distribution": "internal",
+      "channel": "preview",
       "env": { "MOTOR_IOS": "ios" },
       "android": { "buildType": "apk" }
     },
     "production": {
       "autoIncrement": true,
+      "channel": "production",
       "env": { "MOTOR_IOS": "ios" }
     }
   }
