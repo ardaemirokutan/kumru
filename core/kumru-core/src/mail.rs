@@ -311,9 +311,13 @@ pub async fn on_new_inbox_message(app: &Arc<App>, id: i64, live: bool) -> Res<()
     if read || star || archive {
         app.emit(&db, "mail", json!({ "thread_ids": [m["thread_id"]] }));
     }
-    if !archive && !read && !gb(&m, "seen") && !gb(&m, "screen") && gs(&m, "category") == "important" && gb(&settings::get(app, &db)?, "notify") {
-        app.emit(&db, "new_mail", json!({ "message_id": id, "thread_id": m["thread_id"], "account_id": m["account_id"], "from": { "name": m["from_name"], "email": m["from_email"] },
-            "subject": m["subject"], "snippet": m["snippet"], "date": m["date"], "category": m["category"] }));
+    if !archive && !read && !gb(&m, "seen") && !gb(&m, "screen") && gs(&m, "category") == "important" {
+        let ev = json!({ "message_id": id, "thread_id": m["thread_id"], "account_id": m["account_id"], "from": { "name": m["from_name"], "email": m["from_email"] },
+            "subject": m["subject"], "snippet": m["snippet"], "date": m["date"], "category": m["category"] });
+        crate::push::on_important(app, ev.clone()); // telefon bildirimi "notify" ayarından bağımsız (o, tarayıcı/masaüstü bildirimi)
+        if gb(&settings::get(app, &db)?, "notify") {
+            app.emit(&db, "new_mail", ev);
+        }
     }
     Ok(())
 }

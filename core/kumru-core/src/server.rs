@@ -243,6 +243,21 @@ impl State {
     }
 }
 
+/// İstek yerel ağdan mı (özel/bağlantı-yerel/loopback kaynak adresi) ve vekilsiz mi? Cloudflare tüneli loopback'ten bağlandığı için
+/// iletim başlığı taşıyan istek reddedilir.
+fn lan_request(req: &Request<Incoming>, remote: SocketAddr) -> bool {
+    if ["x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "forwarded", "cf-connecting-ip", "cf-ray"].iter().any(|k| req.headers().contains_key(*k)) {
+        return false;
+    }
+    match remote.ip() {
+        IpAddr::V4(a) => a.is_private() || a.is_loopback() || a.is_link_local(),
+        IpAddr::V6(a) => match a.to_ipv4_mapped() {
+            Some(v4) => v4.is_private() || v4.is_loopback() || v4.is_link_local(),
+            None => a.is_loopback() || (a.segments()[0] & 0xfe00) == 0xfc00 || (a.segments()[0] & 0xffc0) == 0xfe80,
+        },
+    }
+}
+
 fn header<'a>(req: &'a Request<Incoming>, k: &str) -> &'a str {
     req.headers().get(k).and_then(|v| v.to_str().ok()).unwrap_or("")
 }
@@ -308,6 +323,21 @@ async fn handle_inner(st: &Arc<State>, remote: SocketAddr, req: Request<Incoming
             return Err(err(405, "method_not_allowed", "yalnız GET"));
         }
         return Ok(st.serve_static(&p).await);
+    }
+
+    // Telefon eşleştirmesi (push.rs): çerez ve Origin yerine tek kullanımlık kod ya da cihaz sırrı; yalnız yerel ağdan ve vekilsiz.
+    if p == "/api/pair" {
+        if !lan_request(&req, remote) {
+            return Err(err(403, "lan_only", "Eşleştirme yalnız yerel ağdan yapılabilir"));
+        }
+        let auth = header(&req, "authorization").to_string();
+        let body = Limited::new(req.into_body(), 256 * 1024).collect().await.map(|b| b.to_bytes()).map_err(|_| err(413, "too_large", "İstek gövdesi çok büyük"))?;
+        let b = match serde_json::from_slice::<J>(&body) {
+            _ if body.is_empty() => Obj::new(),
+            Ok(J::Object(o)) => o,
+            _ => return Err(err(400, "bad_json", "Gövde geçerli bir JSON nesnesi değil")),
+        };
+        return Ok(send_json(&crate::push::pair_endpoint(&st.app, &method, &auth, &b).await?, &[]));
     }
 
     // --- API: Origin denetimi (CSRF) ---

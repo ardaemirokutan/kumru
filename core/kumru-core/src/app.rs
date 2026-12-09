@@ -72,6 +72,8 @@ pub struct App {
     /// Gönderim kuyruğu tek seferde bir kez işlenir; kapanış süren gönderimi bu kilitle bekler.
     pub sending: tokio::sync::Mutex<()>,
     pub oauth: crate::oauth::OAuth,
+    /// Telefon eşleştirme kodu, push hız sınırı ve tekrar önleme (push.rs).
+    pub push: crate::push::Push,
 }
 
 impl App {
@@ -92,7 +94,7 @@ impl App {
             demo: opts.demo, key, proxy_key: sub("img-proxy"), cookie_key: sub("cookie"), db: Mutex::new(db), settings_cache: Mutex::new(None),
             undo: Mutex::new(Vec::new()), loading: Mutex::new(HashMap::new()), bus: broadcast::channel(256).0, last_unread: Mutex::new(None),
             classify_gen: AtomicU64::new(0), classify_running: AtomicBool::new(false), demo_seq: AtomicU64::new(0), closed: AtomicBool::new(false), opts, me: me.clone(),
-            backends: Mutex::new(HashMap::new()), sending: tokio::sync::Mutex::new(()), oauth: Default::default(),
+            backends: Mutex::new(HashMap::new()), sending: tokio::sync::Mutex::new(()), oauth: Default::default(), push: Default::default(),
         });
         if app.demo {
             let db = app.db();

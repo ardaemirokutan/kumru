@@ -789,3 +789,47 @@ curl -s -b cj "$B/api/threads?box=inbox&limit=3"
 curl -s -b cj "$B/api/threads/6"
 curl -s -b cj -H "Origin: $B" -H 'content-type: application/json' -d '{"thread_id":6}' $B/api/ai/summary
 ```
+
+## 18. Telefon eşleştirme, push bildirimi, AI harcama sınırı (yalnız Rust motoru)
+
+Node motoru bu uçlara `501 not_implemented` döner. Yeni hata kodları: `401 bad_pair_code`, `400 consent_required`, `403 lan_only`,
+`409 too_many_devices`, `409 ai_budget_exceeded`. Yeni SSE olayı: `ai_budget` `{"exceeded": true, "limit_usd": 2, "spent_usd": 2.01}`.
+
+Amaç: telefon kapalıyken de yeni **Önemli** posta bildirimi. Ev sunucusu eşleşen hesapları izler (olağan hesap olarak eklenir, IMAP IDLE)
+ve yeni Önemli postada Expo Push API'ye (`https://exp.host/--/api/v2/push/send`, başka adrese değil) istek atar. Bildirim, `notify`
+ayarından (tarayıcı/masaüstü bildirimi) bağımsızdır; koşullar `new_mail` olayıyla aynıdır (sessize alınmış, kuralla arşivlenen/okunan,
+screener'daki postada gitmez). Cihaz başına dakikada en çok 5 bildirim (fazlası düşer), aynı posta bir cihaza bir kez. Expo
+`DeviceNotRegistered` derse cihaz pasif olur (`active: false`); telefon yeni belirteçle `PATCH /api/pair` yapınca yeniden etkinleşir.
+Cihaz kayıtları (belirteç dahil) diskte şifreli durur; belirteç, cihaz sırrı ve hesap bilgisi hiçbir yanıtta ve günlükte görünmez.
+
+### 18.1 Arayüz (oturumlu)
+- `POST /api/push/pair-code` → `{"code": "K7MZ2QXA", "expires_at": 1796671690683, "server": "http://192.168.1.20:8094", "qr": "{\"kumru_pair\":1,\"server\":\"...\",\"code\":\"K7MZ2QXA\"}"}`.
+  Kod 8 harf, **5 dakika**, tek kullanımlık; yeni kod öncekini geçersiz kılar; 5 hatalı denemede silinir. `server` isteğin geldiği adrestir:
+  arayüz yerel ağ adresiyle açılmış olmalı (tünel/alan adı adresi telefondan eşleştirme için kullanılamaz). Arayüz `qr` metnini QR olarak gösterir.
+- `GET /api/push/devices` → `{"devices": [{"id": "9f2c...", "name": "iPhone", "accounts": [1, 3], "privacy": "sender_subject", "active": true, "created_at": 1796671690683}]}`
+- `DELETE /api/push/devices/:id` → `{"ok": true}`. Eşleştirmeyle eklenmiş ve başka cihazın izlemediği hesaplar (yerel postalarıyla) silinir.
+
+### 18.2 Telefon (`/api/pair`, çerez ve Origin istemez)
+Yalnız yerel ağdan: kaynak adres özel/bağlantı-yerel/loopback olmalı ve istek vekil başlığı (`X-Forwarded-*`, `Forwarded`, `CF-*`)
+taşımamalı; aksi `403 lan_only`. Gövde en çok 256 KB.
+- `POST /api/pair`:
+  ```json
+  {"code": "K7MZ2QXA", "expo_token": "ExponentPushToken[xxxx]", "name": "iPhone", "privacy": "sender_subject",
+   "credentials_consent": true, "accounts": [<POST /api/accounts gövdesi>, ...], "copy_ai": false}
+  ```
+  `privacy`: `sender_subject` (varsayılan; başlık gönderen adı, gövde konu) ya da `minimal` (başlık "Kumru", gövde "Yeni önemli posta").
+  `accounts` (en çok 10) yalnız `credentials_consent: true` ile gönderilebilir (`400 consent_required`); her biri sunucuda sınanıp eklenir,
+  aynı adres zaten ekliyse ona bağlanır. Şimdilik yalnız şifreli (uygulama şifresi) hesaplar; OAuth hesapları aktarılamaz.
+  `copy_ai: true` ise sunucudaki AI ayarı (anahtar dahil) yanıtta döner, telefon kendi `PATCH /api/settings` ile kaydeder.
+  Yanıt: `{"device_id": "9f2c...", "device_secret": "<sakla>", "accounts": [{"ok": true, "account_id": 3, "created": true}, {"ok": false, "error": {"code": "connection_failed", "message": "..."}}], "ai": null | {"provider", "model", "base_url", "api_key"}}`
+  (`accounts` istekteki sırayla). Gövde geçersizse kod harcanmaz. Hatalar: `401 bad_pair_code`, `429 too_many_attempts`, `409 too_many_devices` (en çok 10).
+- `PATCH /api/pair` (`Authorization: Bearer <device_secret>`): `{"privacy": "minimal"}` ve/veya `{"expo_token": "..."}` → `{"ok": true, "device": {...}}`.
+- `DELETE /api/pair` (aynı başlık) → `{"ok": true}`: eşleşme kaldırılır (bkz. 18.1 DELETE).
+
+### 18.3 Aylık AI harcama sınırı
+Her motorda (sunucu, masaüstü, telefon) bulut AI çağrılarından (Anthropic, OpenAI uyumlu) önce denetlenir; Ollama ve sahte sağlayıcı sayılmaz.
+Sınır aşılınca AI uçları `409 ai_budget_exceeded` döner (kendiliğinden sınıflandırma da durur), aşıldığı anda bir kez `ai_budget` olayı yayılır.
+Ay UTC takvim ayıdır. Maliyet sağlayıcının bildirdiği token sayısı × model fiyatıyla hesaplanır; token bilgisi yoksa (karakter/3) ya da
+modelin fiyatı bilinmiyorsa (OpenAI uyumlu uçlar dahil) bilinen en yüksek fiyatla yukarı tahmin edilir ve `estimated: true` olur (arayüz "tahmini" yazar).
+- `GET /api/ai/budget` → `{"limit_usd": 2, "month": "2026-12", "spent_usd": 0.0132, "estimated": false, "exceeded": false}`
+- `PATCH /api/ai/budget` `{"limit_usd": 5}` (0-1000; varsayılan 2) → aynı biçim.

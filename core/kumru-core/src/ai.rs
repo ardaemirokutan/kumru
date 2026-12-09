@@ -328,7 +328,12 @@ impl Provider {
                 if let Some(s) = schema {
                     b["output_config"] = json!({ "format": { "type": "json_schema", "schema": s } });
                 }
+                crate::budget::check(app)?;
                 let r = call(app, "POST", format!("{ANTHROPIC}/messages"), anthropic_headers(api_key), Some(b)).await?;
+                let u = &r["usage"];
+                let tok = u["input_tokens"].as_u64().zip(u["output_tokens"].as_u64())
+                    .map(|(i, o)| (i + u["cache_creation_input_tokens"].as_u64().unwrap_or(0) + u["cache_read_input_tokens"].as_u64().unwrap_or(0), o));
+                crate::budget::record(app, crate::budget::cost(Some(model), tok, (system.len() + user.len(), r.to_string().len())));
                 match r["stop_reason"].as_str() {
                     Some("refusal") => return Err(err(502, "ai_refused", "Model bu isteği yanıtlamayı reddetti")),
                     Some("max_tokens") => return Err(err(502, "ai_truncated", "Model yanıtı tamamlanmadan kesildi")),
@@ -337,7 +342,10 @@ impl Provider {
                 Ok(list(&r, "content").iter().filter(|b| b["type"] == "text").map(|b| s(b, "text")).collect())
             }
             Provider::OpenAi { base, model, api_key } => {
+                crate::budget::check(app)?;
                 let r = call(app, "POST", format!("{base}/chat/completions"), bearer(api_key), Some(json!({ "model": model, "messages": msgs }))).await?;
+                let tok = r["usage"]["prompt_tokens"].as_u64().zip(r["usage"]["completion_tokens"].as_u64());
+                crate::budget::record(app, crate::budget::cost(None, tok, (system.len() + user.len(), r.to_string().len()))); // fiyatı bilinmez: en yüksek fiyatla
                 text_or_err(&r["choices"][0]["message"]["content"])
             }
             Provider::Ollama { base, model } => {
