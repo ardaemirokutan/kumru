@@ -24,7 +24,7 @@ export type Platform = 'ios' | 'android' | 'windows' | 'macos';
 export type LookStore = { get(k: string): string | null; set(k: string, v: string): void };
 export type KumruAppProps = { engine: { baseUrl: string; token?: string }; platform: Platform; device?: DeviceKit; store?: LookStore };
 export type { DeviceKit };
-export type Route = { box: string; tab: Category; q: string; folderId?: number; accountId?: number };
+export type Route = { box: string; tab: Category; q: string; folderId?: number; accountId?: number; sort?: 'relevance' };
 export const CATS: Category[] = ['important', 'other', 'newsletter', 'notification', 'invoice'];
 
 const LOOK_KEY = 'kumru.gorunum';   // {"style","accent","density"}
@@ -63,6 +63,9 @@ export function KumruApp({ engine, platform, device, store }: KumruAppProps) {
   const listIds = useRef<number[]>([]);
   const composeClose = useRef<(() => void) | null>(null);   // yazma ekranının kaydet-ve-kapat yolu
   const [firstRun, setFirstRun] = useState(false);
+  // Okul sekmesi yalnız okul alan adı tanımlıysa ya da okul postası varsa görünür (açılışta bir kez yoklanır).
+  const [schoolDomains, setSchoolDomains] = useState(0);
+  const [schoolSeen, setSchoolSeen] = useState(false);
   const [look, setLookState] = useState<Look>(() => { try { return parseLook(store?.get(LOOK_KEY)); } catch { return parseLook(null); } });
   const setLook = useCallback((l: Look) => { setLookState(l); try { store?.set(LOOK_KEY, JSON.stringify(l)); } catch { /* depo yoksa bellekte kalır */ } }, [store]);
   const settings = panel === 'settings';
@@ -98,9 +101,10 @@ export function KumruApp({ engine, platform, device, store }: KumruAppProps) {
   const notify = useCallback((s: string) => show(s), [show]);
 
   const refreshMeta = useCallback(async () => {
-    const [f, a, st] = await Promise.all([client.folders(), client.accounts(), client.request<{ configured?: boolean; features?: Record<string, boolean>; provider?: string | null; local?: boolean }>('GET', '/api/ai/status').catch(() => null)]);
+    const [f, a, st] = await Promise.all([client.folders(), client.accounts(), client.request<{ configured?: boolean; enabled?: boolean; features?: Record<string, boolean>; provider?: string | null; local?: boolean }>('GET', '/api/ai/status').catch(() => null)]);
     setFolders(f.folders); setCounts(f.counts); setAccounts(a.accounts);
-    setAi(st?.configured ? st.features || {} : {}); setAiOn(st ? !!st.configured : null); setAiWho({ provider: st?.provider, local: !!st?.local });
+    // Ana anahtar kapalı (enabled: false): kullanıcı AI istemiyor; "AI'yı aç" çağrıları dahil hiçbir AI öğesi görünmez (on: null).
+    setAi(st?.configured ? st.features || {} : {}); setAiOn(st && st.enabled !== false ? !!st.configured : null); setAiWho({ provider: st?.provider, local: !!st?.local });
     return a.accounts;
   }, [client]);
 
@@ -110,9 +114,10 @@ export function KumruApp({ engine, platform, device, store }: KumruAppProps) {
       client.onUnauthorized = () => setSession((s) => (s ? { ...s, authenticated: false } : s));
       const s = await client.start();
       if (s.authenticated) {
-        const st = await client.settings().catch(() => ({} as { language?: string; theme?: string; undo_send_seconds?: number }));
-        setLang(st.language); setThemePref(st.theme || 'auto'); setUndoSec(st.undo_send_seconds ?? 10); setLangTick((x) => x + 1);
+        const st = await client.settings().catch(() => ({} as { language?: string; theme?: string; undo_send_seconds?: number; school_domains?: string[] }));
+        setLang(st.language); setThemePref(st.theme || 'auto'); setUndoSec(st.undo_send_seconds ?? 10); setLangTick((x) => x + 1); setSchoolDomains(st.school_domains?.length || 0);
         if (!(await refreshMeta()).length) setFirstRun(true);   // hesap yoksa sihirbaz
+        else client.threads({ box: 'inbox', tab: 'school', limit: 1 }).then((r) => setSchoolSeen(r.threads.length > 0), () => {});
       } else setLang(null);
       setSession(s);
     } catch (e) { setLang(null); setFatal(errText(e as Error)); }
@@ -172,6 +177,13 @@ export function KumruApp({ engine, platform, device, store }: KumruAppProps) {
     setOpenId(null); setPanel(null);
     if (tabMode) { setTab('search'); go({ box: 'all', q: '', folderId: undefined, accountId: undefined }); } else { setAiTab('ask'); setPanel('ai'); }
   }, [tabMode, go]);
+  const school = schoolDomains > 0 || !!counts.inbox?.school || schoolSeen;
+  // Çek-yenile: her hesap için elle eşitleme (API.md §4); durum satırı yeni durumu birkaç saniye sonra okur.
+  const syncAll = useCallback(async () => {
+    await Promise.all(accounts.map((a) => client.request('POST', `/api/accounts/${a.id}/sync`, {}).catch(() => {})));
+    refreshMeta().catch(() => {});
+    setTimeout(() => { refreshMeta().catch(() => {}); }, 4000);
+  }, [client, accounts, refreshMeta]);
   const unread = counts.inbox?.important || 0;   // sekme ve simge rozeti: Önemli'deki okunmamışlar
   useEffect(() => { device?.setBadge(unread); }, [device, unread]);
 
@@ -252,7 +264,7 @@ export function KumruApp({ engine, platform, device, store }: KumruAppProps) {
         : { icon: 'spam', sf: 'xmark.bin', label: t('act.spam'), danger: true, run: () => act('spam', [th.id]) },
     ];
     const list = (
-      <MailList client={client} route={route} go={go} counts={counts} accounts={accounts} openId={openId} onOpen={(id) => { setPanel(null); setOpenId(id); }}
+      <MailList client={client} route={route} go={go} counts={counts} accounts={accounts} folders={folders} school={school} onSync={syncAll} openId={openId} onOpen={(id) => { setPanel(null); setOpenId(id); }}
         onOpenDraft={(d) => setCompose({ mode: 'new', draft: d })} onMenu={layout === 'wide' || tabMode ? undefined : () => setNavOpen(true)}
         act={act} reloadKey={reloadKey} touch={touch} phone={phone} notify={notify} ai={{ state: aiState, onToday: openToday }} findKey={findKey} offline={offline}
         onThreads={(ids) => { listIds.current = ids; }}
@@ -261,7 +273,7 @@ export function KumruApp({ engine, platform, device, store }: KumruAppProps) {
     );
     const close = layout === 'wide' ? undefined : phone ? popReader : () => setPanel(null);
     // Ayar kaydedilince AI durumu da yeniden okunur: anahtar eklenince AI öğeleri yeniden açılışı beklemeden görünür.
-    const onSettingsChange = (st: { language?: string; theme?: string; undo_send_seconds?: number }) => { setLang(st.language); setThemePref(st.theme || 'auto'); setUndoSec(st.undo_send_seconds ?? 10); setLangTick((x) => x + 1); refreshMeta().catch(() => {}); };
+    const onSettingsChange = (st: { language?: string; theme?: string; undo_send_seconds?: number; school_domains?: string[] }) => { setLang(st.language); setThemePref(st.theme || 'auto'); setUndoSec(st.undo_send_seconds ?? 10); setSchoolDomains(st.school_domains?.length || 0); setLangTick((x) => x + 1); refreshMeta().catch(() => {}); };
     const common = { api, theme: ayarTheme, t: (k: string, v?: Record<string, string | number>) => t(k, v), lang: curLang(), onClose: close };
     const reader = settings ? (
       <SettingsScreen key={setPage.n} initialPage={setPage.page} {...common} look={look} onLookChange={setLook} phone={device?.phone} keys={RNPlatform.OS !== 'ios'}

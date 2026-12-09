@@ -17,6 +17,7 @@ function setup(over: any = {}, propsOver: any = {}) {
   const calls: any[] = [];
   const client: any = {
     threads: async (p: any) => { calls.push(p); const v = over.threads ?? { threads: [th(1), th(2)], next_cursor: null }; return typeof v === 'function' ? v(p) : v; },
+    search: async (p: any) => client.threads(p),   // v0.6: arama /api/search'ten (aynı liste + filters/terms)
     drafts: async () => over.drafts ?? { drafts: [] },
   };
   const props = { client, route: route(), go: jest.fn(), counts: { inbox: { important: 2, other: 5 } }, accounts: [{ id: 1, email: 'deniz@example.com' }], openId: null,

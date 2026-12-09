@@ -7,7 +7,7 @@ import { useTheme, card } from '../theme';
 import { Icon } from '../ui';
 import { fmtShort, nameOf } from '../format';
 import { detectLang } from '../detect';
-import type { AiAnswer, AiSummary, AiToday, KumruClient, Message, Thread } from '../api';
+import type { AiAnswer, AiSource, AiSummary, AiToday, KumruClient, Message, Thread } from '../api';
 
 /** Uygulamanın bildiği AI durumu: on=null henüz bilinmiyor (durum okunamadı), false kapalı. */
 /** provider/local: GET /api/ai/status; konuşmada "AI: ... gönderildi" bilgisi için. */
@@ -177,12 +177,12 @@ export function TodayCard({ client, ai, onOpen, refresh }: { client: KumruClient
 /** Konuşmanın AI eylemleri: özet (uzun konuşmada kendiliğinden), yanıt öner, çevir, sor. Menü (üst çubuk UIMenu ve "Yapay zekâ"
  *  düğmesinin sayfası) ile içerikteki kartlar aynı durumu paylaşır. */
 export type AiAct = { key: string; label: string; run: () => void };
-export function useThreadAi(messages: Message[] | undefined, ai: AiState | undefined, onSuggest?: () => void, onAsk?: () => void) {
+export function useThreadAi(messages: Message[] | undefined, ai: AiState | undefined, onSuggest?: () => void, onAsk?: () => void, auto?: boolean) {
   // Uzun: 3+ posta ya da ~1500+ karakter. Kısada özet yalnız "Özetle" ile (gereksiz harcama olmasın).
   const long = !!messages && (messages.length >= 3 || messages.reduce((n, m) => n + (m.text || '').length, 0) > 1500);
   const [asked, setWant] = useState(false);
   const [tr, setTr] = useState(false);
-  const want = long || asked;
+  const want = long || asked || !!auto;   // auto: motorun auto_summary bayrağı (uzun okul postası)
   // Son postanın dili arayüz dilinden farklıysa çeviri şeridi çıkar (yalnız kestirim; emin değilse null).
   const last = messages?.[messages.length - 1];
   const foreign = useMemo(() => { const l = last ? detectLang(last.text) : null; return l && l !== lang() ? l : null; }, [last?.id, last?.text]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -198,7 +198,9 @@ export function useThreadAi(messages: Message[] | undefined, ai: AiState | undef
 }
 
 /** Konuşma üstü: katlanabilir özet kartı, çeviri kartı ve AI çubuğu (birincil "Özetle" + tek "Yapay zekâ" menü düğmesi). */
-export function ThreadAi({ client, th, messages, ai, state, onMenu }: { client: KumruClient; th: Thread; messages: Message[]; ai: AiState; state: ReturnType<typeof useThreadAi>; onMenu?: () => void }) {
+export function ThreadAi({ client, th, messages, ai, state, onMenu, onQuote }: { client: KumruClient; th: Thread; messages: Message[]; ai: AiState; state: ReturnType<typeof useThreadAi>; onMenu?: () => void;
+  /** Dayanak işaretine dokununca: ilgili posta açılır, alıntı vurgulanıp ona kaydırılır. */
+  onQuote?: (s: AiSource) => void }) {
   const { c } = useTheme();
   const last = messages[messages.length - 1];
   const { want, tr, setTr, acts, foreign } = state;
@@ -243,12 +245,20 @@ export function ThreadAi({ client, th, messages, ai, state, onMenu }: { client: 
           </Pressable>
           {!open ? null : sum.loading ? <Skeleton lines={3} /> : sum.error ? <AiError error={sum.error} retry={sum.retry} setup={ai.setup} /> : sum.data ? (
             <View style={{ gap: 6 }} accessibilityLiveRegion="polite">
-              {sum.data.points.map((p, i) => (
-                <View key={i} style={{ flexDirection: 'row', gap: 8 }}>
+              {/* v0.6: motor dayanak (sources) veriyorsa dayanağı olmayan madde gösterilmez; her maddenin yanında numaralı dayanak işareti. */}
+              {sourced(sum.data).map(({ p, s }, i) => (
+                <View key={i} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
                   <Text style={{ fontSize: 15, color: c.text3 }}>{'•'}</Text>
                   <Text selectable style={{ flex: 1, fontSize: 15, lineHeight: 21, color: c.text }}>{p}</Text>
+                  {s && onQuote ? (
+                    <Pressable accessibilityRole="button" accessibilityLabel={`${t('ai.src')} ${i + 1}`} onPress={() => onQuote(s)} hitSlop={12}
+                      style={({ pressed }) => ({ width: 22, height: 22, marginTop: 0, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? c.fill2 : c.accentSoft })}>
+                      <Text style={{ fontSize: 12, fontWeight: '700', color: c.accent, fontVariant: ['tabular-nums'] }}>{i + 1}</Text>
+                    </Pressable>
+                  ) : null}
                 </View>
               ))}
+              {sum.data.sources && !sourced(sum.data).length ? <Text style={{ fontSize: 15, color: c.text2 }}>{t('ai.src.none')}</Text> : null}
               {sum.data.asked_of_you ? (
                 <Text selectable style={{ fontSize: 15, lineHeight: 21, color: c.text }}><Text style={{ fontWeight: '700', color: c.warn }}>{t('ai.asked')} </Text>{sum.data.asked_of_you}</Text>
               ) : null}
@@ -286,6 +296,12 @@ export function ThreadAi({ client, th, messages, ai, state, onMenu }: { client: 
       ) : null}
     </View>
   );
+}
+
+/** Özet maddeleri dayanaklarıyla. sources yoksa (eski motor) hepsi dayanaksız gösterilir; varsa dayanağı olmayan madde düşer. */
+export function sourced(d: AiSummary): { p: string; s?: AiSource }[] {
+  const all = d.points.map((p, i) => ({ p, s: d.sources?.find((x) => x.point === i + 1) }));
+  return d.sources ? all.filter((x) => x.s) : all;
 }
 
 /** Arama sekmesinin başı: "Gelen kutuna sor" (doğal dil sorusu). Kaynaklara dokununca konuşma açılır. */

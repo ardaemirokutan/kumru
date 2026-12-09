@@ -6,6 +6,8 @@ import { OAuthFlow, tOr } from './OAuthFlow';
 import { PairPane } from './PairPane';
 import type { PhoneKit } from './phone';
 import { RulesPane } from './RulesPane';
+import { SchoolPane } from './SchoolPane';
+import { StoragePane } from './StoragePane';
 import { GooglePhone, WizardScreen } from './WizardScreen';
 import { Btn, Field, Loading, Note, P, Provider, Row, Screen, Section, Toggle, errText, useConfirm, useK, useLoad, type ScreenProps } from './kit';
 import { makeTheme, type StyleName } from './theme';
@@ -13,6 +15,7 @@ import { Avatar, Icon } from '@kumru/ui/src/ui';
 import { ACCENT_NAMES, DENSITIES, STYLES, ThemeContext as UiTheme, defaultLook, rowShape, type AccentName, type Look } from '@kumru/ui/src/theme';
 import { sysColors } from '@kumru/ui/src/sysColors';
 import { SHORTCUTS } from '@kumru/ui/src/keys';
+import { ago } from '@kumru/ui/src/format';
 
 export interface SettingsProps extends ScreenProps {
   look?: Look;                                       // stil, vurgu, yoğunluk (bu cihazda saklanır, sunucuda değil)
@@ -71,7 +74,9 @@ function Settings({ onClose, look = defaultLook, onLookChange, onSettingsChange,
           </Screen>
         : <AccountPage a={a} back={back} reauth={() => push(`reauth:${a.id}`)} refresh={acc.reload} />;
     }
-    if (page === 'rules') return <RulesPane back={pop} aiRules={!!(settings.ai_provider && settings.ai_features?.rules)} />;
+    if (page === 'rules') return <RulesPane back={pop} aiRules={!!(settings.ai_provider && settings.ai_enabled !== false && settings.ai_features?.rules)} />;
+    if (page === 'storage') return <StoragePane back={pop} settings={settings} save={save} />;
+    if (page === 'school') return <SchoolPane back={pop} settings={settings} save={save} />;
     if (page === 'ai') return <AiPane back={pop} settings={settings} save={save} phone={phone} />;
     if (page === 'pair') return phone?.pair ? <PairPane back={pop} kit={phone.pair} name={phone.name} /> : null;
     if (page === 'templates') return <TemplatesPane back={pop} />;
@@ -125,17 +130,24 @@ function Settings({ onClose, look = defaultLook, onLookChange, onSettingsChange,
           <Row icon={['rule', 'purple']} label={t('set.rules')} chevron onPress={() => push('rules')} />
           <Row icon={['block', 'gray']} label={t('set.blocked')} chevron onPress={() => push('blocked')} />
         </Section>
+        <Section hint={t('sch.h')}>
+          <Row icon={['tag', 'orange']} label={t('sch.title')} value={settings.school_domains?.length ? String(settings.school_domains.length) : undefined} chevron onPress={() => push('school')} />
+        </Section>
+        <Section><Row icon={['download', 'blue']} label={t('st.title')} chevron onPress={() => push('storage')} /></Section>
         {phone?.pair ? <Section hint={t('pair.row.h')}><Row icon={['all', 'teal']} label={t('pair.t')} value={phone.pair.load() ? t('pair.on') : undefined} chevron onPress={() => push('pair')} /></Section> : null}
       </>));
 
     // Kök: hesaplar (resimli), yapay zekâ, genel ayarlar, bu telefon, gelişmiş. Her satır bir alt sayfa (yığına itilir).
-    const ai = settings.ai_provider ? PROVIDER[settings.ai_provider] || settings.ai_provider : t('ai.off');
+    const ai = settings.ai_enabled === false ? t('ai.off') : settings.ai_provider ? PROVIDER[settings.ai_provider] || settings.ai_provider : t('ai.off');
     return (
       <Screen title={t('settings')} large onBack={onClose} backLabel={t('back')}>
         <Section title={t('set.accounts')}>
-          {accounts.map((a) => { const s = accStatus(t, a); return (
+          {/* Eşitleme durumu: güncelse "Son eşitleme: 2 dk önce", hatadaysa neden + Yeniden dene (POST /api/accounts/:id/sync). */}
+          {accounts.map((a) => { const s = accStatus(t, a), bad = s.level === 'bad' || s.level === 'warn'; return (
             <Row key={a.id} left={<View><Avatar who={{ name: a.name || '', email: a.email }} size={36} /><View style={{ position: 'absolute', right: -2, bottom: -2 }}><Dot level={s.level} /></View></View>}
-              label={a.name || a.email} sub={`${a.name ? `${a.email} · ` : ''}${providerName(a.provider)} · ${s.text}`} chevron onPress={() => push(`account:${a.id}`)} />); })}
+              label={a.name || a.email} sub={`${a.name ? `${a.email} · ` : ''}${providerName(a.provider)} · ${s.state === 'connected' && s.last ? t('sync.line', { when: ago(s.last) }) : s.text}`}
+              right={bad ? <Btn small label={t('retry')} onPress={() => { api.post(`/api/accounts/${a.id}/sync`, {}).catch(() => {}).then(() => acc.reload()); }} /> : undefined}
+              chevron onPress={() => push(`account:${a.id}`)} />); })}
           <Row icon={['plus', 'blue']} label={t('acc.add')} chevron onPress={() => push('wizard')} />
         </Section>
         <Section hint={t('set.ai.h')}>

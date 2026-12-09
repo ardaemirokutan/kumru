@@ -3,18 +3,20 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
 import { t } from '../i18n';
 import { useTheme, accDot, hair, rowShape } from '../theme';
-import { fmtShort, freshOtp, nameOf, people } from '../format';
+import { ago, fmtShort, freshOtp, nameOf, people } from '../format';
 import { Avatar, Chip, Empty, Icon, IconButton } from '../ui';
 import { copyText } from '../clipboard';
 import { Blur, Dot, List, SwipeRow, haptic, type SwipeAct } from '../motion';
 import { nativeChrome, useNavHeader } from '../nav';
-import type { Account, Counts, Draft, KumruClient, Thread } from '../api';
+import { ApiError, type Account, type Counts, type Draft, type Folder, type KumruClient, type SearchFilter, type Thread } from '../api';
 import { CATS, type Route } from '../App';
 import { AskBox, TodayCard, type AiState } from './Ai';
 import { BOXES } from './Sidebar';
 
 type Props = {
-  client: KumruClient; route: Route; go: (r: Partial<Route>) => void; counts: Counts; accounts: Account[];
+  client: KumruClient; route: Route; go: (r: Partial<Route>) => void; counts: Counts; accounts: Account[]; folders?: Folder[];
+  /** Okul sekmesi görünsün mü (okul alan adı ya da okul postası var). onSync: çek-yenilede hesapları eşitle. */
+  school?: boolean; onSync?: () => Promise<void>;
   openId: number | null; onOpen: (id: number) => void; onOpenDraft: (d: Draft) => void; onMenu?: () => void;
   act: (action: string, ids: number[]) => void; reloadKey: number; touch: boolean; phone: boolean; notify: (s: string) => void;
   /** Telefon: alt sekme düzeni. Hamburger yerine "Kutular", basılı tutunca önizleme, kaydırarak erteleme, açık listenin sırası. */
@@ -36,7 +38,7 @@ export function title(r: Route, folderName?: string) {
   return t(`box.${r.box}`);
 }
 
-export function MailList({ client, route, go, counts, accounts, openId, onOpen, onOpenDraft, onMenu, act, reloadKey, touch, phone, notify, tabs, ai, onThreads, findKey, offline }: Props) {
+export function MailList({ client, route, go, counts, accounts, folders = [], school, onSync, openId, onOpen, onOpenDraft, onMenu, act, reloadKey, touch, phone, notify, tabs, ai, onThreads, findKey, offline }: Props) {
   const { c, dark, look } = useTheme();
   const sh = rowShape(look, phone);
   const [threads, setThreads] = useState<Thread[]>([]);
@@ -48,7 +50,14 @@ export function MailList({ client, route, go, counts, accounts, openId, onOpen, 
   const [sel, setSel] = useState<Set<number>>(new Set());
   // Kaydırarak arşivlenen/silinen satır sunucu yanıtını beklemeden düşer; liste yeniden yüklenince sıfırlanır.
   const [gone, setGone] = useState<Set<number>>(new Set());
+  // Arama = yazılan metin (q) + süzgeç çiplerinin eklediği işleçler (ft). Ayrı tutulur: iOS'ta metin sistem çubuğunda,
+  // oraya programdan yazılamaz; çipler metni ezmesin. Yazılan işleçler (from: vb.) motorun döndüğü filters ile çip olur.
   const [q, setQ] = useState(route.q);
+  const [ft, setFt] = useState<string[]>([]);
+  const [meta, setMeta] = useState<{ filters: SearchFilter[]; terms: string[] } | null>(null);
+  const [sfOpen, setSfOpen] = useState<null | 'from' | 'folder' | 'date' | 'pick'>(null);
+  const [pulled, setPulled] = useState(false);       // çek-yenile yapıldı: eşitleme durumu satırı görünür
+  const query = [q.trim(), ...ft].filter(Boolean).join(' ');
   const [picking, setPicking] = useState(false);    // telefon "Seç": hiçbiri işaretli değilken de seçim kipi
   const [scrolled, setScrolled] = useState(false);  // büyük başlık üst çubuğa küçüldü mü
   const [findOpen, setFindOpen] = useState(false);  // telefon gelen kutusunda arama aşağı çekince açılır
@@ -59,7 +68,7 @@ export function MailList({ client, route, go, counts, accounts, openId, onOpen, 
   const seq = useRef(0);
 
   const params = useCallback(() => ({
-    box: route.box, tab: route.box === 'inbox' && !route.q ? route.tab : undefined, q: route.q || undefined,
+    box: route.box, tab: route.box === 'inbox' && !route.q ? route.tab : undefined, q: route.q || undefined, sort: route.q ? route.sort : undefined,
     folder_id: route.box === 'folder' ? route.folderId : undefined, account_id: route.accountId, limit: 50,
   }), [key]);
 
@@ -72,23 +81,32 @@ export function MailList({ client, route, go, counts, accounts, openId, onOpen, 
         if (my === seq.current) { setDrafts(d.drafts); setThreads([]); setCursor(null); setError(null); }
         return;
       }
-      const r = await client.threads({ ...params(), cursor: more ? cursor : undefined });
+      const p = { ...params(), cursor: more ? cursor : undefined };
+      // Aramada /api/search (süzgeçler + vurgulanacak parçalar); eski motorda yoksa düz liste.
+      const r = route.q ? await client.search(p).catch((e) => { if (e instanceof ApiError && e.status === 404) return client.threads(p); throw e; }) : await client.threads(p);
       if (my !== seq.current) return;
+      const m = r as { filters?: SearchFilter[]; terms?: string[] };
+      if (!more) setMeta(route.q ? { filters: m.filters || [], terms: m.terms || [] } : null);
       setDrafts(null); setThreads((old) => (more ? [...old, ...r.threads] : r.threads)); setCursor(r.next_cursor); setError(null); if (!more) setGone(new Set());
     } catch (e) { if (my === seq.current) setError((e as { code?: string })?.code === 'offline' ? 'offline' : 'error'); } finally { if (my === seq.current) { setLoading(false); setRefreshing(false); } }
   }, [client, params, cursor]);
 
-  useEffect(() => { setLoading(true); setSel(new Set()); setPicking(false); setQ(route.q); load(false); }, [key]);
+  useEffect(() => {
+    setLoading(true); setSel(new Set()); setPicking(false);
+    if (route.q !== query) { setQ(route.q); setFt([]); setSfOpen(null); }   // dışarıdan değişti (sekme, temizle)
+    load(false);
+  }, [key]);
   useEffect(() => { onThreads?.(threads.filter((x) => !gone.has(x.id)).map((x) => x.id)); }, [threads, gone]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (reloadKey) load(false); }, [reloadKey]);
   // "/" kısayolu: arama kutusu görünür olur ve odak alır.
   useEffect(() => { if (!findKey) return; setFindOpen(true); const h = setTimeout(() => findRef.current?.focus(), 0); return () => clearTimeout(h); }, [findKey]);
   // Arama: yazmayı 350 ms bekler; arama "her yerde" (box=all) yapılır, web ile aynı.
+  const search = (nq: string) => go(nq ? { box: 'all', q: nq, folderId: undefined } : tabs?.search ? { box: 'all', q: '' } : { box: 'inbox', q: '' });
   useEffect(() => {
-    if (q === route.q) return;
-    const h = setTimeout(() => go(q.trim() ? { box: 'all', q: q.trim(), folderId: undefined } : tabs?.search ? { box: 'all', q: '' } : { box: 'inbox', q: '' }), 350);
+    if ([q, ...ft].filter(Boolean).join(' ') === route.q || /\S:$/.test(q.trim())) return;   // "from:" yazılıyor: değer gelmeden aranmaz
+    const h = setTimeout(() => search(query), 350);
     return () => clearTimeout(h);
-  }, [q]);
+  }, [q, ft]);
 
   const toggle = (id: number) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const bulk = (a: string) => { const ids = [...sel]; setSel(new Set()); setPicking(false); act(a, ids); };
@@ -134,14 +152,17 @@ export function MailList({ client, route, go, counts, accounts, openId, onOpen, 
       {showFind ? <View style={{ marginHorizontal: 16, marginBottom: 10, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 10, borderRadius: 11, backgroundColor: c.surface2 }}>
         <Icon name="search" size={18} color={c.text3} />
         <TextInput ref={findRef} value={q} onChangeText={setQ} placeholder={t('search.ph')} placeholderTextColor={c.text3} accessibilityLabel={t('search')}
-          returnKeyType="search" autoCorrect={false} autoCapitalize="none" autoFocus={!!tabs && findOpen && !q} onSubmitEditing={() => go(q.trim() ? { box: 'all', q: q.trim() } : { box: 'inbox', q: '' })}
+          returnKeyType="search" autoCorrect={false} autoCapitalize="none" autoFocus={!!tabs && findOpen && !q} onSubmitEditing={() => search(query)}
           style={{ flex: 1, minHeight: 38, fontSize: phone ? 17 : 15.5, color: c.text, outlineStyle: 'none' } as never} />
       </View> : null}
+      {tabs?.search || route.q ? <SearchFilters q={q} setQ={setQ} ft={ft} setFt={setFt} open={sfOpen} setOpen={setSfOpen} meta={route.q ? meta : null}
+        folders={folders} sort={route.q ? route.sort || 'date' : null} setSort={(v) => go({ sort: v === 'relevance' ? 'relevance' : undefined })} phone={phone} /> : null}
+      {pulled && route.box === 'inbox' && !route.q && accounts.length ? <SyncLine accounts={accounts} retry={() => { onSync?.(); }} /> : null}
       {ai && tabs?.search ? <AskBox client={client} q={route.q} ai={ai.state} onOpenThread={onOpen} /> : null}
       {ai && route.box === 'inbox' && !route.q && route.tab === 'important' ? <TodayCard client={client} ai={ai.state} onOpen={ai.onToday} refresh={pulls} /> : null}
       {route.box === 'inbox' && !route.q ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityRole="tablist" contentContainerStyle={{ gap: 8, paddingHorizontal: 16, paddingBottom: 10 }}>
-          {CATS.map((cat) => {
+          {(school ? [...CATS, 'school' as const] : CATS).map((cat) => {
             const on = route.tab === cat, n = counts.inbox?.[cat];
             return (
               <Pressable key={cat} accessibilityRole="tab" accessibilityState={{ selected: on }} onPress={() => { if (!on) haptic.tick(); go({ tab: cat }); }}
@@ -238,11 +259,11 @@ export function MailList({ client, route, go, counts, accounts, openId, onOpen, 
       {topBar}
       <List
         onScroll={onScroll} scrollEventThrottle={16} keyboardDismissMode="on-drag" contentInsetAdjustmentBehavior={native ? 'automatic' : undefined}
-        data={gone.size ? threads.filter((x) => !gone.has(x.id)) : threads} keyExtractor={(x) => String(x.id)} ListHeaderComponent={selMode || (native && !offline && !(route.box === 'inbox' && !route.q) && !(ai && tabs?.search)) ? undefined : header} ListFooterComponent={footer ?? undefined}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); setPulls((n) => n + 1); load(false); }} tintColor={c.text3} />}
+        data={gone.size ? threads.filter((x) => !gone.has(x.id)) : threads} keyExtractor={(x) => String(x.id)} ListHeaderComponent={selMode || (native && !offline && !(route.box === 'inbox' && !route.q) && !tabs?.search && !route.q) ? undefined : header} ListFooterComponent={footer ?? undefined}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); setPulls((n) => n + 1); setPulled(true); onSync?.(); load(false); }} tintColor={c.text3} />}
         onEndReachedThreshold={0.5} onEndReached={() => { if (cursor && !loading) load(true); }}
         renderItem={({ item }) => (
-          <Row th={item} route={route} mine={mine} accounts={accounts} phone={phone} open={openId === item.id} picked={sel.has(item.id)} selMode={selMode}
+          <Row th={item} route={route} terms={route.q ? meta?.terms : undefined} mine={mine} accounts={accounts} phone={phone} open={openId === item.id} picked={sel.has(item.id)} selMode={selMode}
             swipe={touch && !selMode} notify={notify}
             onPress={() => (selMode ? toggle(item.id) : onOpen(item.id))} onLongPress={() => (tabs && !selMode ? tabs.onPeek(item) : toggle(item.id))}
             onSwipe={(k) => swiped(item, k)} />
@@ -290,11 +311,11 @@ function DraftRow({ d, onPress, phone }: { d: Draft; onPress: () => void; phone:
 }
 
 type RowProps = {
-  th: Thread; route: Route; mine: Set<string>; accounts: Account[]; phone: boolean; open: boolean; picked: boolean; selMode: boolean; swipe: boolean;
+  th: Thread; route: Route; terms?: string[]; mine: Set<string>; accounts: Account[]; phone: boolean; open: boolean; picked: boolean; selMode: boolean; swipe: boolean;
   onPress: () => void; onLongPress: () => void; onSwipe: (k: SwipeKind) => void; notify: (s: string) => void;
 };
 
-export function Row({ th, route, mine, accounts, phone, open, picked, selMode, swipe, onPress, onLongPress, onSwipe, notify }: RowProps) {
+export function Row({ th, route, terms, mine, accounts, phone, open, picked, selMode, swipe, onPress, onLongPress, onSwipe, notify }: RowProps) {
   const { c, look } = useTheme();
   const sh = rowShape(look, phone);
   const p = people(th, mine);
@@ -317,6 +338,8 @@ export function Row({ th, route, mine, accounts, phone, open, picked, selMode, s
   const inbox = th.folder_roles.includes('inbox');
   const right = [sw(th.unread ? 'read' : 'unread', c.swArchive, th.unread ? 'mailOpen' : 'mail'), ...(inbox ? [sw('snooze', c.swSnooze, 'clock')] : [])];
   const left = route.box === 'trash' ? [] : inbox ? [sw('archive', c.okFill, 'archive', true), sw('trash', c.dangerFill, 'trash', true)] : [sw('trash', c.dangerFill, 'trash', true)];
+  // Aramada eşleşen ifade: seçili satırda (vurgu zemini) altı çizili, diğerlerinde yumuşak vurgu zemini.
+  const mark = hl ? { textDecorationLine: 'underline' as const } : { backgroundColor: c.accentSoft, color: c.text };
   const label = `${th.unread ? `${t('unread')}. ` : ''}${p.text}. ${th.subject || t('nosubject')}. ${fmtShort(th.date)}`;
   return (
     <SwipeRow enabled={swipe} right={right} left={left}>
@@ -342,10 +365,10 @@ export function Row({ th, route, mine, accounts, phone, open, picked, selMode, s
                 <Text style={{ fontSize: phone ? 15 : 13.5, fontVariant: ['tabular-nums'], color: th.unread && !hl ? c.accent : ink3, fontWeight: th.unread ? '600' : '400' }}>{fmtShort(th.date)}</Text>
               </View>
             </View>
-            <Text numberOfLines={1} style={{ fontSize: phone ? 15 : 14.5, lineHeight: 20, fontWeight: th.unread ? '600' : '400', color: ink }}>{th.subject || t('nosubject')}</Text>
+            <Text numberOfLines={1} style={{ fontSize: phone ? 15 : 14.5, lineHeight: 20, fontWeight: th.unread ? '600' : '400', color: ink }}>{marked(th.subject || t('nosubject'), terms, mark)}</Text>
             <Text numberOfLines={sh.lines} style={{ fontSize: phone ? 15 : 14.5, lineHeight: 20, color: ink3 }}>
               {chips.length ? <>{chips.map((ch, i) => <React.Fragment key={i}>{ch}{' '}</React.Fragment>)}</> : null}
-              {th.snippet}
+              {marked(th.snippet, terms, mark)}
             </Text>
           </View>
         </Pressable>
@@ -361,5 +384,142 @@ export function Row({ th, route, mine, accounts, phone, open, picked, selMode, s
             ) : null}
         {phone || !hl ? <View style={{ height: hair, backgroundColor: c.line, marginLeft: sh.avatar + (phone ? 36 : 34), marginRight: phone ? 0 : 20 }} /> : null}
     </SwipeRow>
+  );
+}
+
+// --- Arama süzgeçleri (API.md §6 v0.6) ---
+const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// Motor ı/i/İ/I'yı eşit sayar; vurgu da öyle bulsun.
+const loose = (x: string) => esc(x).replace(/[iıİI]/g, '[iıİI]');
+/** Metindeki arama parçalarını vurgulu <Text> olarak böler (parça yoksa metnin kendisi). */
+export function marked(text: string, terms: string[] | undefined, style: object): React.ReactNode {
+  const parts = (terms || []).map((x) => x.trim()).filter(Boolean).sort((a, b) => b.length - a.length);
+  if (!parts.length || !text) return text;
+  const re = new RegExp(`(${parts.map(loose).join('|')})`, 'giu');
+  return text.split(re).map((seg, i) => (i % 2 ? <Text key={i} style={style}>{seg}</Text> : seg));
+}
+/** Süzgecin sorgudaki biçimi (boşluk içeren değer tırnaklı). */
+export const token = (key: string, value: string) => `${key}:${/\s/.test(value) ? `"${value}"` : value}`;
+/** Sorgudan bir süzgeci çıkarır (tırnaklı ya da tırnaksız, büyük/küçük harf duyarsız). */
+export function dropFilter(q: string, f: SearchFilter): string {
+  const re = new RegExp(`(^|\\s)${esc(f.key)}:("${loose(f.value)}"|${loose(f.value)})(?=\\s|$)`, 'iu');
+  return q.replace(re, ' ').replace(/\s+/g, ' ').trim();
+}
+const ATTACH = ['attachment', 'ek'], UNREAD = ['unread', 'okunmamış', 'okunmamis'];
+const isOn = (fs: SearchFilter[], key: string, vals: string[]) => fs.find((f) => f.key === key && vals.includes(f.value.toLocaleLowerCase('tr')));
+const DATE_WORDS: Record<string, string> = { today: 'sf.today', 'bugün': 'sf.today', yesterday: 'sf.yesterday', 'dün': 'sf.yesterday', week: 'sf.week', hafta: 'sf.week' };
+function filterLabel(f: SearchFilter): string {
+  const v = f.value, d = DATE_WORDS[v.toLocaleLowerCase('tr')];
+  if (f.key === 'after' || f.key === 'before') return t(`sf.k.${f.key}`, { v: d ? t(d) : v });
+  if (f.key === 'in') return `${t('sf.k.in')}: ${t(`box.${v}`, null, v)}`;
+  if (f.key === 'category') return `${t('sf.k.category')}: ${t(`cat.${v}`, null, v)}`;
+  if (f.key === 'is') return t(v === 'starred' || v === 'yıldızlı' ? 'box.starred' : v === 'unread' ? 'unread' : `sf.k.is`, null, v);
+  return `${t(`sf.k.${f.key}`, null, f.key)}: ${v}`;
+}
+
+type SFProps = {
+  q: string; setQ: (s: string) => void; ft: string[]; setFt: (f: string[]) => void;
+  open: null | 'from' | 'folder' | 'date' | 'pick'; setOpen: (o: SFProps['open']) => void;
+  meta: { filters: SearchFilter[]; terms: string[] } | null; folders: Folder[];
+  sort: 'date' | 'relevance' | null; setSort: (s: 'date' | 'relevance') => void; phone: boolean;
+};
+/** Arama çubuğunun altı: öneri çipleri (Kimden, Ekli, Okunmamış, Klasör, Tarih), açılan seçenekler, uygulanan süzgeçler (x ile kalkar), sıralama. */
+function SearchFilters({ q, setQ, ft, setFt, open, setOpen, meta, folders, sort, setSort, phone }: SFProps) {
+  const { c } = useTheme();
+  const [val, setVal] = useState('');
+  const fs = meta?.filters || [];
+  const attach = isOn(fs, 'has', ATTACH), unread = isOn(fs, 'is', UNREAD);
+  // Çipin eklediği işleç ft'de; yazılarak gelen q'da. Kaldırırken ikisinden de silinir.
+  const drop = (f: SearchFilter) => { setFt(ft.filter((x) => dropFilter(x, f) !== '')); setQ(dropFilter(q, f)); };
+  const add = (tok: string) => { setFt([...ft, tok]); setOpen(null); setVal(''); };
+  const setDate = (toks: string[]) => { setFt([...ft.filter((x) => !/^(after|before):/i.test(x)), ...toks]); setQ(fs.filter((f) => f.key === 'after' || f.key === 'before').reduce(dropFilter, q)); setOpen(null); };
+  const toggle = (on: SearchFilter | undefined, tok: string) => (on ? drop(on) : add(tok));
+  const pane = (k: NonNullable<SFProps['open']>) => setOpen(open === k ? null : k);
+  // Klasörler: rolü olanlar dilde adıyla (in:inbox), diğerleri yoluyla; birden çok hesapta aynı ad bir kez.
+  const fl = [...new Map(folders.filter((f) => f.synced !== false && f.role !== 'drafts').map((f) => {
+    const tok = f.role ? `in:${f.role}` : token('in', f.path);
+    return [tok, { tok, label: f.role ? t(`box.${f.role}`, null, f.name) : f.name }] as const;
+  })).values()];
+  const today = new Date(), iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  const shown = fs.filter((f) => f !== attach && f !== unread);
+  const chip = (key: string, label: string, onPress: () => void, on?: boolean, drop?: boolean) => (
+    <Pressable key={key} accessibilityRole="button" accessibilityLabel={drop ? t('sf.remove', { f: label }) : label} accessibilityState={{ selected: !!on, expanded: drop ? undefined : open === key ? true : undefined }}
+      onPress={onPress} hitSlop={{ top: 6, bottom: 6 }}
+      style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 32, paddingHorizontal: 12, borderRadius: 99,
+        backgroundColor: on ? c.accentFill : drop ? c.accentSoft : pressed ? c.fill2 : c.surface2 })}>
+      <Text numberOfLines={1} style={{ fontSize: 14, fontWeight: '600', color: on ? c.onAccent : drop ? c.accent : c.text2, maxWidth: 220 }}>{label}</Text>
+      {drop ? <Icon name="close" size={13} color={c.accent} /> : null}
+    </Pressable>
+  );
+  const input = (ph: string, kb: 'default' | 'numbers-and-punctuation', ok: (v: string) => boolean, tok: (v: string) => string) => (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16 }}>
+      <TextInput value={val} onChangeText={setVal} placeholder={ph} placeholderTextColor={c.text3} accessibilityLabel={ph} autoFocus autoCapitalize="none" autoCorrect={false} keyboardType={kb}
+        returnKeyType="done" onSubmitEditing={() => { if (ok(val.trim())) add(tok(val.trim())); }}
+        style={{ flex: 1, minHeight: 36, paddingHorizontal: 10, borderRadius: 10, backgroundColor: c.surface2, color: c.text, fontSize: 15, outlineStyle: 'none' } as never} />
+      <Pressable accessibilityRole="button" disabled={!ok(val.trim())} onPress={() => add(tok(val.trim()))} hitSlop={8}
+        style={{ minHeight: 36, justifyContent: 'center', paddingHorizontal: 8, opacity: ok(val.trim()) ? 1 : 0.4 }}>
+        <Text style={{ fontSize: 15, fontWeight: '600', color: c.accent }}>{t('sch.add')}</Text>
+      </Pressable>
+    </View>
+  );
+  return (
+    <View accessibilityLabel={t('sf.title')} style={{ gap: 8, paddingBottom: 10 }}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 8, paddingHorizontal: 16 }}>
+        {chip('from', t('sf.from'), () => { setVal(''); pane('from'); }, open === 'from')}
+        {chip('attach', t('sf.attach'), () => toggle(attach, 'has:attachment'), !!attach)}
+        {chip('unread', t('sf.unread'), () => toggle(unread, 'is:unread'), !!unread)}
+        {fl.length ? chip('folder', t('sf.folder'), () => pane('folder'), open === 'folder') : null}
+        {chip('date', t('sf.date'), () => pane('date'), open === 'date' || open === 'pick')}
+      </ScrollView>
+      {open === 'from' ? input(t('sf.from.ph'), 'default', (v) => !!v, (v) => token('from', v)) : null}
+      {open === 'pick' ? input('YYYY-AA-GG', 'numbers-and-punctuation', (v) => /^\d{4}-\d{2}-\d{2}$/.test(v), (v) => `after:${v}`) : null}
+      {open === 'folder' || open === 'date' ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 8, paddingHorizontal: 16 }}>
+          {open === 'folder' ? fl.map((f) => chip(f.tok, f.label, () => add(f.tok)))
+            : [chip('d-today', t('sf.today'), () => setDate(['after:today'])), chip('d-yday', t('sf.yesterday'), () => setDate(['after:yesterday', 'before:today'])),
+              chip('d-week', t('sf.week'), () => setDate(['after:week'])), chip('d-pick', t('sf.pick'), () => { setVal(iso); setOpen('pick'); })]}
+        </ScrollView>
+      ) : null}
+      {shown.length || sort ? (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, paddingHorizontal: 16 }}>
+          {shown.map((f, i) => chip(`f${i}`, filterLabel(f), () => drop(f), false, true))}
+          {sort ? (
+            <View accessibilityRole="radiogroup" accessibilityLabel={t('sort.label')} style={{ flexDirection: 'row', marginLeft: 'auto', padding: 2, borderRadius: 99, backgroundColor: c.surface2 }}>
+              {(['date', 'relevance'] as const).map((v) => (
+                <Pressable key={v} accessibilityRole="radio" accessibilityState={{ checked: sort === v }} aria-checked={sort === v} onPress={() => setSort(v)} hitSlop={{ top: 8, bottom: 8 }}
+                  style={{ minHeight: 28, justifyContent: 'center', paddingHorizontal: 10, borderRadius: 99, backgroundColor: sort === v ? c.raised : 'transparent' }}>
+                  <Text style={{ fontSize: phone ? 13 : 12.5, fontWeight: sort === v ? '600' : '400', color: sort === v ? c.text : c.text3 }}>{t(`sort.${v}`)}</Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+/** Çek-yenile sonrası ince eşitleme satırı: son eşitleme zamanı, sürüyorsa "Eşitleniyor", hata varsa kısa neden + Tekrar dene. */
+function SyncLine({ accounts, retry }: { accounts: Account[]; retry: () => void }) {
+  const { c } = useTheme();
+  const bad = accounts.find((a) => ['auth_error', 'offline', 'error'].includes(a.status?.state || ''));
+  const busy = accounts.some((a) => a.status?.state === 'syncing' || a.status?.state === 'connecting');
+  const times = accounts.map((a) => a.status?.last_sync).filter((x): x is number => !!x);
+  let text: string;
+  if (bad) {
+    const st = bad.status!.state!, code = bad.status?.error?.code;
+    const why = t(`acc.short.${code === 'over_quota' || code === 'too_many_connections' ? code : st}`, null, '');
+    text = `${accounts.length > 1 ? `${bad.email}: ` : ''}${t(`acc.st.${st}`)}${why ? `. ${why}` : ''}`;
+  } else text = busy ? t('acc.st.syncing') : times.length ? t('sync.line', { when: ago(Math.min(...times)) }) : t('sync.never');
+  return (
+    <View accessibilityLiveRegion="polite" style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 28, marginHorizontal: 16, marginBottom: 6 }}>
+      {bad ? <Icon name="alert" size={14} color={c.warn} /> : null}
+      <Text numberOfLines={2} style={{ flex: 1, fontSize: 13, color: bad ? c.text2 : c.text3 }}>{text}</Text>
+      {bad ? (
+        <Pressable accessibilityRole="button" onPress={retry} hitSlop={10} style={{ minHeight: 28, justifyContent: 'center' }}>
+          <Text style={{ fontSize: 13, fontWeight: '600', color: c.accent }}>{t('retry')}</Text>
+        </Pressable>
+      ) : null}
+    </View>
   );
 }

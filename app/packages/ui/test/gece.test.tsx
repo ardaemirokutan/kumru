@@ -131,7 +131,7 @@ test('boş durumlar: gelen kutusu "her şey okundu" / ilk eşitleme; sonuçsuz a
   let accState = 'syncing';
   engine((u) => {
     if (u.endsWith('/api/accounts')) return { accounts: [{ id: 1, email: 'deniz@example.com', status: { state: accState, last_sync: accState === 'syncing' ? null : 1 } }] };
-    if (u.includes('/api/threads?')) return { threads: [], next_cursor: null };
+    if (u.includes('/api/threads?') || u.includes('/api/search?')) return { threads: [], next_cursor: null };
     return undefined;
   });
   const v = render(<KumruApp engine={{ baseUrl: 'http://127.0.0.1:9' }} platform="macos" />);
