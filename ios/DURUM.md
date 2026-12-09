@@ -7,7 +7,7 @@ Oturum kesilirse buradan devam edilir. Dal: `ios-kabuk` (yalnız bu dala itilir;
 - **BİTTİ: YEŞİL.** CI denemesi (bu tur): 12 / 12. Son çalışma (deneme 12):
   https://github.com/ardaemirokutan/kumru/actions/runs/48214245359 (c066880): 8/8 demo sınaması + 1/1 gerçek kip
   sınaması geçti, simctl doğrulaması ve cihaz (Release, imzasız) derlemesi geçti, TestFlight işi atlandı (hiç çalıştırılmadı).
-  Görüntüler: `/home/arda/projeler/kumru-tasarim/ios/gercek/` (10-dis-baglantidan-donus.png deneme 10'dan kalmadır).
+  Görüntüler: (yerel, depo dışı) (10-dis-baglantidan-donus.png deneme 10'dan kalmadır).
 - **Sıradaki adım:** gerçek cihaz (TestFlight: README'deki 8 adım, kullanıcının kararı); gerçek posta hesabıyla iOS'ta
   deneme; dış bağlantıdan dönüş için titrek olmayan bir doğrulama; bildirim köprüsü.
 - **Deneme 11** (https://github.com/ardaemirokutan/kumru/actions/runs/48180665689, 01db617): KIRMIZI, demo 6/8.
