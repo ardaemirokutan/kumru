@@ -2,7 +2,11 @@
 appId: dev.ardaemiro.kumru
 ---
 - runFlow: ortak/ac.yaml
-- tapOn: "Ara"
+- tapOn: "Ara"   # sistem sekme çubuğundaki arama sekmesi
+- waitForAnimationToEnd
+- tapOn:
+    text: "Postalarda ara"   # arama alanı kendiliğinden odaklanmadıysa
+    optional: true
 - inputText: "Kapadokya"
 - extendedWaitUntil:
     visible: ".*Kapadokya gezisi.*"

@@ -8,6 +8,8 @@ appId: dev.ardaemiro.kumru
 - waitForAnimationToEnd
 - takeScreenshot: ${TEMA}-02-bulten
 - tapOn: ".*Kışın gidilecek.*"
+# Geçiş anı (Arda: geri yazısı ile başlık iç içe giriyordu): hemen çek; ara kareler videoda.
+- takeScreenshot: ${TEMA}-03a-acilis-ani
 - extendedWaitUntil:
     visible: ".*uzak görsel gizlendi.*"
     timeout: 15000

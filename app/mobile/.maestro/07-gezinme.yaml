@@ -1,0 +1,38 @@
+# Yerel gezinme: Kutular (yığının kökü), başka kutuya geçiş, kenardan geri, basılı tutma önizleme sayfası,
+# konuşmada sistem "Diğer eylemler" menüsü -> Ertele sayfası (formSheet).
+appId: dev.ardaemiro.kumru
+---
+- runFlow: ortak/ac.yaml
+- tapOn: "Kutular"   # sistem geri düğmesi
+- waitForAnimationToEnd
+- takeScreenshot: ${TEMA}-18-kutular
+- tapOn: "Arşiv"
+- waitForAnimationToEnd
+- takeScreenshot: ${TEMA}-19-arsiv-kutusu
+- swipe:
+    start: 1%, 50%
+    end: 85%, 50%
+    duration: 400
+- waitForAnimationToEnd
+- tapOn: "Gelen Kutusu.*"
+- waitForAnimationToEnd
+- scrollUntilVisible:
+    element: ".*Cumartesi kahvaltı.*"
+    timeout: 15000
+- longPressOn: ".*Cumartesi kahvaltı.*"
+- waitForAnimationToEnd
+- takeScreenshot: ${TEMA}-20-onizleme-sayfa
+- swipe:
+    start: 50%, 45%
+    end: 50%, 98%
+    duration: 400
+- waitForAnimationToEnd
+- tapOn: ".*Cumartesi kahvaltı.*"
+- waitForAnimationToEnd
+- takeScreenshot: ${TEMA}-21-konusma
+- tapOn: "Diğer eylemler"
+- waitForAnimationToEnd
+- takeScreenshot: ${TEMA}-22-diger-menu
+- tapOn: "Ertele"
+- waitForAnimationToEnd
+- takeScreenshot: ${TEMA}-23-ertele-sayfa

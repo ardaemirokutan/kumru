@@ -1,10 +1,7 @@
-# Çekmece -> Ayarlar -> Hesaplar -> Hesap ekle (sihirbaz) -> ilk sağlayıcı.
+# Ayarlar sekmesi -> Hesaplar -> Hesap ekle (sihirbaz) -> ilk sağlayıcı.
 appId: dev.ardaemiro.kumru
 ---
 - runFlow: ortak/ac.yaml
-- tapOn: "Klasörler"
-- waitForAnimationToEnd
-- takeScreenshot: ${TEMA}-13-cekmece
 - tapOn: "Ayarlar"
 - extendedWaitUntil:
     visible: "Hesaplar.*"   # ad "Hesaplar, 2"

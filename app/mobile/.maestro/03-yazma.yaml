@@ -1,4 +1,4 @@
-# Yazma ekranını aç (sağ alttaki düğme), metin yaz, taslağı kaydedip kapat.
+# Yazma ekranını aç (üst çubuktaki Yeni posta; sistem pageSheet), metin yaz, taslağı kaydedip kapat.
 appId: dev.ardaemiro.kumru
 ---
 - runFlow: ortak/ac.yaml

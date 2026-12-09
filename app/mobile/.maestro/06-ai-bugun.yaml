@@ -1,9 +1,7 @@
-# Çekmece -> Araçlar -> Bugün (demo kipinde sahte model).
+# Bugün sekmesi (demo kipinde sahte model).
 appId: dev.ardaemiro.kumru
 ---
 - runFlow: ortak/ac.yaml
-- tapOn: "Klasörler"
-- waitForAnimationToEnd
 - tapOn: "Bugün"
 - extendedWaitUntil:
     visible: ".*Bugünün önemlileri.*"
