@@ -1,0 +1,10 @@
+# Bugün sekmesi (demo kipinde sahte model).
+appId: dev.ardaemiro.kumru
+---
+- runFlow: ortak/ac.yaml
+- tapOn: "Bugün"
+- extendedWaitUntil:
+    visible: ".*Bugünün önemlileri.*"
+    timeout: 20000
+- waitForAnimationToEnd
+- takeScreenshot: ${TEMA}-17-ai-bugun

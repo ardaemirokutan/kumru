@@ -1,0 +1,17 @@
+# Önemli sekmesinde bir konuşmayı sola kaydırarak arşivle; "Arşivlendi" bildirimi.
+appId: dev.ardaemiro.kumru
+---
+- runFlow: ortak/ac.yaml
+- scrollUntilVisible:
+    element: ".*Cumartesi kahvaltı.*"
+    timeout: 15000
+- takeScreenshot: ${TEMA}-07-arsiv-once
+- swipe:
+    from: ".*Cumartesi kahvaltı.*"
+    direction: LEFT
+    duration: 500
+- extendedWaitUntil:
+    visible: "Arşivlendi"
+    timeout: 5000
+- takeScreenshot: ${TEMA}-08-arsivlendi
+- assertNotVisible: ".*Cumartesi kahvaltı.*"
