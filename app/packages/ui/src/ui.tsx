@@ -1,6 +1,6 @@
 // Ortak küçük bileşenler: simge, avatar, simge düğmesi, çip, bildirim (toast), boş durum.
-import React from 'react';
-import { Pressable, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import React, { createContext, useContext, useState } from 'react';
+import { Image, Pressable, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { SvgXml } from 'react-native-svg';
 import { P } from './iconPaths';
 import { useTheme } from './theme';
@@ -14,12 +14,21 @@ export function Icon({ name, size = 20, color, filled }: { name: string; size?: 
   return <SvgXml xml={xml} width={size} height={size} color={color || c.text} />;
 }
 
+/** Motor kökü: gönderen resmi GET /api/avatar'dan gelir (API.md). Yoksa ya da yüklenemezse baş harfler kalır. */
+export const AvatarBase = createContext<string | null>(null);
+const noAvatar = new Set<string>();   // 404 alınan adresler: oturum boyunca yeniden istenmez
 export function Avatar({ who, size = 40 }: { who?: Addr | null; size?: number }) {
   const { c } = useTheme();
+  const base = useContext(AvatarBase);
+  const email = (who?.email || '').toLowerCase();
+  const [failed, setFailed] = useState(false);
+  const pic = base != null && email && !failed && !noAvatar.has(email);
   return (
     <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
       style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: avatarColor(who?.email || '?'), alignItems: 'center', justifyContent: 'center' }}>
       <Text style={{ color: c.avInk, fontSize: Math.round(size * 0.36), fontWeight: '600' }}>{initials(who)}</Text>
+      {pic ? <Image source={{ uri: `${base}/api/avatar?email=${encodeURIComponent(email)}` }} onError={() => { noAvatar.add(email); setFailed(true); }}
+        style={{ position: 'absolute', width: size, height: size, borderRadius: size / 2, backgroundColor: c.base }} /> : null}
     </View>
   );
 }

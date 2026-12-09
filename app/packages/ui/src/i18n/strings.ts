@@ -329,6 +329,10 @@ export const D: Record<string, [string, string]> = {
   "style.keskin": ["Keskin", "Sharp"],
   "style.keskin.h": ["Soğuk gri ve kobalt, küçük köşeler, sıkı satırlar.", "Cool gray and cobalt, small corners, tight rows."],
   // telefon (yalnız @kumru/ui telefon düzeni; web/ sözlüğünde yok)
+  'set.avatars': ['Gönderen resimleri', 'Sender pictures'], 'set.avatars.h': ['Resim yoksa baş harfler görünür.', 'Initials are shown when there is no picture.'],
+  'set.avatar_contacts': ['Google kişilerimdeki fotoğraflar', 'Photos from my Google contacts'], 'set.avatar_logos': ['Şirket logoları', 'Company logos'],
+  'set.avatar_logos.notice': ['Şirket logosu için gönderenin alan adına (BIMI kaydı, site simgesi) bu cihazdan istek gider; kişisel posta alanlarına gitmez. İstemiyorsanız "Şirket logoları"nı kapatın.', 'For company logos this device contacts the sender\'s domain (BIMI record, site icon); personal mail domains are never contacted. Turn off "Company logos" if you prefer.'],
+  'set.avatar_logos.ok': ['Anladım', 'Got it'],
   'm.today': ['Bugün', 'Today'], 'm.boxes': ['Kutular', 'Mailboxes'], 'm.select': ['Seç', 'Select'], 'm.more': ['Diğer eylemler', 'More actions'],
   'm.quick.ph': ['Yanıt yaz', 'Write a reply'], 'm.quick.suggest': ['Öneri yaz', 'Suggest'], 'm.quick.sent': ['Yanıt gönderiliyor...', 'Sending reply...'],
   'm.prev': ['Önceki konuşma', 'Previous conversation'], 'm.next': ['Sonraki konuşma', 'Next conversation'],

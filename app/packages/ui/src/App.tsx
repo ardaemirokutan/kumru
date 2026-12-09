@@ -6,7 +6,7 @@ import { KumruClient, type Account, type Counts, type Folder, type Message, type
 import { SettingsScreen, WizardScreen, AiToolsScreen, makeTheme, type StyleName } from '@kumru/ui-ayarlar';
 import { setLang, lang as curLang, t, errText } from './i18n';
 import { ThemeContext, size, hair, type Colors } from './theme';
-import { Icon, Toast, type ToastMsg } from './ui';
+import { AvatarBase, Icon, Toast, type ToastMsg } from './ui';
 import { Appear, MotionRoot, Press, Push, haptic, type PushHandle } from './motion';
 import { Sidebar } from './screens/Sidebar';
 import { MailList, title } from './screens/MailList';
@@ -283,7 +283,7 @@ export function KumruApp({ engine, platform, device }: KumruAppProps) {
     );
   }
   return (
-    <ThemeContext.Provider value={theme}>
+    <ThemeContext.Provider value={theme}><AvatarBase.Provider value={engine.baseUrl}>
       <MotionRoot>
         <SafeAreaView style={{ flex: 1, backgroundColor: c.base }}>
           {/* Kilitliyken gövde yerinde kalır (yarım yazılan posta kaybolmasın) ama ekran okuyucudan da gizlenir. */}
@@ -294,7 +294,7 @@ export function KumruApp({ engine, platform, device }: KumruAppProps) {
           {device?.locked ? <LockCover onUnlock={device.unlock} /> : null}
         </SafeAreaView>
       </MotionRoot>
-    </ThemeContext.Provider>
+    </AvatarBase.Provider></ThemeContext.Provider>
   );
 }
 
