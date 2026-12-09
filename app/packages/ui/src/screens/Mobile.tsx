@@ -190,12 +190,13 @@ export function QuickReply({ client, last, aiDraft, onSent, notify, auto, sugges
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, alignItems: 'center' }} keyboardShouldPersistTaps="handled">
           <Icon name="sparkles" size={17} color={c.accent} />
           {INTENTS.map((k) => {
-            // Hazırlanıyor: önceden yükleme sürerken soluk; hazırsa dolu.
+            // Hazırlanıyor: önceden yükleme sürerken soluk. Hazırsa İzRota PillButton gibi açık vurgu yıkaması: ekranın tek dolu
+            // düğmesi Özetle kalır, üç öneri onunla yarışmaz.
             const loading = busy === k || ((auto || want > 0) && !ready[k]);
             return (
               <Press key={k} accessibilityRole="button" accessibilityHint={t('ai.note')} accessibilityState={{ busy: loading }} onPress={() => suggest(k)} disabled={!!busy}
-                style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, minHeight: 36, borderRadius: 99, backgroundColor: ready[k] ? c.accentFill : c.accentSoft, opacity: loading ? 0.6 : 1 }}>
-                <Text style={{ fontSize: 15, fontWeight: '600', color: ready[k] ? c.onAccent : c.accent }}>{busy === k ? t('ai.drafting') : t(`ai.intent.${k}`)}</Text>
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, minHeight: 36, borderRadius: 99, backgroundColor: c.accentSoft, opacity: loading ? 0.5 : 1 }}>
+                <Text style={{ fontSize: 15, fontWeight: '600', color: c.accent }}>{busy === k ? t('ai.drafting') : t(`ai.intent.${k}`)}</Text>
               </Press>
             );
           })}

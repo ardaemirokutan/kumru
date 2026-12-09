@@ -3,6 +3,7 @@ import React, { createContext, useContext, useMemo } from 'react';
 import { ActivityIndicator, Linking, Pressable, RefreshControl, ScrollView, Switch, Text, TextInput, View } from 'react-native';
 import { Icon } from '@kumru/ui/src/ui';
 import { useNavHeader } from '@kumru/ui/src/nav';
+import { card } from '@kumru/ui/src/theme';
 import type { Theme } from './theme';
 import { tint, type Tint } from './tint';
 
@@ -56,7 +57,7 @@ export function Section({ title, hint, children }: { title?: string; hint?: stri
   return (
     <View style={{ gap: 6 }}>
       {title ? <Text accessibilityRole="header" style={{ color: th.colors.text3, fontSize: 13, fontWeight: '600', textTransform: th.style === 'keskin' ? 'uppercase' : 'none', letterSpacing: th.style === 'keskin' ? 0.8 : 0, paddingHorizontal: 16 }}>{title}</Text> : null}
-      <View style={{ backgroundColor: th.colors.surface, borderRadius: th.radius.row, overflow: 'hidden' }}>
+      <View style={{ ...card(th.colors, th.radius.row), overflow: 'hidden' }}>
         {/* Ayırıcı yalnız metin hizasından başlar (iOS gruplu liste); satırın kendisi kaydırılmaz. */}
         {kids.map((k, i) => <View key={i}>{i ? <View style={{ height: 0.5, marginLeft: 16, backgroundColor: th.colors.line }} /> : null}{k}</View>)}
       </View>

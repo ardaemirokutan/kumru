@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { t, errText, lang } from '../i18n';
-import { useTheme } from '../theme';
+import { useTheme, card } from '../theme';
 import { Icon } from '../ui';
 import { fmtShort, nameOf } from '../format';
 import { detectLang } from '../detect';
@@ -235,7 +235,7 @@ export function ThreadAi({ client, th, messages, ai, state, onMenu }: { client: 
     <View style={{ gap: 8, marginTop: 4 }}>
       {strip}
       {sumOn && want ? (
-        <View style={{ backgroundColor: c.surface, borderRadius: 16, padding: 14, gap: 8 }}>
+        <View style={{ ...card(c, 16), padding: 14, gap: 8 }}>
           <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => setOpen((o) => !o)} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 32 }}>
             <AiMark size={16} />
             <Text accessibilityRole="header" style={{ flex: 1, fontSize: 16, fontWeight: '700', color: c.text }}>{t('ai.summary')}</Text>
@@ -260,7 +260,7 @@ export function ThreadAi({ client, th, messages, ai, state, onMenu }: { client: 
         </View>
       ) : null}
       {tr ? (
-        <View style={{ backgroundColor: c.surface, borderRadius: 16, padding: 14, gap: 8 }}>
+        <View style={{ ...card(c, 16), padding: 14, gap: 8 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 32 }}>
             <AiMark size={16} />
             <Text accessibilityRole="header" style={{ flex: 1, fontSize: 16, fontWeight: '700', color: c.text }}>{t('tr.title')}</Text>

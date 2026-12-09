@@ -8,7 +8,7 @@ import type { Account, Counts, Folder } from '../api';
 import type { Route } from '../App';
 
 // Giden kutusu bu turda yok (sonraki tur); sıra web ile aynı. AI araçları (Bugün, Sor) ayrı bölümde.
-const BOXES: [string, string][] = [
+export const BOXES: [string, string][] = [
   ['inbox', 'inbox'], ['screener', 'screener'], ['starred', 'star'], ['snoozed', 'clock'], ['drafts', 'draft'],
   ['sent', 'send'], ['archive', 'archive'], ['spam', 'spam'], ['trash', 'trash'], ['all', 'all'],
 ];

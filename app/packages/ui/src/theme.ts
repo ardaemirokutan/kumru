@@ -16,6 +16,7 @@ const light = {
   invBg: '#26262a', invText: '#ffffff', invAccent: '#7dbbff',
   paper: '#ffffff', scrim: 'rgba(0, 0, 0, .28)', avInk: '#ffffff',
   selBg: '#0060df', selInk: '#ffffff',
+  edge: 'rgba(60, 60, 67, .08)',
 };
 export type Colors = typeof light;
 const dark: Colors = {
@@ -31,12 +32,20 @@ const dark: Colors = {
   invBg: '#3e3e42', invText: '#ffffff', invAccent: '#7dbbff',
   paper: '#ffffff', scrim: 'rgba(0, 0, 0, .52)', avInk: '#ffffff',
   selBg: '#0a6af0', selInk: '#ffffff',
+  edge: 'rgba(255, 255, 255, .06)',
 };
 export const colors = { light, dark };
 
 // İnce çizgi: cihazın en ince çizgisi (0.5 sabit değeri bazı ekranlarda yuvarlanıp kayboluyordu).
 export const hair = StyleSheet.hairlineWidth;
 export const size = { sideW: 264 };   // tokens.css --side-w
+// Ölçüler: yazı iOS metin stillerinden (Body/Headline 17, Subhead 15), boşluk 4'ün katı (İzRota theme/typography.ts).
+export const font = { body: 17, sub: 15 };
+export const space = { xs: 4, s: 8, m: 12, l: 16, xl: 24, xxl: 32, xxxl: 56 };
+// Basma geri bildirimi (İzRota theme/motion.ts pressScale): parmak değince hemen iner, bırakınca yumuşak kalkar.
+export const press = { scale: 0.96, downMs: 70, upMs: 260 };
+/** Kart yüzeyi (İzRota GlassCard): zeminden bir kademe yukarıda, ince kenar çizgisi (koyuda ışık alan kenar) ve sürekli (squircle) köşe. */
+export const card = (c: Colors, radius: number) => ({ backgroundColor: c.surface, borderRadius: radius, borderCurve: 'continuous' as const, borderWidth: hair, borderColor: c.edge });
 // Avatar renkleri (web/js/store.js HUES) ve hesap noktası renkleri (app.css .acc-dot a0..a3).
 export const HUES = ['#0064e6', '#c2410c', '#15803d', '#be185d', '#0e7490', '#b45309', '#4f46e5', '#b91c1c', '#0f766e', '#6d28d9'];
 export const accDot = (c: Colors, i: number) => [c.swSnooze, c.okFill, '#ff375f', c.text3][i % 4];

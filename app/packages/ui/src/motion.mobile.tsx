@@ -1,10 +1,10 @@
 // Hareket katmanı, TELEFON sürümü (iOS + Android; motion.ios.tsx / motion.android.tsx buraya yönlenir).
 // Reanimated (hareket UI iş parçacığında, JS meşgulken de akar) + Gesture Handler (parmakla sürüklenen her şey).
 // Ekran geçişi, sayfa ve sekme burada YOK: sistemin (nav.ios.tsx). Burada yalnız parmağın sürdüğü kaydırma eylemleri, basma
-// geri bildirimi (0.97, 100 ms), okunmadı noktası ve satır kapanması kalır. Azaltılmış hareket: ölçek düşer, solma kalır.
+// geri bildirimi (0.96: 70 ms iner, 260 ms kalkar; İzRota pressScale), okunmadı noktası ve satır kapanması kalır. Azaltılmış hareket: ölçek düşer, solma kalır.
 // useAnimatedStyle bağımlılık dizileri yalnız Babel eklentisiz web önizlemesi için (telefonda eklenti var, zararsız).
-import React, { forwardRef, useCallback, useImperativeHandle } from 'react';
-import { FlatList, Modal, Pressable, View, useWindowDimensions, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
+import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useState } from 'react';
+import { AccessibilityInfo, FlatList, Modal, Pressable, View, useWindowDimensions, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, {
   Easing, FadeIn, FadeOut, LinearTransition, ReduceMotion, cancelAnimation,
   useAnimatedReaction, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming, type SharedValue,
@@ -17,6 +17,7 @@ import type * as Flat from './motion';
 // Değerler './swipe'tan: telefonda './motion' bu dosyanın kendisine döner (motion.ios → motion.mobile), oradan yalnız tür alınır.
 import type { AppearFrom } from './motion';
 import { SWIPE, swipePick, type SwipeAct, type SwipeProps } from './swipe';
+import { press } from './theme';
 export { SWIPE, swipePick, type AppearFrom, type SwipeAct, type SwipeProps };
 
 type Kids = { children?: React.ReactNode };
@@ -46,8 +47,20 @@ export const Sheet = forwardRef<PushHandle, Kids & { onClosed: () => void; scrim
 
 // expo-blur yerel parçası yalnız yeni derlemede var: eski kurulu sürüme OTA ile gelen JS onu bulamazsa düz renge düşer.
 const BlurView: typeof import('expo-blur').BlurView | null = requireOptionalNativeModule('ExpoBlur') ? require('expo-blur').BlurView : null;
+// "Şeffaflığı azalt" açıksa buzlu cam yerine opak zemin (HIG Materials); ayar uygulama açıkken değişirse de izlenir.
+function useReduceTransparency() {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    let live = true;
+    AccessibilityInfo.isReduceTransparencyEnabled?.().then((v) => { if (live) setOn(v); }, () => {});
+    const sub = AccessibilityInfo.addEventListener('reduceTransparencyChanged', setOn);
+    return () => { live = false; sub?.remove(); };
+  }, []);
+  return on;
+}
 export function Blur({ children, style, dark, fallback }: Kids & { style?: StyleProp<ViewStyle>; dark: boolean; fallback: string }) {
-  if (!BlurView) return <View style={[style, { backgroundColor: fallback }]}>{children}</View>;
+  const opaque = useReduceTransparency();
+  if (!BlurView || opaque) return <View style={[style, { backgroundColor: fallback }]}>{children}</View>;
   return <BlurView intensity={80} tint={dark ? 'systemChromeMaterialDark' : 'systemChromeMaterialLight'} style={style}>{children}</BlurView>;
 }
 
@@ -66,8 +79,8 @@ export function Press({ style, onPressIn, onPressOut, ...p }: Omit<PressableProp
   const anim = useAnimatedStyle(() => ({ transform: [{ scale: s.get() }] }), [s]);
   return (
     <APress {...p} style={[style, anim]}
-      onPressIn={(e) => { if (!reduced) s.set(withTiming(0.97, { duration: 100, easing: EASE_OUT })); onPressIn?.(e); }}
-      onPressOut={(e) => { s.set(withTiming(1, { duration: 100, easing: EASE_OUT })); onPressOut?.(e); }} />
+      onPressIn={(e) => { if (!reduced) s.set(withTiming(press.scale, { duration: press.downMs, easing: EASE_OUT })); onPressIn?.(e); }}
+      onPressOut={(e) => { s.set(withTiming(1, { duration: press.upMs, easing: EASE_OUT })); onPressOut?.(e); }} />
   );
 }
 
