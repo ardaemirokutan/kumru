@@ -12,7 +12,8 @@ import type { Thread } from '../src/api';
 import { Compose, ownPart } from '../src/screens/Compose';
 import { act } from '@testing-library/react';
 import { BackHandler, Platform } from 'react-native';
-import { cached, forgetAll } from '../src/screens/Ai';
+import { cached, forgetAll, ThreadAi, useThreadAi } from '../src/screens/Ai';
+import { QuickReply } from '../src/screens/Mobile';
 import { SettingsScreen, makeTheme } from '@kumru/ui-ayarlar';
 
 beforeAll(() => { setLang('tr'); });
@@ -372,4 +373,92 @@ test('Face ID: biyometrik başarı olmadan kilit hiçbir olay sırasında düşm
   // Eski (kapanmadaki) değerle gelen olay da kilidi düşüremez.
   const stale = lockStep('active', { on: true, busy: false, locked: false, cover: false });
   expect(cur.locked || stale.locked).toBe(true);
+});
+
+// Codex Astra 2. tur (2026-12-09)
+const aiCompose = (client: any, over: Record<string, any> = {}, ai: any = { on: false, f: {}, setup: jest.fn() }) => {
+  const props = { onClose: jest.fn(), notify: jest.fn(), ...over };
+  render(<Compose client={client} req={{ mode: 'new', draft }} accounts={[{ id: 1, email: 'deniz@example.com' }]} onSent={() => {}} ai={ai} {...props} />);
+  return { ...props, ai };
+};
+
+test('yazma: AI kurulumuna gitmeden önceki kayıt düşerse ekran kapanmaz, kurulum açılmaz', async () => {
+  const { client } = fakeClient({ saveDraft: async () => { throw new Error('x'); } });
+  const p = aiCompose(client);
+  fireEvent.change(screen.getByLabelText(t('compose.body')), { target: { value: 'kaybolmasın' } });
+  fireEvent.click(screen.getByRole('button', { name: t('rw.ai') }));
+  fireEvent.click(screen.getByRole('button', { name: t('ai.setup.go') }));
+  await waitFor(() => expect(p.notify).toHaveBeenCalled());
+  expect(p.ai.setup).not.toHaveBeenCalled();
+  expect(p.onClose).not.toHaveBeenCalled();
+  expect((screen.getByLabelText(t('compose.body')) as HTMLTextAreaElement).value).toBe('kaybolmasın');
+});
+
+test('yazma: AI önizlemesi beklerken kullanıcı metni değiştiyse alıntıdaki aynı ifade değiştirilmez', async () => {
+  const { client } = fakeClient();
+  client.aiRewrite = async () => ({ text: 'Merhaba, nasılsınız' });
+  const d = { ...draft, text: 'selam nasılsın\n\nElif yazdı:\n> selam nasılsın' };
+  const p = aiCompose(client, { req: { mode: 'new', draft: d } }, { on: true, f: { rewrite: true }, setup: jest.fn() });
+  fireEvent.click(screen.getByRole('button', { name: t('rw.ai') }));
+  fireEvent.click(screen.getByRole('button', { name: t('rw.formal') }));
+  await screen.findByText('Merhaba, nasılsınız');
+  const edited = 'bambaşka\n\nElif yazdı:\n> selam nasılsın';
+  fireEvent.change(screen.getByLabelText(t('compose.body')), { target: { value: edited } });
+  fireEvent.click(screen.getByRole('button', { name: t('rw.apply') }));
+  expect((screen.getByLabelText(t('compose.body')) as HTMLTextAreaElement).value).toBe(edited);
+  expect(p.notify).toHaveBeenCalledWith(t('rw.moved'));
+});
+
+test('AI ayarı kısayolu tek seferlik: Ayarlar sonradan açılınca kökte açılır', () => asPhone(async () => {
+  phoneApp((u) => base(u) ?? (u.endsWith('/api/ai/status') ? { configured: false, features: {} } : {}));
+  render(<KumruApp engine={{ baseUrl: 'http://127.0.0.1:9', token: 'k' }} platform="ios" />);
+  await screen.findByText('Kahvaltı');
+  fireEvent.click(screen.getByRole('button', { name: t('ai.setup.go') }));
+  expect(await screen.findByText(t('ai.provider'))).toBeTruthy();
+  fireEvent.click(screen.getAllByRole('tab')[0]);
+  await waitFor(() => expect(screen.queryByText(t('ai.provider'))).toBeNull());
+  fireEvent.click(screen.getAllByRole('tab').find((x) => x.getAttribute('aria-label') === t('m.settings') || /Ayarlar|Settings/.test(x.textContent || ''))!);
+  expect(await screen.findByText(t('set.look'))).toBeTruthy();   // kök sayfa
+  expect(screen.queryByText(t('ai.provider'))).toBeNull();
+}));
+
+const msgFor = (id: number) => ({ id, from: { name: 'Elif', email: 'e@example.net' }, text: 'merhaba', attachments: [] }) as any;
+function trHost(client: any, m: any) {
+  const ai = { on: true, f: { translate: true }, setup: () => {} } as any;
+  const Host = () => {
+    const st = useThreadAi([m], ai);
+    React.useEffect(() => { st.setTr(true); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
+    return <ThreadAi client={client} th={{ id: 1 } as any} messages={[m]} ai={ai} state={st} />;
+  };
+  return render(<Host />);
+}
+
+test('AI önbelleği: çeviri anahtarı hedef dili içerir (dil değişince yeniden istenir)', async () => {
+  forgetAll();
+  const client: any = { aiTranslate: jest.fn(async () => ({ text: 'çeviri', language: 'x', truncated: false })) };
+  try {
+    setLang('tr'); const a = trHost(client, msgFor(41)); await screen.findByText('çeviri'); a.unmount();
+    setLang('en'); const b = trHost(client, msgFor(41)); await waitFor(() => expect(client.aiTranslate).toHaveBeenCalledTimes(2)); b.unmount();
+  } finally { setLang('tr'); }
+});
+
+test('AI önbelleği: istemci (motor/oturum) başına ayrıdır', async () => {
+  forgetAll();
+  const mk = () => ({ aiTranslate: jest.fn(async () => ({ text: 'çeviri', language: 'x', truncated: false })) }) as any;
+  const c1 = mk(), c2 = mk();
+  const a = trHost(c1, msgFor(42)); await screen.findByText('çeviri'); a.unmount();
+  const b = trHost(c2, msgFor(42)); await waitFor(() => expect(c2.aiTranslate).toHaveBeenCalledTimes(1)); b.unmount();
+  expect(c1.aiTranslate).toHaveBeenCalledTimes(1);
+});
+
+test('yanıt önerileri: Yeniden dene yalnız başarısızı yeniden ister', async () => {
+  forgetAll();
+  let declineFails = true;
+  const aiDraft = jest.fn(async (_id: number, k: string) => { if (k === 'decline' && declineFails) throw Object.assign(new Error('x'), { code: 'offline' }); return { text: `yanıt ${k}` }; });
+  render(<QuickReply client={{ aiDraft } as any} last={msgFor(43)} aiDraft auto onSent={() => {}} notify={() => {}} />);
+  fireEvent.click(await screen.findByRole('button', { name: t('retry') }));
+  declineFails = false;
+  await waitFor(() => expect(aiDraft.mock.calls.filter((c) => c[1] === 'decline')).toHaveLength(2));
+  expect(aiDraft.mock.calls.filter((c) => c[1] === 'accept')).toHaveLength(1);
+  expect(aiDraft.mock.calls.filter((c) => c[1] === 'later')).toHaveLength(1);
 });

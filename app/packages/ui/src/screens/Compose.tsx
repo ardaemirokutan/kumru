@@ -79,8 +79,8 @@ export function Compose({ client, req, accounts, onClose, onSent, notify, ai, cl
   }, [f]);
   const set = (k: keyof typeof f) => (v: string) => { dirty.current = true; setF((o) => ({ ...o, [k]: v })); };
 
-  const close = async () => {
-    try { await save(); onClose(); } catch { notify(t('compose.savefail.close')); }
+  const close = async (): Promise<boolean> => {
+    try { await save(); onClose(); return true; } catch { notify(t('compose.savefail.close')); return false; }
   };
   if (closeRef) closeRef.current = () => { close(); };
   const discard = async () => {
@@ -109,15 +109,14 @@ export function Compose({ client, req, accounts, onClose, onSent, notify, ai, cl
   };
   const apply = () => {
     if (!rw?.out || rw.src == null) return;
-    // Önizleme sırasında metin değiştiyse yanlış yere yazılmaz.
-    const at = f.text.startsWith(rw.src) ? 0 : f.text.indexOf(rw.src);
-    if (at < 0) { notify(t('rw.moved')); setRw(null); return; }
-    set('text')(f.text.slice(0, at) + rw.out + f.text.slice(at + rw.src.length));
+    // Yalnız kullanıcının yazdığı bölüm (alıntıdan önceki kısım) yakalanan kaynakla birebir aynıysa yazılır; değiştiyse önizleme bayattır.
+    if (ownPart(f.text) !== rw.src) { notify(t('rw.moved')); setRw(null); return; }
+    set('text')(rw.out + f.text.slice(rw.src.length));
     setRw(null);
   };
   const aiPanel = rw && ai ? (
     <View style={{ marginTop: 12, padding: 14, gap: 10, borderRadius: 16, backgroundColor: c.surface2 }}>
-      {ai.on !== true || !ai.f.rewrite ? <AiSetup text={t('ai.setup.compose')} setup={async () => { await close(); ai.setup(); }} onDismiss={() => setRw(null)} /> : (
+      {ai.on !== true || !ai.f.rewrite ? <AiSetup text={t('ai.setup.compose')} setup={async () => { if (await close()) ai.setup(); }} onDismiss={() => setRw(null)} /> : (
         <>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <Icon name="sparkles" size={16} color={c.accent} />
@@ -135,7 +134,7 @@ export function Compose({ client, req, accounts, onClose, onSent, notify, ai, cl
             ))}
           </View>
           {rw.busy ? <Skeleton lines={3} /> : rw.err ? (rw.err as { code?: string }).code === 'rw_empty' ? <Text style={{ fontSize: 15, color: c.text2 }}>{rw.err.message}</Text>
-            : <AiError error={rw.err} retry={rw.mode ? () => rewrite(rw.mode!) : undefined} setup={async () => { await close(); ai.setup(); }} /> : rw.out != null ? (
+            : <AiError error={rw.err} retry={rw.mode ? () => rewrite(rw.mode!) : undefined} setup={async () => { if (await close()) ai.setup(); }} /> : rw.out != null ? (
             <View style={{ gap: 8 }}>
               <Text style={{ fontSize: 13, fontWeight: '600', color: c.text3 }}>{t('rw.after')}</Text>
               <Text selectable style={{ fontSize: 16, lineHeight: 22, color: c.text }}>{rw.out}</Text>

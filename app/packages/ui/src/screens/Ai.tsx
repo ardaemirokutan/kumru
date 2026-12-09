@@ -2,7 +2,7 @@
 // Model çıktısı yalnız <Text> ile düz metin basılır (CLAUDE.md). Hiçbir bileşen gönderme/silme/taşıma yapmaz.
 import React, { useEffect, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
-import { t, errText } from '../i18n';
+import { t, errText, lang } from '../i18n';
 import { useTheme } from '../theme';
 import { Icon } from '../ui';
 import { fmtShort, nameOf } from '../format';
@@ -12,8 +12,13 @@ import type { AiAnswer, AiSummary, AiToday, KumruClient, Message, Thread } from 
 export type AiState = { on: boolean | null; f: Record<string, boolean | undefined>; setup: () => void };
 
 // Önbellek: aynı istek (Bugün, özet, öneri) her açılışta yeniden ücretlendirilmesin. Hata önbellekte kalmaz.
+// Anahtar istemciye (motor adresi + oturum) bağlıdır: başka sunucu/hesap eski yanıtı görmez.
 const cache = new Map<string, { at: number; p: Promise<unknown> }>();
-export function cached<T>(key: string, ttlMs: number, fn: () => Promise<T>): Promise<T> {
+const ids = new WeakMap<object, number>();
+let nextId = 0;
+const scoped = (scope: object | undefined, key: string) => { if (!scope) return key; if (!ids.has(scope)) ids.set(scope, ++nextId); return `${ids.get(scope)}|${key}`; };
+export function cached<T>(key: string, ttlMs: number, fn: () => Promise<T>, scope?: object): Promise<T> {
+  key = scoped(scope, key);
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < ttlMs) return hit.p as Promise<T>;
   const p = fn();
@@ -21,23 +26,23 @@ export function cached<T>(key: string, ttlMs: number, fn: () => Promise<T>): Pro
   p.catch(() => { if (cache.get(key)?.p === p) cache.delete(key); });
   return p;
 }
-export const forget = (key: string) => { cache.delete(key); };
+export const forget = (key: string, scope?: object) => { cache.delete(scoped(scope, key)); };
 export const forgetAll = () => cache.clear();   // sınamalar arasında
 export const HOUR = 3600e3;
 
 /** Bir AI çağrısının durumu. key null ise çağrı yapılmaz (kullanıcı istemedi / AI kapalı). */
-export function useAi<T>(key: string | null, ttlMs: number, fn: () => Promise<T>) {
+export function useAi<T>(key: string | null, ttlMs: number, fn: () => Promise<T>, scope?: object) {
   const [st, set] = useState<{ key: string | null; data?: T; error?: Error }>({ key: null });
   const [n, setN] = useState(0);
   useEffect(() => {
     if (!key) return;
     let live = true;
     set({ key });
-    cached(key, ttlMs, fn).then((data) => live && set({ key, data }), (error) => live && set({ key, error }));
+    cached(key, ttlMs, fn, scope).then((data) => live && set({ key, data }), (error) => live && set({ key, error }));
     return () => { live = false; };
   }, [key, n]);   // eslint-disable-line react-hooks/exhaustive-deps
   const cur = st.key === key ? st : { key };
-  return { ...cur, loading: !!key && !cur.data && !cur.error, retry: () => { if (key) forget(key); setN((x) => x + 1); } };
+  return { ...cur, loading: !!key && !cur.data && !cur.error, retry: () => { if (key) forget(key, scope); setN((x) => x + 1); } };
 }
 
 /** Tek AI işareti: AI'nın ürettiği ya da çıkardığı her şeyin yanında aynı simge, aynı renk. */
@@ -128,7 +133,7 @@ export function TodayCard({ client, ai, onOpen, refresh }: { client: KumruClient
   const [hide, setHide] = useState(setupHidden);
   const on = ai.on === true && !!ai.f.today;
   const key = on ? `today:${dayKey()}` : null;
-  const r = useAi<AiToday>(key, HOUR, () => client.aiToday());
+  const r = useAi<AiToday>(key, HOUR, () => client.aiToday(), client);
   useEffect(() => { if (refresh && key) r.retry(); }, [refresh]);   // eslint-disable-line react-hooks/exhaustive-deps
   if (ai.on === false) {
     if (hide) return null;
@@ -184,8 +189,8 @@ export function ThreadAi({ client, th, messages, ai, state, onMenu }: { client: 
   const { want, tr, setTr, acts } = state;
   const [open, setOpen] = useState(true);
   const sumOn = ai.on === true && !!ai.f.summary, trOn = ai.on === true && !!ai.f.translate && !!last;
-  const sum = useAi<AiSummary>(sumOn && want ? `sum:${th.id}:${last?.id}` : null, 24 * HOUR, () => client.aiSummary(th.id));
-  const trR = useAi<{ text: string; truncated: boolean }>(trOn && tr ? `tr:${last.id}` : null, 24 * HOUR, () => client.aiTranslate(last.id));
+  const sum = useAi<AiSummary>(sumOn && want ? `sum:${th.id}:${last?.id}` : null, 24 * HOUR, () => client.aiSummary(th.id), client);
+  const trR = useAi<{ text: string; truncated: boolean }>(trOn && tr ? `tr:${lang()}:${last.id}` : null, 24 * HOUR, () => client.aiTranslate(last.id), client);
   if (ai.on === false) return <View style={{ marginHorizontal: -16 }}><AiPanel><AiSetup text={t('ai.setup.thread')} setup={ai.setup} /></AiPanel></View>;
   if (!sumOn && !trOn && !acts.length) return null;
   const primary = acts.find((a) => a.key === 'sum');
@@ -255,7 +260,7 @@ export function AskBox({ client, q, ai, onOpenThread }: { client: KumruClient; q
   const { c } = useTheme();
   const [asked, setAsked] = useState<string | null>(null);
   const on = ai.on === true && !!ai.f.ask;
-  const r = useAi<AiAnswer>(on && asked ? `ask:${asked}` : null, HOUR, () => client.aiAsk(asked!));
+  const r = useAi<AiAnswer>(on && asked ? `ask:${asked}` : null, HOUR, () => client.aiAsk(asked!), client);
   if (ai.on === false) return <AiPanel><AiSetup text={t('ai.setup.ask')} setup={ai.setup} /></AiPanel>;
   if (!on) return null;
   const question = q.trim();

@@ -49,6 +49,8 @@ export function KumruApp({ engine, platform, device }: KumruAppProps) {
   const [ai, setAi] = useState<Record<string, boolean | undefined>>({});
   const [aiOn, setAiOn] = useState<boolean | null>(null);   // null: AI durumu okunamadı (AI öğeleri gizli kalır)
   const [setPage, setSetPage] = useState({ page: 'root', n: 0 });   // Ayarlar'ı belirli sayfada açmak için (AI'yı aç)
+  // Kısayol tek seferlik: Ayarlar sayfayı açılışta okur; sonra kök sayfaya dönülür (key aynı kalır, yeniden kurulmaz).
+  useEffect(() => { if (setPage.page !== 'root') setSetPage((o) => ({ ...o, page: 'root' })); }, [setPage]);
   const [tab, setTab] = useState<Tab>('inbox');
   const [peek, setPeek] = useState<Thread | null>(null);
   const [sheet, setSheet] = useState<null | { kind: 'snooze' | 'move' | 'more' | 'ai'; th: Thread; acts?: AiAct[] }>(null);

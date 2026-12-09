@@ -155,10 +155,11 @@ export function QuickReply({ client, last, aiDraft, onSent, notify, auto, sugges
   const [ready, setReady] = useState<Partial<Record<string, string>>>({});
   const [err, setErr] = useState<(Error & { code?: string }) | null>(null);
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);
-  const draft = (k: string) => cached(`draft:${last.id}:${k}`, 24 * HOUR, () => client.aiDraft(last.id, k as 'accept'));
+  const draft = (k: string) => cached(`draft:${last.id}:${k}`, 24 * HOUR, () => client.aiDraft(last.id, k as 'accept'), client);
+  const failed = useRef(new Set<string>());   // yeniden denemede yalnız bunlar istenir (başarılılar ücretlendirilmişti)
   const prepare = () => {
     setErr(null);
-    for (const k of INTENTS) draft(k).then((r) => setReady((o) => ({ ...o, [k]: r.text.trim() })), (e) => setErr(e));
+    for (const k of INTENTS) draft(k).then((r) => setReady((o) => ({ ...o, [k]: r.text.trim() })), (e) => { failed.current.add(k); setErr(e); });
   };
   useEffect(() => { if (aiDraft && (auto || want)) prepare(); }, [aiDraft, auto, want]);   // eslint-disable-line react-hooks/exhaustive-deps
   const suggest = async (intent: 'accept' | 'decline' | 'later') => {
@@ -179,7 +180,7 @@ export function QuickReply({ client, last, aiDraft, onSent, notify, auto, sugges
   };
   return (
     <Blur dark={dark} fallback={c.barBg} style={{ borderTopWidth: hair, borderTopColor: c.line, paddingHorizontal: 10, paddingTop: 8, paddingBottom: 8, gap: 8 }}>
-      {aiDraft && !text && err ? <AiError error={err} retry={() => { INTENTS.forEach((k) => forget(`draft:${last.id}:${k}`)); prepare(); }} setup={setup} /> : null}
+      {aiDraft && !text && err ? <AiError error={err} retry={() => { failed.current.forEach((k) => forget(`draft:${last.id}:${k}`, client)); failed.current.clear(); prepare(); }} setup={setup} /> : null}
       {aiDraft && !text && !err ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, alignItems: 'center' }} keyboardShouldPersistTaps="handled">
           <Icon name="sparkles" size={17} color={c.accent} />
