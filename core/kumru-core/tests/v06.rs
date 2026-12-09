@@ -120,11 +120,11 @@ fn goc_4_arama_dizinini_katlamayla_yeniden_kurar() {
           INSERT INTO threads (id, account_id) VALUES (1, 1);
           INSERT INTO messages (id, account_id, folder_id, uid, thread_id, subject, from_name, from_email, date, text) VALUES (1, 1, 1, 1, 1, 'Çağrı', 'Işıl', 'isil@example.net', 0, 'ılık su');
           DELETE FROM messages_fts; INSERT INTO messages_fts (rowid, subject, sender, body) VALUES (1, 'Çağrı', 'Işıl isil@example.net', 'ılık su');
-          PRAGMA user_version = 3;").unwrap();
+          DROP TABLE moved_no_uid; PRAGMA user_version = 3;").unwrap();
         assert_eq!(int(&db, "SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH '\"ilik\"*'", []).unwrap(), 0);
     }
     let db = kumru_core::db::open_db(Some(&file)).unwrap();
-    assert_eq!(int(&db, "PRAGMA user_version", []).unwrap(), 4);
+    assert_eq!(int(&db, "PRAGMA user_version", []).unwrap(), kumru_core::db::SCHEMA_VERSION);
     for q in ["\"ilik\"*", "\"cagri\"*", "\"isil\"*"] {
         assert_eq!(int(&db, "SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH ?", [q]).unwrap(), 1, "{q}");
     }

@@ -181,10 +181,20 @@ export async function classifyMessages(app, { message_ids, limit = 30, since = 0
   const { provider, m } = begin(app, 'classify');
   const db = app.db;
   const domains = app.settings.get().school_domains;
-  const rows = (Array.isArray(message_ids) && message_ids.length
-    ? db.prepare(`SELECT * FROM messages WHERE id IN (${message_ids.map(() => '?').join(',')}) AND category_source IN ('rule','ai')`).all(...message_ids.map(Number))
-    : db.prepare(`SELECT m.* FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'inbox' AND m.category_source = 'rule' AND m.date >= ? ORDER BY m.date DESC LIMIT ?`).all(since, Math.min(Number(limit) || 30, 200)))
-    .filter((r) => !schoolDomain(r.from_email, domains)); // okul alanı ayarı kullanıcının kararıdır: AI ezmez, posta modele gitmez
+  const school = (r) => schoolDomain(r.from_email, domains); // okul alanı ayarı kullanıcının kararıdır: AI ezmez, posta modele gitmez
+  let rows;
+  if (Array.isArray(message_ids) && message_ids.length) {
+    rows = db.prepare(`SELECT * FROM messages WHERE id IN (${message_ids.map(() => '?').join(',')}) AND category_source IN ('rule','ai')`).all(...message_ids.map(Number)).filter((r) => !school(r));
+  } else {
+    // Eleme sınırdan önce: en yeni postalar okuldan olsa da sıradaki uygun postalara geçilir.
+    const lim = Math.min(Number(limit) || 30, 200);
+    rows = [];
+    for (const r of db.prepare(`SELECT m.* FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'inbox' AND m.category_source = 'rule' AND m.date >= ? ORDER BY m.date DESC`).iterate(since)) {
+      if (school(r)) continue;
+      rows.push(r);
+      if (lim > 0 && rows.length >= lim) break;   // <= 0: sınırsız (SQLite LIMIT gibi)
+    }
+  }
   let changed = 0;
   const mine = myEmails(db);
   // Model "yanıt bekliyor"u yalnız motorun aday saydığı postaya (kişiden, doğrudan Kime'de, abonelik/davet değil) koyabilir.

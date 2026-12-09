@@ -174,15 +174,14 @@ export function TodayCard({ client, ai, onOpen, refresh }: { client: KumruClient
   );
 }
 
-/** Konuşmanın AI eylemleri: özet (uzun konuşmada kendiliğinden), yanıt öner, çevir, sor. Menü (üst çubuk UIMenu ve "Yapay zekâ"
+/** Konuşmanın AI eylemleri: özet (otomatik özet açıksa kendiliğinden), yanıt öner, çevir, sor. Menü (üst çubuk UIMenu ve "Yapay zekâ"
  *  düğmesinin sayfası) ile içerikteki kartlar aynı durumu paylaşır. */
 export type AiAct = { key: string; label: string; run: () => void };
 export function useThreadAi(messages: Message[] | undefined, ai: AiState | undefined, onSuggest?: () => void, onAsk?: () => void, auto?: boolean) {
-  // Uzun: 3+ posta ya da ~1500+ karakter. Kısada özet yalnız "Özetle" ile (gereksiz harcama olmasın).
-  const long = !!messages && (messages.length >= 3 || messages.reduce((n, m) => n + (m.text || '').length, 0) > 1500);
   const [asked, setWant] = useState(false);
   const [tr, setTr] = useState(false);
-  const want = long || asked || !!auto;   // auto: motorun auto_summary bayrağı (uzun okul postası)
+  // Kendiliğinden yalnız motorun auto_summary bayrağıyla (ayarlarda otomatik özet açık + okul postası); yoksa yalnız "Özetle" ile.
+  const want = asked || !!auto;
   // Son postanın dili arayüz dilinden farklıysa çeviri şeridi çıkar (yalnız kestirim; emin değilse null).
   const last = messages?.[messages.length - 1];
   const foreign = useMemo(() => { const l = last ? detectLang(last.text) : null; return l && l !== lang() ? l : null; }, [last?.id, last?.text]);   // eslint-disable-line react-hooks/exhaustive-deps

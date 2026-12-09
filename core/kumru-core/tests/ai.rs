@@ -191,6 +191,21 @@ async fn siniflandirma_okul_alani_ezilmez() {
     assert!(calls.lock().unwrap().iter().all(|c| !c.body.to_string().contains(gs(&m, "subject"))), "okul postası modele gitmez");
 }
 
+// Okul postaları LIMIT'ten önce elenir: en yeni N posta okuldan olsa da sıradaki uygun postalar sınıflandırılır.
+#[tokio::test]
+async fn siniflandirma_okul_elemesi_limitten_once() {
+    let (app, _calls) = app_with(reply(|_| claude(r#"{"items":[{"n":1,"category":"invoice","needs_reply":false}]}"#)), anthropic());
+    let q = "SELECT m.id, m.from_email FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'inbox' AND m.category_source = 'rule' ORDER BY m.date DESC";
+    let all = kumru_core::db::rows(&app.db(), q, []).unwrap();
+    let domain = gs(&all[0], "from_email").split('@').nth(1).unwrap().to_string();
+    let next = all.iter().find(|r| !gs(r, "from_email").ends_with(&format!("@{domain}"))).expect("başka alandan posta");
+    kumru_core::settings::patch(&app, &app.db(), &obj(json!({ "ai_features": { "classify": true }, "school_domains": [domain] }))).unwrap();
+    let out = ai::classify_messages(&app, &json!({ "limit": 1 })).await.unwrap();
+    assert_eq!(out["classified"], 1);
+    let m = row(&app.db(), "SELECT category_source FROM messages WHERE id = ?", [gi(next, "id")]).unwrap().unwrap();
+    assert_eq!(gs(&m, "category_source"), "ai");
+}
+
 #[tokio::test]
 async fn openai_uyumlu_ve_ollama() {
     let (app, calls) = app_with(

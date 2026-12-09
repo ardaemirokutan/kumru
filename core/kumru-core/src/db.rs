@@ -74,7 +74,9 @@ const MIGRATION_1: &str = r#"
       CREATE TABLE templates (id INTEGER PRIMARY KEY, name TEXT NOT NULL, subject TEXT NOT NULL DEFAULT '', text TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL);
       CREATE TABLE saved_searches (id INTEGER PRIMARY KEY, name TEXT NOT NULL, query TEXT NOT NULL, created_at INTEGER NOT NULL);
     "#;
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
+/// src/db.js MIGRATION_5 ile aynı metin.
+pub const MIGRATION_5: &str = "CREATE TABLE moved_no_uid (message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE)";
 
 pub fn migration_4() -> String {
     use crate::search::fts_fold as f;
@@ -125,7 +127,9 @@ pub fn migrate(db: &Connection) -> Result<(), String> {
                 // 3 (v0.3): hesabın kimlik türü ('oauth' hesabında secret_enc yenileme anahtarını tutar).
                 2 => db.execute_batch("ALTER TABLE accounts ADD COLUMN auth TEXT NOT NULL DEFAULT 'password'")?,
                 // 4 (v0.6): arama dizini Türkçe ı/İ -> i katlamasıyla yeniden kurulur (src/db.js MIGRATION_4 ile aynı metin).
-                _ => db.execute_batch(&migration_4())?,
+                3 => db.execute_batch(&migration_4())?,
+                // 5 (v0.6): uid'siz taşıma kanıtı (store.rs STALE_COPIES) yeniden başlatmada kaybolmasın; posta silinince kanıt da gider.
+                _ => db.execute_batch(MIGRATION_5)?,
             }
             db.execute_batch(&format!("PRAGMA user_version = {}", v + 1))
         };

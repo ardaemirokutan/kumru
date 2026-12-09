@@ -153,7 +153,7 @@ async fn move_to(app: &Arc<App>, msgs: &[&Obj], dest: &Obj) -> Res<()> {
                 let uid = gio(m, "uid").and_then(|u| map.get(&(u as u32)).copied());
                 exec(&db, "UPDATE messages SET folder_id = ?, uid = ?, snoozed_until = NULL, woke_at = NULL WHERE id = ?", params![dest_id, uid, gi(m, "id")])?;
                 if uid.is_none() {
-                    app.moved_no_uid.guard().insert(gi(m, "id"));
+                    exec(&db, "INSERT OR IGNORE INTO moved_no_uid (message_id) VALUES (?)", [gi(m, "id")])?;
                 }
             }
             Ok(())

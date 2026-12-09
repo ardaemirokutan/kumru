@@ -237,6 +237,31 @@ async fn tasima_kaniti_olmayan_uidsiz_kopya_silinmez() {
     assert_eq!(rows[1], (sent, false));
 }
 
+// Uid'siz taşıma kanıtı veritabanındadır: yeniden başlatmadan sonra da bayat kopya uzlaştırılır, kanıt temizlenir.
+// Taklit sunucu MOVE'a uid eşlemesi vermez ve postayı yerinde bırakır: yerelde Arşiv'de uid'siz kopya, sunucuda Gelen kutusunda tek kopya.
+#[tokio::test]
+async fn uidsiz_tasima_kaniti_yeniden_baslatmada_kalir() {
+    let m = mbox(vec![("INBOX", "\\HasNoChildren", vec![1]), ("Archive", "\\Archive \\HasNoChildren", vec![])]);
+    let srv = server(m.clone()).await;
+    let dir = std::env::temp_dir().join(format!("kumru-kanit-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let open = || App::create(AppOptions { data_dir: Some(dir.clone()), quiet: true, no_backends: true, ..Default::default() }).unwrap();
+    let app = open();
+    let id = add_account(&app, srv.port, "password", "custom");
+    backend(&app, id).sync_all(&app).await.unwrap();
+    let mid = kumru_core::db::int(&app.db(), "SELECT id n FROM messages", []).unwrap();
+    kumru_core::mail::apply_action(&app, json!({ "action": "archive", "message_ids": [mid] }).as_object().unwrap(), &kumru_core::mail::ActOpts { silent: true, no_undo: true }).await.unwrap();
+    assert_eq!(kumru_core::db::int(&app.db(), "SELECT COUNT(*) n FROM messages WHERE uid IS NULL", []).unwrap(), 1);
+    app.close();
+    drop(app);
+    let app = open();
+    backend(&app, id).sync_all(&app).await.unwrap();
+    let left: Vec<bool> = rows(&app.db(), "SELECT uid IS NOT NULL AS u FROM messages", []).unwrap().iter().map(|r| gi(r, "u") == 1).collect();
+    assert_eq!(left, vec![true], "bayat uid'siz kopya silinmeli");
+    assert_eq!(kumru_core::db::int(&app.db(), "SELECT COUNT(*) n FROM moved_no_uid", []).unwrap(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // Eylem sırası hesap başınadır: yanıt vermeyen sunucudaki taşıma (A) başka hesabın (B) eylemini bekletmez.
 #[tokio::test]
 async fn eylem_sirasi_hesap_basina() {

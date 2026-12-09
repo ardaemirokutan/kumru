@@ -93,7 +93,7 @@ test('arama: yeni gelen posta FTS dizinine anında girer; /api/search süzgeçle
 
 test('göç 4: eski arama dizini ı/İ katlamasıyla yeniden kurulur', async () => {
   // Göç 4'ten önceki şema: katlamasız FTS satırı yazılır, sürüm geri alınır, yeniden açılınca göç dizini kurar.
-  const v3 = MIGRATIONS.length - 1;
+  const v3 = 3;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kumru-g4-'));
   const file = path.join(dir, 'k.db');
   const a = openDb(file);
@@ -103,7 +103,7 @@ test('göç 4: eski arama dizini ı/İ katlamasıyla yeniden kurulur', async () 
     INSERT INTO threads (id, account_id) VALUES (1, 1);
     INSERT INTO messages (id, account_id, folder_id, uid, thread_id, subject, from_name, from_email, date, text) VALUES (1, 1, 1, 1, 1, 'Çağrı', 'Işıl', 'isil@example.net', 0, 'ılık su');
     DELETE FROM messages_fts; INSERT INTO messages_fts (rowid, subject, sender, body) VALUES (1, 'Çağrı', 'Işıl isil@example.net', 'ılık su');
-    PRAGMA user_version = ${v3};`);
+    DROP TABLE moved_no_uid; PRAGMA user_version = ${v3};`);
   assert.equal(a.prepare("SELECT COUNT(*) n FROM messages_fts WHERE messages_fts MATCH '\"ilik\"*'").get().n, 0, 'eski dizin ı içerir');
   a.close();
   const b = openDb(file);
@@ -328,6 +328,38 @@ test('aynı postaya eşzamanlı arşiv + çöp: yerelde ve sunucuda tek kopya, a
   assert.ok(rows[0].uid != null);
   assert.deepEqual(onServer, [rows[0].path]);
   await app.close();
+});
+
+test('uzlaştırma: uid\'siz taşıma kanıtı veritabanında kalır; yeniden başlatmadan sonra da bayat kopya silinir, kanıt temizlenir', async () => {
+  const server = new FakeImapServer({ gmail: false, boxes: [{ path: 'INBOX', name: 'INBOX', label: 'INBOX' }, { path: 'Archive', name: 'Archive', specialUse: '\\Archive', label: 'Archive' },
+    { path: 'Trash', name: 'Trash', specialUse: '\\Trash', label: 'Trash' }] });
+  await server.deliver({ subject: 'Yeniden başlatma' });
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kumru-kanit-'));
+  try {
+    // Sunucu taşımada uid vermiyor (UIDPLUS yanıtı yok): arşiv + çöp sonrası yerelde Çöp'te uid'siz kopya, sunucuda Arşiv'de tek kopya.
+    const noUid = () => { const c = server.client(); const mv = c.messageMove.bind(c); c.messageMove = async (r, d) => ({ ...(await mv(r, d)), uidMap: new Map() }); return c; };
+    let app = await createApp({ dataDir, quiet: true, imapClient: noUid, retryMs: 15 });
+    const id = insertAccount(app, { name: 'Ben', email: 'ben@example.com', provider: 'other', imap_host: 'imap.example.com', imap_port: 993, imap_security: 'tls',
+      smtp_host: 'smtp.example.com', smtp_port: 465, smtp_security: 'tls', username: 'ben@example.com', password: 'gizli' });
+    let b = app.backend(id);
+    b.stopped = false;
+    await b.syncAll();
+    const mid = app.db.prepare('SELECT id FROM messages').get().id;
+    const { applyAction } = await import('../../src/mail.js');
+    await applyAction(app, { action: 'archive', message_ids: [mid] });
+    await applyAction(app, { action: 'trash', message_ids: [mid] });
+    assert.equal(app.db.prepare('SELECT uid FROM messages WHERE id = ?').get(mid).uid, null);
+    await app.close();
+    app = await createApp({ dataDir, quiet: true, imapClient: () => server.client(), retryMs: 15 });
+    b = app.backend(id);
+    b.stopped = false;
+    await b.syncAll();
+    const rows = app.db.prepare('SELECT m.uid FROM messages m').all();
+    assert.equal(rows.length, 1, JSON.stringify(rows));
+    assert.ok(rows[0].uid != null);
+    assert.equal(app.db.prepare('SELECT COUNT(*) n FROM moved_no_uid').get().n, 0);
+    await app.close();
+  } finally { fs.rmSync(dataDir, { recursive: true, force: true }); }
 });
 
 test('uzlaştırma: taşıma kanıtı olmayan uid\'siz kopya silinmez (kendine gönderilen posta: Gönderilenler uid\'siz + Gelen kutusu)', async () => {

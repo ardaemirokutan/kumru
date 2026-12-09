@@ -299,7 +299,7 @@ export class ImapBackend {
       for (const f of folders) { if (this.stopped) return; await this.syncFolder(f); } // withBox her işten sonra gelen kutusuna döner: IDLE orada
       if (!this.isGmail()) {
         // Yalnız taşıma kanıtı olan kopya: uid'siz her satır bayat değildir (ör. APPEND uid vermeyen Gönderilenler kopyası).
-        const stale = app.db.prepare(STALE_COPIES).all(this.accountId).map((r) => r.id).filter((x) => app.movedNoUid.delete(x));
+        const stale = app.db.prepare(STALE_COPIES).all(this.accountId).map((r) => r.id);   // kanıt satırla birlikte silinir (ON DELETE CASCADE)
         if (stale.length) { deleteMessages(app.db, stale); app.emit('mail', {}); }
       }
       this.setStatus('connected');
