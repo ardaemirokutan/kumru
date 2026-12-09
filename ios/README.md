@@ -127,7 +127,7 @@ Son çalışma, sürümler ve deneme sayısı: `ios/DURUM.md`. XCUITest'in doğr
 | `test4AyarlarGorunumStili` | Ayarlar > Görünüm > stil seçimi (Sade / Canlı / Keskin) |
 | `test5KoduKopyala` | "Kodu kopyala" düğmesi "Kopyalandı" der (pano yazımı WKWebView'da çalışıyor) |
 | `test6EkIndirme` | Eke dokununca dosya iner ve paylaşım sayfası açılır |
-| `test7DisBaglantiSafaride` | Postadaki dış bağlantı Safari'yi öne getirir; Safari kapatılıp Kumru öne alınınca aynı konuşma duruyor |
+| `test7DisBaglantiSafariyiAcar` | Postadaki dış bağlantıya dokununca Safari öne gelir. Kumru'nun kendi kökeninde kaldığını KANITLAMAZ (aşağıda "Doğrulanmayanlar") |
 | `KumruGercekKipUITests` (Release) | Demo yok: boş veri klasörüyle ilk açılışta hesap sihirbazı ve sağlayıcı listesi; demo postası yok; `Application Support/Kumru` içinde veritabanı dosyası |
 | `test8ArkaPlandanDonus` | Arka planda motor durdurulur (sınama bayrağı); öne gelince kabuk motoru yeniden başlatır, arayüz yeniden yüklenir |
 
@@ -158,6 +158,9 @@ engeli kaldırıldı, iki parmakla büyütme yeniden çalışır. `web/` dosyala
   elle durdurularak sınandı.
 - **Gerçek posta hesabı.** Gerçek kipte yalnız ilk açılış ve sihirbazın ilk adımı sınandı. Hesap ekleme, IMAP
   eşitleme, gönderme ve TLS bağlantısı iOS'ta hiç çalıştırılmadı (ring derleniyor; çalışırken sınanmadı).
+- **Dış bağlantıdan sonra Kumru yerinde mi.** Safari'den dönüp aynı konuşmayı görme adımı 4 CI çalışmasında geçti, 2'sinde
+  `app.activate()` simülatörde zaman aşımına uğradı (sınama aracı/simülatör titrekliği; uygulama hatası olduğuna dair
+  kanıt yok). Titrek olduğu için sınamadan çıkarıldı; artık her çalışmada doğrulanmıyor.
 - **Blob ile indirme** (sunucudaki büyük ekler: arayüz belleğe alıp `blob:` bağlantısıyla kaydettirir) ve `.eml`
   indirme: kod yolu var, sınanmadı.
 - **SSE (canlı güncelleme)** WKWebView'da ayrıca sınanmadı; arayüzde bağlantı hatası görülmedi.

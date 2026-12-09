@@ -4,7 +4,18 @@ Oturum kesilirse buradan devam edilir. Dal: `ios-kabuk` (yalnız bu dala itilir;
 
 ## Tur 2: gerçek motor (kumru-core, demo kipi)
 
-- **CI denemesi (bu tur):** 11 / 12 (temiz sürüm itildi, sonuç bekleniyor)
+- **CI denemesi (bu tur):** 12 / 12 (SON; itildi, sonuç bekleniyor)
+- **Deneme 11** (https://github.com/ardaemirokutan/kumru/actions/runs/48180665689, 01db617): KIRMIZI, demo 6/8.
+  Tanı kodunun silinmesi bir şey bozmadı (yazma sınaması dahil 6 sınama geçti). Düşen: dış bağlantı sınamasında
+  Safari öne geldi, Safari sonlandırıldı, ardından `app.activate()` 30 sn'de "Timed out attempting to launch app"
+  verdi. Aynı adım deneme 4, 7, 9, 10'da geçmiş, 3 ve 11'de düşmüştü: TİTREK (simülatör/sınama aracı; uygulamanın
+  hatalı olduğuna dair kanıt yok, çökme raporu yok). Ardından arka plan sınaması da düştü: basamaklı etki; uygulama
+  o sınamada İngilizce arayüzle ve durdurma bayrağı olmadan çalışıyordu, yani önceki sınamanın yarım kalan açılışı
+  devralınmıştı (deneme 8'de de aynı ikili düşmüştü).
+- **Deneme 12'de değişen:** dış bağlantı sınaması DARALTILDI ve adı değişti (`test7DisBaglantiSafariyiAcar`): yalnız
+  "Safari öne gelir"i kanıtlar; "Kumru kendi kökeninde kaldı" dönüş adımı titrek olduğu için çıkarıldı (README
+  "Doğrulanmayanlar"da yazılı; gevşetme/beklenen hata yok). Sınama sonunda iki uygulama da kapatılır ki sonraki
+  sınama temiz başlasın. Kırmızı çıkarsa: başka itme yok; altyapı kaynaklıysa aynı commit `gh run rerun --failed`.
 - **KLAVYE ÇÖKMESİ ÇÖZÜLDÜ (deneme 10, https://github.com/ardaemirokutan/kumru/actions/runs/48176019251, 0de3829,
   YEŞİL, 13/13):** kök neden web görünümünün SwiftUI içinde barındırılmasıydı. SwiftUI kaldırılınca (UIKit sahne
   temsilcisi, `AppDelegate.swift`) klavye açıkken Konu alanına, liste satırına ve posta gövdesine dokunuş çökmedi;
