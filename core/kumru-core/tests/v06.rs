@@ -238,3 +238,13 @@ async fn ai_ana_anahtari_kapaliyken_hicbir_istek_yapilmaz() {
     assert_eq!(code(ai::translate(&app, &obj(json!({ "message_id": id }))).await), "ai_feature_disabled");
     assert_eq!(calls.lock().unwrap().len(), 0, "kapalı tek özellik de istek yapmaz");
 }
+
+// Göreli gün yaz saati geçişinde de takvim günüyle: "dün" önceki günün yerel gece yarısı (24 saat çıkarmak 1 saat kaydırırdı).
+// TZ yalnız bu testte; bu dosyada başka yerel saat kullanan test yok.
+#[test]
+fn arama_goreli_gun_yaz_saati_gecisinde_takvim_gunu() {
+    unsafe { std::env::set_var("TZ", "Europe/Berlin") }; // 2026-03-29 23 saat, 2026-10-25 25 saat
+    let p = |q: &str, now: i64| kumru_core::search::parse_query(q, now).params.iter().map(|v| match v { rusqlite::types::Value::Integer(n) => *n, _ => panic!("{v:?}") }).collect::<Vec<i64>>();
+    assert_eq!(p("after:dün before:hafta", 1774864800000), [1774738800000, 1774220400000]); // 30 Mart 12:00 -> 29 Mart, 23 Mart 00:00
+    assert_eq!(p("after:dün", 1793012400000), [1792879200000]); // 26 Ekim 12:00 -> 25 Ekim 00:00
+}

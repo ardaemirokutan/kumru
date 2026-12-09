@@ -344,3 +344,18 @@ test('Eşitleme partisi tek işlemdir: ortada yazım hatası partiyi geri alır,
   assert.equal(app.db.prepare("SELECT COUNT(*) n FROM messages_fts WHERE messages_fts MATCH 'metin'").get().n, 5);
   await app.close();
 });
+
+test('daha eskileri getir: \\Deleted işaretli (EXPUNGE edilmemiş) posta indirilmez (syncFolder ile aynı kural)', async () => {
+  const server = new FakeImapServer({ gmail: false, boxes: [{ path: 'INBOX', name: 'INBOX', label: 'INBOX' }] });
+  const { app, b, sync } = await setup(server);
+  await server.deliver({ subject: 'Silinmiş eski' }, { flags: ['\\Deleted'] });
+  await server.deliver({ subject: 'Eski' });
+  await server.deliver({ subject: 'Yeni' });
+  await sync();
+  // Yalnız en yeni yerelde kalsın: eskiler "daha eskileri getir" ile gelir.
+  for (const r of app.db.prepare("SELECT id FROM messages WHERE subject <> 'Yeni'").all()) app.db.prepare('DELETE FROM messages WHERE id = ?').run(r.id);
+  const inbox = app.db.prepare("SELECT * FROM folders WHERE path = 'INBOX'").get();
+  assert.equal(await b.loadOlder(inbox, 10), 1);
+  assert.deepEqual(app.db.prepare('SELECT subject FROM messages ORDER BY uid').all().map((r) => r.subject), ['Eski', 'Yeni']);
+  await app.close();
+});

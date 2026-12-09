@@ -7,7 +7,7 @@ import { makeProvider, listModels, DEFAULT_MODEL, OPENROUTER } from './providers
 import { mask, maskReversible } from '../mask.js';
 import { htmlToText } from '../html.js';
 import { questionToFts } from '../search.js';
-import { CATEGORIES, validateRule, replyCandidate } from '../classify.js';
+import { CATEGORIES, validateRule, replyCandidate, schoolDomain } from '../classify.js';
 import { myEmails } from '../store.js';
 import { rulePreview } from '../routes.js';
 import { tx } from '../db.js';
@@ -86,10 +86,11 @@ export function aiConfig(app, override = {}) {
   return { provider, model: override.model ?? (s.ai_model || DEFAULT_MODEL[provider] || ''), base_url, api_key: override.api_key ?? (same ? saved : null) };
 }
 
+const OFF = 'AI ayarlardan tamamen kapatılmış';
 function begin(app, feature) {
   const s = app.settings.get();
   if (!s.ai_provider) throw new HttpError(409, 'ai_not_configured', 'AI sağlayıcısı ayarlanmamış');
-  if (!s.ai_enabled) throw new HttpError(403, 'ai_feature_disabled', 'AI ayarlardan tamamen kapatılmış');
+  if (!s.ai_enabled) throw new HttpError(403, 'ai_feature_disabled', OFF);
   if (!s.ai_features[feature]) throw new HttpError(403, 'ai_feature_disabled', 'Bu AI özelliği ayarlardan kapatılmış');
   // Demo ağ kullanmaz: ayarda hangi sağlayıcı seçilirse seçilsin sahte sağlayıcı yanıtlar.
   const provider = app.opts.aiProvider || (app.demo ? makeProvider({ provider: 'mock' }) : makeProvider(aiConfig(app), app.fetch));
@@ -179,9 +180,11 @@ export async function draftReply(app, { message_id, instruction, intent, languag
 export async function classifyMessages(app, { message_ids, limit = 30, since = 0 } = {}) {
   const { provider, m } = begin(app, 'classify');
   const db = app.db;
-  const rows = Array.isArray(message_ids) && message_ids.length
+  const domains = app.settings.get().school_domains;
+  const rows = (Array.isArray(message_ids) && message_ids.length
     ? db.prepare(`SELECT * FROM messages WHERE id IN (${message_ids.map(() => '?').join(',')}) AND category_source IN ('rule','ai')`).all(...message_ids.map(Number))
-    : db.prepare(`SELECT m.* FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'inbox' AND m.category_source = 'rule' AND m.date >= ? ORDER BY m.date DESC LIMIT ?`).all(since, Math.min(Number(limit) || 30, 200));
+    : db.prepare(`SELECT m.* FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'inbox' AND m.category_source = 'rule' AND m.date >= ? ORDER BY m.date DESC LIMIT ?`).all(since, Math.min(Number(limit) || 30, 200)))
+    .filter((r) => !schoolDomain(r.from_email, domains)); // okul alanı ayarı kullanıcının kararıdır: AI ezmez, posta modele gitmez
   let changed = 0;
   const mine = myEmails(db);
   // Model "yanıt bekliyor"u yalnız motorun aday saydığı postaya (kişiden, doğrudan Kime'de, abonelik/davet değil) koyabilir.
@@ -347,8 +350,8 @@ const HOUR = 3600e3;
 export async function modelList(app, provider) {
   if (!['openrouter', 'anthropic', 'openai', 'gemini'].includes(provider)) throw new HttpError(400, 'bad_request', 'provider: openrouter, anthropic, openai ya da gemini olmalı');
   const none = { provider, models: [], manual: true, recommended: [] };
-  if (app.demo) return none;
   const s = app.settings.get();
+  if (app.demo || !s.ai_enabled) return none; // AI tamamen kapalıyken sağlayıcıya istek yok
   const saved = provider === s.ai_provider ? { api_key: app.settings.aiKey(), base_url: s.ai_base_url } : {}; // kayıtlı anahtar yalnız kendi sağlayıcısına gider
   const hit = MODELS.get(app);
   if (provider === 'openrouter' && hit && Date.now() - hit.at < HOUR) return { provider, models: hit.models, manual: false, recommended: [] };
@@ -362,6 +365,7 @@ export async function modelList(app, provider) {
 export async function openrouterExchange(app, { code, code_verifier }) {
   if (![code, code_verifier].every((v) => typeof v === 'string' && v.length > 0 && v.length <= 512)) throw new HttpError(400, 'bad_request', 'code ve code_verifier gerekli');
   if (app.demo) return { ok: true, demo: true };
+  if (!app.settings.get().ai_enabled) throw new HttpError(403, 'ai_feature_disabled', OFF);
   let res;
   try {
     res = await app.fetch(`${OPENROUTER}/auth/keys`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, code_verifier, code_challenge_method: 'S256' }), signal: AbortSignal.timeout(30000) });
@@ -386,6 +390,7 @@ export const aiRoutes = [
     const o = {};
     for (const k of ['provider', 'model', 'base_url', 'api_key']) if (typeof b[k] === 'string' && b[k]) o[k] = b[k];
     if (app.demo) return { ok: true, demo: true }; // demo ağ kullanmaz
+    if (!app.settings.get().ai_enabled) return { ok: false, error: { code: 'ai_feature_disabled', message: OFF } };
     try { return await (app.opts.aiProvider || makeProvider(aiConfig(app, o), app.fetch)).test(); } catch (e) {
       if (e instanceof HttpError) return { ok: false, error: { code: e.code, message: e.message } };
       throw e;

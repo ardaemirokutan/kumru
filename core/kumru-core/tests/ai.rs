@@ -176,6 +176,21 @@ async fn siniflandirma_uydurma_sira_yok_sayilir_ve_yalniz_yerel_etiket() {
     assert_eq!(ai::classify_messages(&bad, &json!({ "message_ids": [first] })).await.unwrap_err().code, "ai_bad_output");
 }
 
+// Okul alanı ayarı kullanıcının kararıdır: o alandan gelen posta modele gitmez, Okul etiketi AI ile ezilmez (toplu ya da kimlikle).
+#[tokio::test]
+async fn siniflandirma_okul_alani_ezilmez() {
+    let (app, calls) = app_with(reply(|_| claude(r#"{"items":[{"n":1,"category":"other","needs_reply":false}]}"#)), anthropic());
+    let m = row(&app.db(), "SELECT m.id, m.from_email, m.subject FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'inbox' AND m.category_source = 'rule' ORDER BY m.date DESC LIMIT 1", []).unwrap().unwrap();
+    let domain = gs(&m, "from_email").split('@').nth(1).unwrap().to_string();
+    kumru_core::settings::patch(&app, &app.db(), &obj(json!({ "ai_features": { "classify": true }, "school_domains": [domain] }))).unwrap();
+    let cat = |app: &App| { let r = row(&app.db(), "SELECT category, category_source FROM messages WHERE id = ?", [gi(&m, "id")]).unwrap().unwrap(); (gs(&r, "category").to_string(), gs(&r, "category_source").to_string()) };
+    assert_eq!(cat(&app), ("school".to_string(), "rule".to_string()));
+    let _ = ai::classify_messages(&app, &json!({})).await;
+    let _ = ai::classify_messages(&app, &json!({ "message_ids": [m["id"]] })).await;
+    assert_eq!(cat(&app), ("school".to_string(), "rule".to_string()));
+    assert!(calls.lock().unwrap().iter().all(|c| !c.body.to_string().contains(gs(&m, "subject"))), "okul postası modele gitmez");
+}
+
 #[tokio::test]
 async fn openai_uyumlu_ve_ollama() {
     let (app, calls) = app_with(
@@ -240,6 +255,23 @@ async fn ai_kapali_ve_ozellik_kapali_istek_atilmaz() {
     kumru_core::settings::patch(&app, &app.db(), &obj(json!({ "ai_provider": null }))).unwrap();
     assert_eq!(ai::summarize(&app, &obj(json!({ "thread_id": tid }))).await.unwrap_err().code, "ai_not_configured");
     assert_eq!(calls.lock().unwrap().len(), 0);
+}
+
+// Ana anahtar dışa giden TÜM sağlayıcı işlemlerine uygulanır: bağlantı sınama, model listesi, OpenRouter anahtar takası.
+#[tokio::test]
+async fn ai_kapaliyken_sinama_liste_ve_takas_saglayiciya_gitmez() {
+    let (app, calls) = app_with(reply(|_| Some((200, r#"{"data":[],"key":"k"}"#.into()))), anthropic());
+    kumru_core::settings::patch(&app, &app.db(), &obj(json!({ "ai_enabled": false }))).unwrap();
+    let t = ai::test(&app, &Obj::new()).await.unwrap();
+    assert_eq!((t["ok"].clone(), t["error"]["code"].clone()), (json!(false), json!("ai_feature_disabled")));
+    let ml = ai::models(&app, "openrouter").await.unwrap();
+    assert_eq!((ml["models"].clone(), ml["manual"].clone()), (json!([]), json!(true)));
+    let ex = ai::openrouter_exchange(&app, &obj(json!({ "code": "k", "code_verifier": "v" }))).await.unwrap_err();
+    assert_eq!((ex.status, ex.code.as_str()), (403, "ai_feature_disabled"));
+    assert_eq!(calls.lock().unwrap().len(), 0);
+    kumru_core::settings::patch(&app, &app.db(), &obj(json!({ "ai_enabled": true }))).unwrap();
+    ai::test(&app, &Obj::new()).await.unwrap();
+    assert_eq!(calls.lock().unwrap().len(), 1, "açıkken sınama sağlayıcıya gider");
 }
 
 #[tokio::test]

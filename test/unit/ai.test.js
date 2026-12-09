@@ -88,6 +88,17 @@ test('taslak: kullanıcı niyeti blok dışında, çıktı düz metin; hiçbir �
   assert.match(provider.requests[1].user, /User's intent: Politely decline\./);
 });
 
+test('sınıflandırma: okul alanından gelen posta AI\'ya gönderilmez, Okul etiketi ezilmez (ne toplu ne kimlikle)', async () => {
+  const { app, add, msg, provider } = await setup('{"items":[{"n":1,"category":"other","needs_reply":false}]}');
+  app.settings.patch({ school_domains: ['okul.example.com'] });
+  const s = await add({ from: 'Müdürlük <mudur@okul.example.com>', subject: 'Veli toplantısı', text: 'Cuma 18.00' });
+  assert.deepEqual([msg(s).category, msg(s).category_source], ['school', 'rule']);
+  await classifyMessages(app, {});
+  await classifyMessages(app, { message_ids: [s] });
+  assert.deepEqual([msg(s).category, msg(s).category_source], ['school', 'rule']);
+  assert.ok(provider.requests.every((r) => !r.user.includes('Veli toplantısı')), 'okul postası modele gitmez');
+});
+
 test('sınıflandırma: yalnız yerel etiket değişir, uydurma sıra numarası ve kullanıcı etiketi korunur', async () => {
   const { app, add, msg, provider, backend } = await setup('{"items":[{"n":1,"category":"invoice","needs_reply":false},{"n":2,"category":"important","needs_reply":true},{"n":99,"category":"other","needs_reply":false}]}');
   const a = await add({ subject: 'A', date: new Date(Date.now() - 1000) });

@@ -29,8 +29,8 @@ fn fts_term(word: &str) -> Option<String> {
     (!w.is_empty()).then(|| if quoted { format!("\"{w}\"") } else { format!("\"{w}\"*") })
 }
 
-const DAY: i64 = 86_400_000;
-/// Date.parse(s + 'T00:00:00'): sunucunun yerel saatinde gün başlangıcı (Node ile aynı); "bugün/dün/hafta" yerel gün başı - n gün.
+/// Date.parse(s + 'T00:00:00'): sunucunun yerel saatinde gün başlangıcı (Node ile aynı); "bugün/dün/hafta" n takvim günü önceki
+/// yerel gece yarısı (yaz saati geçişinde gün 23/25 saattir: ms çıkarılmaz).
 fn day(s: &str, now: i64) -> Option<i64> {
     use chrono::TimeZone;
     let back = match tr_lower(s).as_str() {
@@ -41,8 +41,8 @@ fn day(s: &str, now: i64) -> Option<i64> {
     };
     if let Some(n) = back {
         let local = chrono::Local.timestamp_millis_opt(now).single()?;
-        let start = chrono::Local.from_local_datetime(&local.date_naive().and_hms_opt(0, 0, 0)?).earliest()?;
-        return Some(start.timestamp_millis() - n * DAY);
+        let date = local.date_naive().checked_sub_days(chrono::Days::new(n))?;
+        return chrono::Local.from_local_datetime(&date.and_hms_opt(0, 0, 0)?).earliest().map(|t| t.timestamp_millis());
     }
     if !re!(r"^\d{4}-\d{2}-\d{2}$").is_match(s) {
         return None;

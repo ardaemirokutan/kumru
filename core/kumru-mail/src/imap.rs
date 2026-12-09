@@ -651,7 +651,8 @@ impl ImapClient {
         let t = self.timeouts.command;
         let r = within(t, "eski postalar", async {
             self.ensure_selected(path).await?;
-            let mut v = self.raw(&format!("UID SEARCH UID 1:{}", below - 1)).await?.search;
+            // \Deleted işaretli (EXPUNGE edilmemiş) posta silinmiş sayılır: sync_folder ile aynı kural.
+            let mut v = self.raw(&format!("UID SEARCH UID 1:{} UNDELETED", below - 1)).await?.search;
             v.retain(|u| *u < below);
             v.sort_unstable();
             let skip = v.len().saturating_sub(count);

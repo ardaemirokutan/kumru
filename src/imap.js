@@ -298,7 +298,8 @@ export class ImapBackend {
       const folders = app.db.prepare("SELECT * FROM folders WHERE account_id = ? AND synced = 1 ORDER BY role = 'archive', role <> 'inbox', id").all(this.accountId);
       for (const f of folders) { if (this.stopped) return; await this.syncFolder(f); } // withBox her işten sonra gelen kutusuna döner: IDLE orada
       if (!this.isGmail()) {
-        const stale = app.db.prepare(STALE_COPIES).all(this.accountId).map((r) => r.id);
+        // Yalnız taşıma kanıtı olan kopya: uid'siz her satır bayat değildir (ör. APPEND uid vermeyen Gönderilenler kopyası).
+        const stale = app.db.prepare(STALE_COPIES).all(this.accountId).map((r) => r.id).filter((x) => app.movedNoUid.delete(x));
         if (stale.length) { deleteMessages(app.db, stale); app.emit('mail', {}); }
       }
       this.setStatus('connected');
@@ -446,7 +447,8 @@ export class ImapBackend {
     const arrived = [];
     const n = await this.withBox(folder.path, async (c) => {
       const older = [];
-      for await (const m of c.fetch(`1:${min - 1}`, { uid: true }, { uid: true })) older.push(m.uid);
+      // \Deleted işaretli posta silinmiş sayılır (syncFolder ile aynı kural).
+      for await (const m of c.fetch(`1:${min - 1}`, { uid: true, flags: true }, { uid: true })) if (!m.flags?.has('\\Deleted')) older.push(m.uid);
       const take = older.sort((a, b) => a - b).slice(-count);
       await this.fetchInto(c, folder, take, gmail, arrived);
       return take.length;

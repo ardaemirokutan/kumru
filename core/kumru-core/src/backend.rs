@@ -341,7 +341,8 @@ impl Backend {
             }
             if !self.is_gmail(app) {
                 let db = app.db();
-                let stale: Vec<i64> = rows(&db, crate::store::STALE_COPIES, [self.account_id])?.iter().map(|r| gi(r, "id")).collect();
+                // Yalnız taşıma kanıtı olan kopya: uid'siz her satır bayat değildir (ör. APPEND uid vermeyen Gönderilenler kopyası).
+                let stale: Vec<i64> = rows(&db, crate::store::STALE_COPIES, [self.account_id])?.iter().map(|r| gi(r, "id")).filter(|id| app.moved_no_uid.guard().remove(id)).collect();
                 if !stale.is_empty() {
                     delete_messages(&db, &stale)?;
                     app.emit(&db, "mail", json!({}));

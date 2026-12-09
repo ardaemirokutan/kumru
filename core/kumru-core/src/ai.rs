@@ -467,13 +467,21 @@ impl Ctx {
         self.p.complete(app, task, system, user, schema, input).await
     }
 }
+fn off() -> HttpError {
+    err(403, "ai_feature_disabled", "AI ayarlardan tamamen kapatılmış")
+}
+/// Ana anahtar (ai_enabled) dışa giden tüm sağlayıcı işlemlerinde (sınama, model listesi, anahtar takası dahil) uygulanır.
+fn enabled(app: &App) -> Res<bool> {
+    Ok(gb(&settings::get(app, &app.db())?, "ai_enabled"))
+}
+
 fn begin(app: &App, db: &Connection, feature: &str) -> Res<Ctx> {
     let st = settings::get(app, db)?;
     if gs(&st, "ai_provider").is_empty() {
         return Err(err(409, "ai_not_configured", "AI sağlayıcısı ayarlanmamış"));
     }
     if !gb(&st, "ai_enabled") {
-        return Err(err(403, "ai_feature_disabled", "AI ayarlardan tamamen kapatılmış"));
+        return Err(off());
     }
     if !gb(st["ai_features"].as_object().unwrap_or(&Obj::new()), feature) {
         return Err(err(403, "ai_feature_disabled", "Bu AI özelliği ayarlardan kapatılmış"));
@@ -621,6 +629,9 @@ pub async fn classify_messages(app: &Arc<App>, body: &J) -> Res<J> {
             rows(&db, "SELECT m.* FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'inbox' AND m.category_source = 'rule' AND m.date >= ? ORDER BY m.date DESC LIMIT ?",
                 params![safe_int(&body["since"]).unwrap_or(0), limit])?
         };
+        // Okul alanı ayarı kullanıcının kararıdır: AI ezmez, posta modele gitmez.
+        let domains = crate::store::school_domains(app, &db)?;
+        let all: Vec<Obj> = all.into_iter().filter(|r| !crate::classify::school_domain(gs(r, "from_email"), &domains)).collect();
         (cx, all)
     };
     let sc = schema("classify");
@@ -854,6 +865,10 @@ pub async fn test(app: &Arc<App>, body: &Obj) -> Res<J> {
     if app.demo {
         return Ok(json!({ "ok": true, "demo": true })); // demo ağ kullanmaz
     }
+    if !enabled(app)? {
+        let e = off();
+        return Ok(json!({ "ok": false, "error": { "code": e.code, "message": e.message } }));
+    }
     let mut o = Obj::new();
     for (k, key) in [("provider", "ai_provider"), ("model", "model"), ("base_url", "ai_base_url"), ("api_key", "api_key")] {
         if let Some(v) = g(body, k).as_str().filter(|v| !v.is_empty()) {
@@ -878,7 +893,7 @@ pub async fn models(app: &Arc<App>, provider: &str) -> Res<J> {
         return Err(bad("provider: openrouter, anthropic, openai ya da gemini olmalı"));
     }
     let none = json!({ "provider": provider, "models": [], "manual": true, "recommended": [] });
-    if app.demo {
+    if app.demo || !enabled(app)? {
         return Ok(none);
     }
     let out = |m: J| json!({ "provider": provider, "models": m, "manual": false, "recommended": [] });
@@ -919,6 +934,9 @@ pub async fn openrouter_exchange(app: &Arc<App>, body: &Obj) -> Res<J> {
     }
     if app.demo {
         return Ok(json!({ "ok": true, "demo": true }));
+    }
+    if !enabled(app)? {
+        return Err(off());
     }
     let r = call(app, "POST", format!("{OPENROUTER}/auth/keys"), vec![], Some(json!({ "code": code, "code_verifier": verifier, "code_challenge_method": "S256" }))).await?;
     let key = r["key"].as_str().filter(|k| !k.is_empty()).ok_or_else(|| err(502, "ai_provider_error", "Yanıtta anahtar yok"))?;
