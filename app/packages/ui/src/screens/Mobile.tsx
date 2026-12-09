@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { Section, Toggle, Note, type PhoneKit } from '@kumru/ui-ayarlar';
-import { t, errText } from '../i18n';
+import { t, errText, lang } from '../i18n';
 import { useTheme, hair } from '../theme';
 import { fmtShort, fmtFull, nameOf, people } from '../format';
 import { Blur, Press } from '../motion';
@@ -155,7 +155,7 @@ export function QuickReply({ client, last, aiDraft, onSent, notify, auto, sugges
   const [ready, setReady] = useState<Partial<Record<string, string>>>({});
   const [err, setErr] = useState<(Error & { code?: string }) | null>(null);
   const input = useRef<React.ComponentRef<typeof TextInput>>(null);
-  const draft = (k: string) => cached(`draft:${last.id}:${k}`, 24 * HOUR, () => client.aiDraft(last.id, k as 'accept'), client);
+  const draft = (k: string) => cached(`draft:${lang()}:${last.id}:${k}`, 24 * HOUR, () => client.aiDraft(last.id, k as 'accept'), client);
   const failed = useRef(new Set<string>());   // yeniden denemede yalnız bunlar istenir (başarılılar ücretlendirilmişti)
   const prepare = () => {
     setErr(null);
@@ -180,7 +180,7 @@ export function QuickReply({ client, last, aiDraft, onSent, notify, auto, sugges
   };
   return (
     <Blur dark={dark} fallback={c.barBg} style={{ borderTopWidth: hair, borderTopColor: c.line, paddingHorizontal: 10, paddingTop: 8, paddingBottom: 8, gap: 8 }}>
-      {aiDraft && !text && err ? <AiError error={err} retry={() => { failed.current.forEach((k) => forget(`draft:${last.id}:${k}`, client)); failed.current.clear(); prepare(); }} setup={setup} /> : null}
+      {aiDraft && !text && err ? <AiError error={err} retry={() => { failed.current.forEach((k) => forget(`draft:${lang()}:${last.id}:${k}`, client)); failed.current.clear(); prepare(); }} setup={setup} /> : null}
       {aiDraft && !text && !err ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, alignItems: 'center' }} keyboardShouldPersistTaps="handled">
           <Icon name="sparkles" size={17} color={c.accent} />

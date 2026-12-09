@@ -2,6 +2,7 @@
 // Kimlik (API.md §2): açılış anahtarı (engine.token) bir kez POST /api/login ile oturum çerezine çevrilir.
 // Değiştirici isteklerde Origin başlığı motorun kendi kökeni olmalı; RN fetch bunu kendiliğinden eklemez, biz ekleriz.
 // Tarayıcıda (yalnız dev-web) Origin ve Cookie yasak başlıktır: tarayıcı kendisi koyar, set-cookie okunamaz, sorun değil.
+import { lang } from './i18n';
 
 export type Addr = { name: string; email: string };
 export type Category = 'important' | 'other' | 'newsletter' | 'notification' | 'invoice';
@@ -110,12 +111,13 @@ export class KumruClient {
   }
   snooze(threadIds: number[], until: number | null) { return this.request<{ ok: true; undo_token: string }>('POST', '/api/snooze', { thread_ids: threadIds, until }); }
   // Yalnız öneri: dönen metin kutuya yazılır, hiçbir şey gönderilmez (API.md §13).
-  aiDraft(messageId: number, intent: 'accept' | 'decline' | 'later') { return this.request<{ text: string }>('POST', '/api/ai/draft', { message_id: messageId, intent }); }
+  // AI çıktısı arayüz dilinde (posta İngilizce olsa bile): her istekte language gönderilir.
+  aiDraft(messageId: number, intent: 'accept' | 'decline' | 'later') { return this.request<{ text: string }>('POST', '/api/ai/draft', { message_id: messageId, intent, language: lang() }); }
   // AI uçları (API.md §13). Hepsi yalnız okur/öneri döner; çıktı düz metin basılır, hiçbir şey kendiliğinden uygulanmaz.
-  aiToday() { return this.request<AiToday>('POST', '/api/ai/today', { tz: new Date().getTimezoneOffset() }); }
-  aiSummary(threadId: number) { return this.request<AiSummary>('POST', '/api/ai/summary', { thread_id: threadId }); }
+  aiToday() { return this.request<AiToday>('POST', '/api/ai/today', { tz: new Date().getTimezoneOffset(), language: lang() }); }
+  aiSummary(threadId: number) { return this.request<AiSummary>('POST', '/api/ai/summary', { thread_id: threadId, language: lang() }); }
   aiTranslate(messageId: number) { return this.request<{ text: string; language: string; truncated: boolean }>('POST', '/api/ai/translate', { message_id: messageId }); }
-  aiAsk(question: string) { return this.request<AiAnswer>('POST', '/api/ai/ask', { question }); }
+  aiAsk(question: string) { return this.request<AiAnswer>('POST', '/api/ai/ask', { question, language: lang() }); }
   aiRewrite(text: string, mode: 'fix' | 'shorten' | 'formal' | 'friendly') { return this.request<{ text: string }>('POST', '/api/ai/rewrite', { text, mode }); }
   undo(token: string) { return this.request('POST', '/api/undo', { token }); }
   allowImages(email: string) { return this.request('POST', '/api/senders/images', { email, show_images: true }); }

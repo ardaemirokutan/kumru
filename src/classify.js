@@ -4,6 +4,18 @@ export const CATEGORIES = ['important', 'other', 'newsletter', 'notification', '
 const INVOICE = /\b(fatura|faturanız|invoice|receipt|makbuz|dekont|ekstre|statement|e-arşiv|ödeme alındı|payment received)\b/i;
 const NOREPLY = /^(no-?reply|do-?not-?reply|noreply|notifications?|alerts?|bildirim|info|mailer-daemon|postmaster|security|account)[@+.-]/i;
 const CODE = /\b(doğrulama kodu|verification code|security code|giriş kodu|one-time|tek kullanımlık|OTP)\b/i;
+// "Yanıt bekliyor" yalnız kişiden gelene: rol/kurum adresleri (satış, destek, bilgi, sipariş...) kişi sayılmaz.
+const ROLE = /^(satis|satış|sales|marketing|pazarlama|kampanya|campaign|promo|promotions?|offers?|firsat|fırsat|news|newsletter|bulten|bülten|haber|duyuru|anket|survey|hello|merhaba|team|ekip|destek|support|help|yardim|yardım|musteri|müşteri|customer|guvenlik|güvenlik|billing|siparis|sipariş|orders?|shop|store|magaza|mağaza|bilgi|iletisim|iletişim|contact|kargo|shipping|careers|kariyer)[@+.-]/i;
+const INVITE = /^(davet|invitation|updated invitation|güncellenmiş davet)\s*:/i;
+// Gerçek soru ya da istek (bağlantılardaki "?" sayılmaz, alıntı kısmı atılır).
+const ASKS = /\?|lütfen|could you|can you|would you|let me know|haber ver|dönüş yap/i;
+
+/** Yanıt beklenebilecek posta mı: kişiden (otomatik/rol adresi değil), kullanıcıya doğrudan Kime'de, takvim daveti değil. */
+export function replyCandidate(m, myEmails) {
+  const from = (m.from_email || '').toLowerCase();
+  return !NOREPLY.test(from) && !ROLE.test(from) && !myEmails?.has(from) && (m.to || []).some((a) => myEmails?.has((a.email || '').toLowerCase()))
+    && !INVITE.test(m.subject || '') && !(m.attachments || []).some((a) => /\.ics$/i.test(a.filename || ''));
+}
 
 /** m: {from_email, subject, text, headers(Map-like get), to:[{email}], attachments:[{filename}]}, ctx: {myEmails:Set, isContact(email)} */
 export function classify(m, ctx = {}) {
@@ -23,7 +35,8 @@ export function classify(m, ctx = {}) {
     const toMe = (m.to || []).some((a) => ctx.myEmails?.has((a.email || '').toLowerCase()));
     category = ctx.isContact?.(from) || toMe ? 'important' : 'other';
   }
-  const needs_reply = category === 'important' && !ctx.myEmails?.has(from) && /\?/.test(body.split(/\n>|\nOn .* wrote:|\n.* yazdı:/)[0]) ? 1 : 0;
+  const asks = ASKS.test(body.split(/\n>|\nOn .* wrote:|\n.* yazdı:/)[0].replace(/https?:\/\/\S+/g, ''));
+  const needs_reply = category === 'important' && asks && replyCandidate(m, ctx.myEmails) ? 1 : 0;
   return { category, needs_reply };
 }
 

@@ -7,7 +7,7 @@ import { makeProvider, listModels, DEFAULT_MODEL, OPENROUTER } from './providers
 import { mask, maskReversible } from '../mask.js';
 import { htmlToText } from '../html.js';
 import { questionToFts } from '../search.js';
-import { CATEGORIES, validateRule } from '../classify.js';
+import { CATEGORIES, validateRule, replyCandidate } from '../classify.js';
 import { myEmails } from '../store.js';
 import { rulePreview } from '../routes.js';
 import { tx } from '../db.js';
@@ -95,7 +95,14 @@ function begin(app, feature) {
   const m = !provider.local && s.ai_mask ? mask : (x) => x;
   // rev: geri açılabilir maskeleme (çıktısı kullanıcıya metin olarak dönen dönüştürme/çeviri için).
   const rev = (x) => (!provider.local && s.ai_mask ? maskReversible(x) : { text: x, restore: (y) => y });
-  return { provider, m, rev, lang: s.language === 'en' ? 'English' : s.language === 'tr' ? 'Turkish' : null };
+  return { provider, m, rev };
+}
+
+/** Çıktı dili: istekteki language (arayüz dili), yoksa ayardaki tr/en. Posta başka dilde olsa bile bu dilde yazılır. */
+function writeIn(app, code, fallback) {
+  const s = app.settings.get().language;
+  const c = code == null || code === '' ? (s === 'tr' || s === 'en' ? s : null) : language(code, null);
+  return c ? `Write in ${LANGS[c]}, the user's interface language, even when the e-mails are written in another language.` : `Write in ${fallback}.`;
 }
 
 const aiText = (m) => (m.html ? htmlToText(m.html) : m.text).slice(0, MAX_MSG); // HTML'de gizlenmiş metin modele gitmez
@@ -115,10 +122,11 @@ function threadMessages(app, threadId, uptoId = null) {
 }
 const render = (msgs, m) => msgs.map((x, i) => `[${i + 1}] From: ${m(`${x.from_name} <${x.from_email}>`)}${x.from_me ? ' (the user)' : ''}\nDate: ${new Date(x.date).toISOString().slice(0, 16)}\nSubject: ${m(x.subject)}\n\n${m(x.text)}`).join('\n\n---\n\n');
 
-export async function summarize(app, { thread_id }) {
-  const { provider, m, lang } = begin(app, 'summary');
+export async function summarize(app, { thread_id, language: lng }) {
+  const { provider, m } = begin(app, 'summary');
+  const write = writeIn(app, lng, 'the main language of the conversation');
   const { msgs, truncated } = threadMessages(app, thread_id);
-  const system = `${SYSTEM}\nTask: summarize the e-mail conversation for the user in at most 3 short points (one sentence each). In "asked_of_you" state in one sentence what the user is being asked to do or answer, or an empty string if nothing is asked. Write in ${lang || 'the main language of the conversation'}. Do not include URLs.`;
+  const system = `${SYSTEM}\nTask: summarize the e-mail conversation for the user in at most 3 short points (one sentence each). In "asked_of_you" state in one sentence what the user is being asked to do or answer, or an empty string if nothing is asked. ${write} Do not include URLs.`;
   const user = `Conversation (${msgs.length} messages):\n${dataBlock(render(msgs, m))}${jsonHint(S.summary)}`;
   const out = parseJson(await provider.complete({ task: 'summary', system, user, schema: S.summary, input: { messages: msgs } }), S.summary);
   const points = out.points.map((p) => noUrls(plain(p, 400))).filter(Boolean).slice(0, 3);
@@ -127,8 +135,9 @@ export async function summarize(app, { thread_id }) {
 }
 
 const INTENTS = { accept: 'Accept / agree to what is proposed.', decline: 'Politely decline.', later: 'Say that you received the message and will get back later.' };
-export async function draftReply(app, { message_id, instruction, intent }) {
-  const { provider, m, lang } = begin(app, 'draft');
+export async function draftReply(app, { message_id, instruction, intent, language: lng }) {
+  const { provider, m } = begin(app, 'draft');
+  const write = writeIn(app, lng, 'the language of the last message');
   const row = app.db.prepare('SELECT id, thread_id, account_id FROM messages WHERE id = ?').get(Number(message_id));
   if (!row) throw new HttpError(404, 'not_found', 'posta yok');
   if (intent != null && !INTENTS[intent]) throw new HttpError(400, 'bad_request', `intent şunlardan biri olmalı: ${Object.keys(INTENTS).join(', ')}`);
@@ -136,7 +145,7 @@ export async function draftReply(app, { message_id, instruction, intent }) {
   if (!wish && !intent) throw new HttpError(400, 'bad_request', 'instruction ya da intent gerekli');
   const acc = app.db.prepare('SELECT name FROM accounts WHERE id = ?').get(row.account_id);
   const { msgs, truncated } = threadMessages(app, row.thread_id, row.id);
-  const system = `${SYSTEM}\nTask: write the body of a reply e-mail from the user (${acc.name}) to the last message of the conversation. Follow the user's intent given outside the data block. Write in ${wish ? "the language of the user's intent" : lang || 'the language of the last message'}. Output only the reply body: no subject line, no quoted original, no signature block, no commentary.`;
+  const system = `${SYSTEM}\nTask: write the body of a reply e-mail from the user (${acc.name}) to the last message of the conversation. Follow the user's intent given outside the data block. ${wish ? "Write in the language of the user's intent." : write} Output only the reply body: no subject line, no quoted original, no signature block, no commentary.`;
   const user = `User's intent: ${[intent && INTENTS[intent], wish].filter(Boolean).join(' ')}\n\nConversation so far:\n${dataBlock(render(msgs, m))}`;
   const text = plain(await provider.complete({ task: 'draft', system, user, input: { messages: msgs, instruction: wish, intent } }), 20000);
   if (!text) throw new HttpError(502, 'ai_bad_output', 'Model boş taslak döndürdü');
@@ -151,7 +160,11 @@ export async function classifyMessages(app, { message_ids, limit = 30, since = 0
     ? db.prepare(`SELECT * FROM messages WHERE id IN (${message_ids.map(() => '?').join(',')}) AND category_source IN ('rule','ai')`).all(...message_ids.map(Number))
     : db.prepare(`SELECT m.* FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'inbox' AND m.category_source = 'rule' AND m.date >= ? ORDER BY m.date DESC LIMIT ?`).all(since, Math.min(Number(limit) || 30, 200));
   let changed = 0;
-  const system = `${SYSTEM}\nTask: classify each e-mail into exactly one category: important (a person writing to the user, or something that needs the user's attention), newsletter (bulk/marketing/digests), notification (automated alerts, codes, status updates), invoice (bills, receipts, payment documents), other. Set needs_reply to true only when a person is waiting for the user's answer.`;
+  const mine = myEmails(db);
+  // Model "yanıt bekliyor"u yalnız motorun aday saydığı postaya (kişiden, doğrudan Kime'de, abonelik/davet değil) koyabilir.
+  const canWait = (r) => !r.list_unsubscribe && replyCandidate({ from_email: r.from_email, subject: r.subject, to: JSON.parse(r.to_json || '[]'),
+    attachments: db.prepare('SELECT filename FROM attachments WHERE message_id = ?').all(r.id) }, mine);
+  const system = `${SYSTEM}\nTask: classify each e-mail into exactly one category: important (a person writing to the user, or something that needs the user's attention), newsletter (bulk/marketing/digests), notification (automated alerts, codes, status updates), invoice (bills, receipts, payment documents), other. Set needs_reply to true only when a person wrote directly to the user and asked a question or made a request; never for newsletters, marketing, notifications, codes, orders or calendar invitations.`;
   for (let i = 0; i < rows.length; i += 15) {
     const batch = rows.slice(i, i + 15);
     const items = batch.map((r, j) => ({ n: j + 1, rule_category: r.category, rule_needs_reply: r.needs_reply, text: `[${j + 1}] From: ${m(`${r.from_name} <${r.from_email}>`)}\nSubject: ${m(r.subject)}\n${m(aiText(r).replace(/\s+/g, ' ').slice(0, 300))}` }));
@@ -161,8 +174,9 @@ export async function classifyMessages(app, { message_ids, limit = 30, since = 0
       for (const it of out.items) {
         const r = batch[it.n - 1];
         if (!r) continue; // modelin uydurduğu sıra numarası yok sayılır
-        if (r.category !== it.category || !!r.needs_reply !== it.needs_reply) changed++;
-        db.prepare("UPDATE messages SET category = ?, needs_reply = ?, category_source = 'ai' WHERE id = ? AND category_source IN ('rule','ai')").run(it.category, it.needs_reply ? 1 : 0, r.id);
+        const nr = it.needs_reply && it.category === 'important' && canWait(r);
+        if (r.category !== it.category || !!r.needs_reply !== nr) changed++;
+        db.prepare("UPDATE messages SET category = ?, needs_reply = ?, category_source = 'ai' WHERE id = ? AND category_source IN ('rule','ai')").run(it.category, nr ? 1 : 0, r.id);
       }
     });
   }
@@ -170,8 +184,9 @@ export async function classifyMessages(app, { message_ids, limit = 30, since = 0
   return { classified: rows.length, changed };
 }
 
-export async function ask(app, { question }) {
-  const { provider, m, lang } = begin(app, 'ask');
+export async function ask(app, { question, language: lng }) {
+  const { provider, m } = begin(app, 'ask');
+  const write = writeIn(app, lng, "the language of the user's question");
   const q = String(question || '').trim().slice(0, 500);
   if (!q) throw new HttpError(400, 'bad_request', 'question gerekli');
   const fts = questionToFts(q);
@@ -179,7 +194,7 @@ export async function ask(app, { question }) {
     WHERE messages_fts MATCH ? AND COALESCE(f.role,'') NOT IN ('trash','spam') AND COALESCE(m.screen,'') <> 'blocked' ORDER BY bm25(messages_fts) LIMIT 8`).all(fts) : [];
   if (!rows.length) return { answer: null, sources: [], no_results: true };
   const candidates = rows.map((r, i) => ({ n: i + 1, id: r.id, thread_id: r.thread_id, subject: r.subject, from_name: r.from_name, from_email: r.from_email, date: r.date, text: aiText(r).slice(0, 2500) }));
-  const system = `${SYSTEM}\nTask: answer the user's question using only the numbered e-mails in the data block. If they do not contain the answer, say so. In "sources" list the numbers of the e-mails you used. Answer briefly in ${lang || "the language of the user's question"}.`;
+  const system = `${SYSTEM}\nTask: answer the user's question using only the numbered e-mails in the data block. If they do not contain the answer, say so. In "sources" list the numbers of the e-mails you used. Answer briefly. ${write}`;
   const user = `Question: ${q}\n\nCandidate e-mails:\n${dataBlock(render(candidates, m))}${jsonHint(S.ask)}`;
   const out = parseJson(await provider.complete({ task: 'ask', system, user, schema: S.ask, input: { question: q, candidates } }), S.ask);
   const used = [...new Set(out.sources)].map((n) => candidates[n - 1]).filter(Boolean);
@@ -206,8 +221,9 @@ export async function ruleFromText(app, { text }) {
 }
 
 /** "Bugün" özeti: bugünkü önemli postalar + yanıt bekleyenler; her madde kaynak konuşmaya bağlanır. Hiçbir şeyi değiştirmez. */
-export async function today(app, { tz } = {}) {
-  const { provider, m, lang } = begin(app, 'today');
+export async function today(app, { tz, language: lng } = {}) {
+  const { provider, m } = begin(app, 'today');
+  const write = writeIn(app, lng, 'the main language of the e-mails');
   const off = tz == null || tz === '' ? 0 : Number(tz);
   if (!(Number.isInteger(off) && Math.abs(off) <= 900)) throw new HttpError(400, 'bad_request', 'tz dakika cinsinden tam sayı olmalı');
   const now = Date.now(), start = Math.floor((now - off * 60000) / 86400e3) * 86400e3 + off * 60000; // kullanıcının yerel gün başlangıcı
@@ -222,7 +238,7 @@ export async function today(app, { tz } = {}) {
       waiting: !!r.needs_reply && !r.answered, text: aiText(r).slice(0, 1200) });
   }
   if (!candidates.length) return { items: [], empty: true };
-  const system = `${SYSTEM}\nTask: write a short "today" briefing for the user from the numbered e-mails. One item per e-mail that matters: one sentence saying what it is and what (if anything) the user must do or by when. Set "kind" to "waiting" when someone is waiting for the user's reply, "date" when the e-mail contains a deadline or appointment, otherwise "important". Skip e-mails that need no attention. At most 8 items, most urgent first. "n" is the number of the e-mail the item is about. Today is ${new Date(now - off * 60000).toISOString().slice(0, 10)}. Write in ${lang || 'the main language of the e-mails'}. Do not include URLs.`;
+  const system = `${SYSTEM}\nTask: write a short "today" briefing for the user from the numbered e-mails. One item per e-mail that matters: one sentence saying what it is and what (if anything) the user must do or by when. Set "kind" to "waiting" only when a person wrote directly to the user and asked a question or made a request, "date" when the e-mail contains a deadline or appointment, otherwise "important". Skip e-mails that need no attention. At most 8 items, most urgent first. "n" is the number of the e-mail the item is about. Today is ${new Date(now - off * 60000).toISOString().slice(0, 10)}. ${write} Do not include URLs.`;
   const user = `E-mails:\n${dataBlock(render(candidates, m))}${jsonHint(S.today)}`;
   const out = parseJson(await provider.complete({ task: 'today', system, user, schema: S.today, input: { candidates } }), S.today);
   const used = new Set(), items = [];
@@ -230,7 +246,9 @@ export async function today(app, { tz } = {}) {
     const c = candidates[it.n - 1], text = noUrls(plain(it.text, 400)).replace(/\s+/g, ' ');
     if (!c || used.has(c.n) || !text) continue; // modelin uydurduğu numara ya da yinelenen madde atılır
     used.add(c.n);
-    items.push({ text, kind: it.kind || (c.waiting ? 'waiting' : 'important'), thread_id: c.thread_id, message_id: c.id, subject: c.subject, from: { name: c.from_name, email: c.from_email }, date: c.date });
+    // "Yanıt bekliyor" yalnız motorun kuralı onaylarsa; model bülten/bildirim için diyemez.
+    const kind = it.kind === 'waiting' && !c.waiting ? 'important' : it.kind || (c.waiting ? 'waiting' : 'important');
+    items.push({ text, kind, thread_id: c.thread_id, message_id: c.id, subject: c.subject, from: { name: c.from_name, email: c.from_email }, date: c.date });
   }
   return { items: items.slice(0, 8), empty: false };
 }

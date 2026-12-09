@@ -39,7 +39,7 @@ function Today({ onOpenThread }: { onOpenThread?: (id: number) => void }) {
   const [run, setRun] = useState(0);
   useEffect(() => {
     let live = true; setR(null);
-    api.post('/api/ai/today', { tz: new Date().getTimezoneOffset() }).then((d) => live && setR(d), (error) => live && setR({ error }));
+    api.post('/api/ai/today', { tz: new Date().getTimezoneOffset(), language: lang }).then((d) => live && setR(d), (error) => live && setR({ error }));
     return () => { live = false; };
   }, [run]);   // eslint-disable-line react-hooks/exhaustive-deps
   const again = <Btn small label={t('today.refresh')} onPress={() => setRun((x) => x + 1)} />;
@@ -48,11 +48,11 @@ function Today({ onOpenThread }: { onOpenThread?: (id: number) => void }) {
   if (r.empty || !r.items.length) return <View style={{ gap: 10 }}><Note title={t('today.empty.t')}>{t('today.empty.d')}</Note>{again}</View>;
   return (
     <View style={{ gap: 12 }}>
-      <P dim size={14}>{t('today.note')}</P>
       <Section>
+        {/* Sade (2026-12-09, "göz yoruyor"): alt satır yalnız yanıt bekleyende; kimden/konu/tarih maddenin cümlesinde zaten var. */}
         {r.items.map((it: any, i: number) => (
           <Row key={i} label={it.text} chevron={!!onOpenThread} onPress={onOpenThread ? () => onOpenThread(it.thread_id) : undefined}
-            sub={`${t(`today.k.${it.kind}`)}${it.subject ? ` · ${it.subject}` : ''}${it.from ? ` · ${it.from.name || it.from.email}` : ''}${it.date ? ` · ${day(it.date, lang)}` : ''}`} />
+            sub={it.kind === 'waiting' ? t('today.k.waiting') : undefined} />
         ))}
       </Section>
       <Text style={{ color: th.colors.text3, fontSize: 13 }}>{t('ai.note')}</Text>
@@ -69,7 +69,7 @@ function Ask({ onOpenThread }: { onOpenThread?: (id: number) => void }) {
   const go = async () => {
     const question = q.trim(); if (!question) return;
     setBusy(true); setR(null);   // önceki yanıt temizlenir
-    try { setR(await api.post('/api/ai/ask', { question })); } catch (error) { setR({ error }); }
+    try { setR(await api.post('/api/ai/ask', { question, language: lang })); } catch (error) { setR({ error }); }
     setBusy(false);
   };
   return (

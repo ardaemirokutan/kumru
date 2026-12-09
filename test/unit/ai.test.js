@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { makeApp } from './helpers.js';
-import { openrouterExchange, modelList, summarize, draftReply, classifyMessages, ask, ruleFromText, dataBlock, plain, parseJson, validate } from '../../src/ai/index.js';
+import { openrouterExchange, modelList, summarize, draftReply, classifyMessages, ask, today, ruleFromText, dataBlock, plain, parseJson, validate } from '../../src/ai/index.js';
 import { makeProvider } from '../../src/ai/providers.js';
 
 // Sahte sağlayıcı: isteği kaydeder, verilen yanıtı döndürür.
@@ -105,6 +105,37 @@ test('sınıflandırma: yalnız yerel etiket değişir, uydurma sıra numarası 
   const bad = await setup('{"items":[{"n":1,"category":"trash","needs_reply":false}]}');
   await bad.add({});
   await assert.rejects(classifyMessages(bad.app, {}), { code: 'ai_bad_output' });
+});
+
+// Arda (2026-12-09): "Gereksiz postalarda da 'Yanıt bekliyor' diyor." Model rol/otomatik adrese, CC'ye ya da Önemli dışına yanıt bekliyor diyemez.
+test('sınıflandırma: AI yanıt bekliyor etiketini yalnız kişiden doğrudan gelen Önemli postaya koyabilir', async () => {
+  const { app, add, msg } = await setup('{"items":[{"n":1,"category":"important","needs_reply":true},{"n":2,"category":"important","needs_reply":true},{"n":3,"category":"newsletter","needs_reply":true},{"n":4,"category":"important","needs_reply":true}]}');
+  const shop = await add({ from: 'Sepetim <kampanya@sepetim.example.com>', subject: 'Fırsat', date: new Date(Date.now() - 1000) });
+  const cc = await add({ to: 'can@example.net', cc: 'ben@example.com', subject: 'Plan', date: new Date(Date.now() - 2000) });
+  const news = await add({ subject: 'Haftalık', date: new Date(Date.now() - 3000) });
+  const person = await add({ subject: 'Akşam', text: 'Akşam uygun musun?', date: new Date(Date.now() - 4000) });
+  await classifyMessages(app, {});
+  assert.deepEqual([shop, cc, news, person].map((id) => msg(id).needs_reply), [0, 0, 0, 1]);
+});
+
+test('Bugün: model "waiting" dese de yalnız gerçekten yanıt bekleyen madde öyle görünür', async () => {
+  const { app, add } = await setup('{"items":[{"n":1,"text":"Kampanya başladı.","kind":"waiting"}]}');
+  app.settings.patch({ ai_features: { today: true } });
+  await add({ subject: 'Duyuru', text: 'Yeni dönem başladı.' });
+  const out = await today(app, {});
+  assert.equal(out.items[0].kind, 'important');
+});
+
+// Arda (2026-12-09): "Özetler bazen İngilizce." Çıktı dili arayüz dili; posta İngilizce olsa bile.
+test('çıktı dili: istekteki arayüz dili talimatta açık kural olarak yer alır', async () => {
+  const { app, add, msg, provider } = await setup('{"points":["x"],"asked_of_you":""}');
+  const tid = msg(await add({ from: 'Alex <alex@example.org>', subject: 'Contract', text: 'Could you sign the contract by Friday?' })).thread_id;
+  await summarize(app, { thread_id: tid, language: 'tr' });
+  assert.match(provider.requests[0].system, /Write in Turkish, the user's interface language, even when the e-mails are written in another language\./);
+  app.settings.patch({ language: 'tr' });
+  await summarize(app, { thread_id: tid });   // istekte yoksa ayardaki dil
+  assert.match(provider.requests[1].system, /Write in Turkish/);
+  await assert.rejects(summarize(app, { thread_id: tid, language: 'xx' }), { code: 'bad_request' });
 });
 
 test('gelen kutuna sor: FTS adayları, yalnız geçerli kaynaklar; aday yoksa model çağrılmaz', async () => {

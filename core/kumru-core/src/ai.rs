@@ -4,7 +4,7 @@
 // E-posta metni modele rastgele kimlikli, içeriden kapatılamayan veri bloğunda gider; yapılandırılmış çıktı şemayla doğrulanır.
 // Veritabanı kilidi ağ çağrısı boyunca tutulmaz: okuma, istek, yazma ayrı adımlardır.
 use crate::app::App;
-use crate::classify::{validate_rule, CATEGORIES};
+use crate::classify::{reply_candidate, validate_rule, CATEGORIES};
 use crate::db::*;
 use crate::html::html_to_text;
 use crate::mask::{mask, mask_reversible};
@@ -408,8 +408,6 @@ struct Ctx {
     p: Provider,
     /// Bulut modele gitmeden önce maskeleme; yerel modelde (Ollama) gerekmez.
     masked: bool,
-    /// Yanıt dili ("English"/"Turkish") ya da None (içeriğin dili).
-    lang: Option<&'static str>,
     ui: String,
 }
 impl Ctx {
@@ -431,8 +429,16 @@ fn begin(app: &App, db: &Connection, feature: &str) -> Res<Ctx> {
     // Demo ağ kullanmaz: ayarda hangi sağlayıcı seçilirse seçilsin sahte sağlayıcı yanıtlar.
     let p = if app.demo { Provider::Mock } else { make_provider(app, db, &Obj::new())? };
     let ui = gs(&st, "language").to_string();
-    let lang = match ui.as_str() { "en" => Some("English"), "tr" => Some("Turkish"), _ => None };
-    Ok(Ctx { masked: !p.local() && gb(&st, "ai_mask"), p, lang, ui })
+    Ok(Ctx { masked: !p.local() && gb(&st, "ai_mask"), p, ui })
+}
+/// Çıktı dili: istekteki language (arayüz dili), yoksa ayardaki tr/en. Posta başka dilde olsa bile bu dilde yazılır.
+fn write_in(cx: &Ctx, body: &Obj, fallback: &str) -> Res<String> {
+    let code = g(body, "language");
+    let c = if code.is_null() || code.as_str() == Some("") { Some(cx.ui.as_str()).filter(|u| *u == "tr" || *u == "en").map(String::from) } else { Some(language(code, None)?) };
+    Ok(match c {
+        Some(c) => format!("Write in {}, the user's interface language, even when the e-mails are written in another language.", lang_name(&c)),
+        None => format!("Write in {fallback}."),
+    })
 }
 fn ai_text(m: &Obj) -> String {
     let h = gs(m, "html");
@@ -471,14 +477,15 @@ fn thread_messages(db: &Connection, thread_id: i64, upto: Option<i64>) -> Res<(V
 }
 
 pub async fn summarize(app: &Arc<App>, body: &Obj) -> Res<J> {
-    let (cx, msgs, truncated) = {
+    let (cx, msgs, truncated, write) = {
         let db = app.db();
         let cx = begin(app, &db, "summary")?;
+        let write = write_in(&cx, body, "the main language of the conversation")?;
         let (m, t) = thread_messages(&db, safe_int(g(body, "thread_id")).unwrap_or(-1), None)?;
-        (cx, m, t)
+        (cx, m, t, write)
     };
     let sc = schema("summary");
-    let system = format!("{SYSTEM}\nTask: summarize the e-mail conversation for the user in at most 3 short points (one sentence each). In \"asked_of_you\" state in one sentence what the user is being asked to do or answer, or an empty string if nothing is asked. Write in {}. Do not include URLs.", cx.lang.unwrap_or("the main language of the conversation"));
+    let system = format!("{SYSTEM}\nTask: summarize the e-mail conversation for the user in at most 3 short points (one sentence each). In \"asked_of_you\" state in one sentence what the user is being asked to do or answer, or an empty string if nothing is asked. {write} Do not include URLs.");
     let user = format!("Conversation ({} messages):\n{}{}", msgs.len(), data_block(&render(&msgs, &cx)), json_hint(&sc));
     let out = parse_json(&cx.complete(app, "summary", &system, &user, Some(&sc), json!({ "messages": msgs })).await?, &sc)?;
     let points: Vec<String> = list(&out, "points").iter().map(|p| no_urls(&plain(p.as_str().unwrap_or(""), 400))).filter(|p| !p.is_empty()).take(3).collect();
@@ -491,9 +498,10 @@ pub async fn summarize(app: &Arc<App>, body: &Obj) -> Res<J> {
 
 pub async fn draft_reply(app: &Arc<App>, body: &Obj) -> Res<J> {
     let intent = g(body, "intent");
-    let (cx, msgs, truncated, wish, name) = {
+    let (cx, msgs, truncated, wish, name, write) = {
         let db = app.db();
         let cx = begin(app, &db, "draft")?;
+        let write = write_in(&cx, body, "the language of the last message")?;
         let r = row(&db, "SELECT id, thread_id, account_id FROM messages WHERE id = ?", [safe_int(g(body, "message_id"))])?.ok_or_else(|| err(404, "not_found", "posta yok"))?;
         if !intent.is_null() && !INTENTS.iter().any(|(k, _)| intent.as_str() == Some(k)) {
             return Err(bad(format!("intent şunlardan biri olmalı: {}", INTENTS.map(|(k, _)| k).join(", "))));
@@ -504,10 +512,10 @@ pub async fn draft_reply(app: &Arc<App>, body: &Obj) -> Res<J> {
         }
         let name = row(&db, "SELECT name FROM accounts WHERE id = ?", [gi(&r, "account_id")])?.map(|a| gs(&a, "name").to_string()).unwrap_or_default();
         let (m, t) = thread_messages(&db, gi(&r, "thread_id"), Some(gi(&r, "id")))?;
-        (cx, m, t, wish, name)
+        (cx, m, t, wish, name, write)
     };
-    let lang = if wish.is_empty() { cx.lang.unwrap_or("the language of the last message") } else { "the language of the user's intent" };
-    let system = format!("{SYSTEM}\nTask: write the body of a reply e-mail from the user ({name}) to the last message of the conversation. Follow the user's intent given outside the data block. Write in {lang}. Output only the reply body: no subject line, no quoted original, no signature block, no commentary.");
+    let write = if wish.is_empty() { write } else { "Write in the language of the user's intent.".to_string() };
+    let system = format!("{SYSTEM}\nTask: write the body of a reply e-mail from the user ({name}) to the last message of the conversation. Follow the user's intent given outside the data block. {write} Output only the reply body: no subject line, no quoted original, no signature block, no commentary.");
     let said: Vec<&str> = [INTENTS.iter().find(|(k, _)| intent.as_str() == Some(k)).map(|(_, t)| *t).unwrap_or(""), wish.as_str()].into_iter().filter(|x| !x.is_empty()).collect();
     let user = format!("User's intent: {}\n\nConversation so far:\n{}", said.join(" "), data_block(&render(&msgs, &cx)));
     let text = plain(&cx.complete(app, "draft", &system, &user, None, json!({ "messages": msgs, "instruction": wish, "intent": intent })).await?, 20000);
@@ -533,7 +541,7 @@ pub async fn classify_messages(app: &Arc<App>, body: &J) -> Res<J> {
         (cx, all)
     };
     let sc = schema("classify");
-    let system = format!("{SYSTEM}\nTask: classify each e-mail into exactly one category: important (a person writing to the user, or something that needs the user's attention), newsletter (bulk/marketing/digests), notification (automated alerts, codes, status updates), invoice (bills, receipts, payment documents), other. Set needs_reply to true only when a person is waiting for the user's answer.");
+    let system = format!("{SYSTEM}\nTask: classify each e-mail into exactly one category: important (a person writing to the user, or something that needs the user's attention), newsletter (bulk/marketing/digests), notification (automated alerts, codes, status updates), invoice (bills, receipts, payment documents), other. Set needs_reply to true only when a person wrote directly to the user and asked a question or made a request; never for newsletters, marketing, notifications, codes, orders or calendar invitations.");
     let mut changed = 0;
     for batch in all.chunks(15) {
         let items: Vec<J> = batch.iter().enumerate().map(|(j, r)| {
@@ -544,11 +552,18 @@ pub async fn classify_messages(app: &Arc<App>, body: &J) -> Res<J> {
         let user = format!("E-mails:\n{}{}", data_block(&items.iter().map(|x| s(x, "text")).collect::<Vec<_>>().join("\n\n")), json_hint(&sc));
         let out = parse_json(&cx.complete(app, "classify", &system, &user, Some(&sc), json!({ "items": items })).await?, &sc)?;
         let db = app.db();
+        let mine = crate::store::my_emails(&db)?;
+        // Model "yanıt bekliyor"u yalnız motorun aday saydığı postaya (kişiden, doğrudan Kime'de, abonelik/davet değil) koyabilir.
+        let can_wait = |r: &Obj| -> Res<bool> {
+            let to: Vec<String> = serde_json::from_str::<J>(gs(r, "to_json")).ok().and_then(|v| v.as_array().map(|a| a.iter().map(|x| s(x, "email").to_string()).collect())).unwrap_or_default();
+            let names: Vec<String> = rows(&db, "SELECT filename FROM attachments WHERE message_id = ?", [gi(r, "id")])?.iter().map(|a| gs(a, "filename").to_string()).collect();
+            Ok(gs(r, "list_unsubscribe").is_empty() && reply_candidate(gs(r, "from_email"), gs(r, "subject"), &to, &names, &|e| mine.contains(e)))
+        };
         tx(&db, || {
             for it in list(&out, "items") {
                 // Modelin uydurduğu sıra numarası yok sayılır (kategori şemayla doğrulandı).
                 let (Some(r), Some(cat)) = (it["n"].as_i64().and_then(|n| batch.get((n - 1) as usize)), CATEGORIES.iter().find(|c| Some(**c) == it["category"].as_str())) else { continue };
-                let nr = truthy(&it["needs_reply"]);
+                let nr = truthy(&it["needs_reply"]) && *cat == "important" && can_wait(r)?;
                 if gs(r, "category") != *cat || gb(r, "needs_reply") != nr {
                     changed += 1;
                 }
@@ -564,9 +579,10 @@ pub async fn classify_messages(app: &Arc<App>, body: &J) -> Res<J> {
 }
 
 pub async fn ask(app: &Arc<App>, body: &Obj) -> Res<J> {
-    let (cx, q, found) = {
+    let (cx, q, found, write) = {
         let db = app.db();
         let cx = begin(app, &db, "ask")?;
+        let write = write_in(&cx, body, "the language of the user's question")?;
         let q = cut(crate::html::js_trim(&js_str(g(body, "question"))), 500).to_string();
         if q.is_empty() {
             return Err(bad("question gerekli"));
@@ -576,7 +592,7 @@ pub async fn ask(app: &Arc<App>, body: &Obj) -> Res<J> {
     WHERE messages_fts MATCH ? AND COALESCE(f.role,'') NOT IN ('trash','spam') AND COALESCE(m.screen,'') <> 'blocked' ORDER BY bm25(messages_fts) LIMIT 8", [fts])?,
             None => vec![],
         };
-        (cx, q, found)
+        (cx, q, found, write)
     };
     if found.is_empty() {
         return Ok(json!({ "answer": null, "sources": [], "no_results": true }));
@@ -584,7 +600,7 @@ pub async fn ask(app: &Arc<App>, body: &Obj) -> Res<J> {
     let cands: Vec<J> = found.iter().enumerate().map(|(i, r)| json!({ "n": i + 1, "id": r["id"], "thread_id": r["thread_id"], "subject": r["subject"],
         "from_name": r["from_name"], "from_email": r["from_email"], "date": r["date"], "text": cut(&ai_text(r), 2500) })).collect();
     let sc = schema("ask");
-    let system = format!("{SYSTEM}\nTask: answer the user's question using only the numbered e-mails in the data block. If they do not contain the answer, say so. In \"sources\" list the numbers of the e-mails you used. Answer briefly in {}.", cx.lang.unwrap_or("the language of the user's question"));
+    let system = format!("{SYSTEM}\nTask: answer the user's question using only the numbered e-mails in the data block. If they do not contain the answer, say so. In \"sources\" list the numbers of the e-mails you used. Answer briefly. {write}");
     let user = format!("Question: {q}\n\nCandidate e-mails:\n{}{}", data_block(&render(&cands, &cx)), json_hint(&sc));
     let out = parse_json(&cx.complete(app, "ask", &system, &user, Some(&sc), json!({ "question": q, "candidates": cands })).await?, &sc)?;
     let mut used = HashSet::new();
@@ -627,9 +643,10 @@ pub async fn rule_from_text(app: &Arc<App>, body: &Obj) -> Res<J> {
 pub async fn today(app: &Arc<App>, body: &Obj) -> Res<J> {
     let tz = g(body, "tz");
     let now = now_ms();
-    let (cx, cands, off) = {
+    let (cx, cands, off, write) = {
         let db = app.db();
         let cx = begin(app, &db, "today")?;
+        let write = write_in(&cx, body, "the main language of the e-mails")?;
         let off = if tz.is_null() || tz.as_str() == Some("") { Some(0) } else { safe_int(tz) }.filter(|o| o.abs() <= 900).ok_or_else(|| bad("tz dakika cinsinden tam sayı olmalı"))?;
         let start = (now - off * 60000).div_euclid(86_400_000) * 86_400_000 + off * 60000; // kullanıcının yerel gün başlangıcı
         let found = rows(&db, "SELECT m.* FROM messages m JOIN folders f ON f.id = m.folder_id JOIN threads t ON t.id = m.thread_id
@@ -643,14 +660,14 @@ pub async fn today(app: &Arc<App>, body: &Obj) -> Res<J> {
             cands.push(json!({ "n": cands.len() + 1, "id": r["id"], "thread_id": r["thread_id"], "subject": r["subject"], "from_name": r["from_name"], "from_email": r["from_email"],
                 "date": r["date"], "waiting": gb(r, "needs_reply") && !gb(r, "answered"), "text": cut(&ai_text(r), 1200) }));
         }
-        (cx, cands, off)
+        (cx, cands, off, write)
     };
     if cands.is_empty() {
         return Ok(json!({ "items": [], "empty": true }));
     }
     let sc = schema("today");
-    let system = format!("{SYSTEM}\nTask: write a short \"today\" briefing for the user from the numbered e-mails. One item per e-mail that matters: one sentence saying what it is and what (if anything) the user must do or by when. Set \"kind\" to \"waiting\" when someone is waiting for the user's reply, \"date\" when the e-mail contains a deadline or appointment, otherwise \"important\". Skip e-mails that need no attention. At most 8 items, most urgent first. \"n\" is the number of the e-mail the item is about. Today is {}. Write in {}. Do not include URLs.",
-        cut(&iso(now - off * 60000), 10), cx.lang.unwrap_or("the main language of the e-mails"));
+    let system = format!("{SYSTEM}\nTask: write a short \"today\" briefing for the user from the numbered e-mails. One item per e-mail that matters: one sentence saying what it is and what (if anything) the user must do or by when. Set \"kind\" to \"waiting\" only when a person wrote directly to the user and asked a question or made a request, \"date\" when the e-mail contains a deadline or appointment, otherwise \"important\". Skip e-mails that need no attention. At most 8 items, most urgent first. \"n\" is the number of the e-mail the item is about. Today is {}. {write} Do not include URLs.",
+        cut(&iso(now - off * 60000), 10));
     let user = format!("E-mails:\n{}{}", data_block(&render(&cands, &cx)), json_hint(&sc));
     let out = parse_json(&cx.complete(app, "today", &system, &user, Some(&sc), json!({ "candidates": cands })).await?, &sc)?;
     let (mut used, mut items) = (HashSet::new(), Vec::new());
@@ -658,7 +675,12 @@ pub async fn today(app: &Arc<App>, body: &Obj) -> Res<J> {
         let text = re!(r"\s+").replace_all(&no_urls(&plain(s(it, "text"), 400)), " ").into_owned();
         // Modelin uydurduğu numara ya da yinelenen madde atılır.
         let Some(c) = it["n"].as_f64().map(|n| n as i64).and_then(|n| cands.get((n - 1) as usize)).filter(|c| !text.is_empty() && used.insert(c["n"].as_i64())) else { continue };
-        let kind = Some(s(it, "kind")).filter(|k| !k.is_empty()).unwrap_or(if truthy(&c["waiting"]) { "waiting" } else { "important" });
+        // "Yanıt bekliyor" yalnız motorun kuralı onaylarsa; model bülten/bildirim için diyemez.
+        let kind = match Some(s(it, "kind")).filter(|k| !k.is_empty()) {
+            Some("waiting") if !truthy(&c["waiting"]) => "important",
+            Some(k) => k,
+            None => if truthy(&c["waiting"]) { "waiting" } else { "important" },
+        };
         items.push(json!({ "text": text, "kind": kind, "thread_id": c["thread_id"], "message_id": c["id"], "subject": c["subject"], "from": from_j(c), "date": c["date"] }));
     }
     items.truncate(8);

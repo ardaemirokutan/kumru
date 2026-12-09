@@ -16,6 +16,17 @@ pub struct ClassifyIn<'a> {
     pub attachment_names: &'a [String],
 }
 
+/// Yanıt beklenebilecek posta mı: kişiden (otomatik/rol adresi değil), kullanıcıya doğrudan Kime'de, takvim daveti değil.
+pub fn reply_candidate(from_email: &str, subject: &str, to: &[String], attachment_names: &[String], is_mine: &dyn Fn(&str) -> bool) -> bool {
+    let from = from_email.to_lowercase();
+    let noreply = re!(r"(?i)^(no-?reply|do-?not-?reply|noreply|notifications?|alerts?|bildirim|info|mailer-daemon|postmaster|security|account)[@+.-]");
+    // Rol/kurum adresleri (satış, destek, bilgi, sipariş...) kişi sayılmaz.
+    let role = re!(r"(?i)^(satis|satış|sales|marketing|pazarlama|kampanya|campaign|promo|promotions?|offers?|firsat|fırsat|news|newsletter|bulten|bülten|haber|duyuru|anket|survey|hello|merhaba|team|ekip|destek|support|help|yardim|yardım|musteri|müşteri|customer|guvenlik|güvenlik|billing|siparis|sipariş|orders?|shop|store|magaza|mağaza|bilgi|iletisim|iletişim|contact|kargo|shipping|careers|kariyer)[@+.-]");
+    !noreply.is_match(&from) && !role.is_match(&from) && !is_mine(&from) && to.iter().any(|a| is_mine(&a.to_lowercase()))
+        && !re!(r"(?i)^(davet|invitation|updated invitation|güncellenmiş davet)\s*:").is_match(subject)
+        && !attachment_names.iter().any(|n| re!(r"(?i)\.ics$").is_match(n))
+}
+
 /// -> (kategori, yanıt bekliyor mu)
 pub fn classify(m: &ClassifyIn, is_mine: &dyn Fn(&str) -> bool, is_contact: &dyn Fn(&str) -> bool) -> (&'static str, bool) {
     let h = |k: &str| m.headers.get(k).map(|s| s.as_str()).unwrap_or("");
@@ -38,8 +49,11 @@ pub fn classify(m: &ClassifyIn, is_mine: &dyn Fn(&str) -> bool, is_contact: &dyn
     } else {
         "other"
     };
+    // Gerçek soru ya da istek (bağlantılardaki "?" sayılmaz, alıntı kısmı atılır).
     let first = re!(r"\n>|\nOn .* wrote:|\n.* yazdı:").split(body).next().unwrap_or("");
-    (category, category == "important" && !is_mine(&from) && first.contains('?'))
+    let first = re!(r"https?://\S+").replace_all(first, "");
+    let asks = re!(r"(?i)\?|lütfen|could you|can you|would you|let me know|haber ver|dönüş yap").is_match(&first);
+    (category, category == "important" && asks && reply_candidate(m.from_email, m.subject, m.to, m.attachment_names, is_mine))
 }
 
 pub struct RuleView<'a> {

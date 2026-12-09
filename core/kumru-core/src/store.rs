@@ -150,7 +150,7 @@ pub fn ingest(app: &App, db: &Connection, m: &NewMessage) -> Res<i64> {
     let to_all: Vec<String> = m.to.iter().chain(m.cc.iter()).map(|a| a.email.clone()).collect();
     let to_only: Vec<String> = m.to.iter().map(|a| a.email.clone()).collect();
     let names: Vec<String> = m.attachments.iter().map(|a| a.filename.clone()).collect();
-    let (mut category, needs_reply) = classify(
+    let (mut category, mut needs_reply) = classify(
         &ClassifyIn { from_email: &m.from.email, subject: &m.subject, text: &text, headers: &m.headers, to: &to_only, attachment_names: &names },
         &|e| mine.contains(e),
         &|e| exists(db, "SELECT 1 FROM contacts WHERE email = ? AND (sent_to = 1 OR screen = 'accepted')", [e]).unwrap_or(false),
@@ -160,6 +160,7 @@ pub fn ingest(app: &App, db: &Connection, m: &NewMessage) -> Res<i64> {
     if let Some(cat) = user_rules(db)?.iter().find(|r| gb(r, "category") && rule_matches(r, &view)).and_then(|r| crate::classify::CATEGORIES.iter().find(|c| **c == gs(r, "category"))) {
         category = cat;
         source = "user_rule";
+        needs_reply &= category == "important";
     }
     tx(db, || {
         if let Some(uid) = m.uid {

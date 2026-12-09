@@ -127,12 +127,18 @@ export function AiPanel({ children, onPress, label }: { children: React.ReactNod
 let setupHidden = false;   // "AI'yı aç" kartı kapatılınca bu oturumda yeniden çıkmaz
 const dayKey = () => { const d = new Date(); return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`; };
 
-/** Gelen Kutusu üstündeki "Bugün" kartı: AI açıksa kendiliğinden (saatte en çok bir kez) üretilir; dokununca Bugün ekranı. */
+// GEÇİCİ (Arda seçene dek; 2026-12-09 "Bugün göz yoruyor, daha sade olsun"): üç sade görünüm. Seçimden sonra tek olana inilir.
+// A: tek satırlık ince özet şeridi. B: başlığın altında en acil maddenin küçük gri satırı. C: gelen kutusunda hiçbir şey yok (yalnız sekme).
+export type BugunStil = 'A' | 'B' | 'C';
+export let bugunStil: BugunStil = 'A';
+export const setBugunStil = (s: BugunStil) => { bugunStil = s; };
+
+/** Gelen Kutusu üstündeki "Bugün" satırı: AI açıksa kendiliğinden (saatte en çok bir kez) üretilir; dokununca Bugün ekranı. */
 export function TodayCard({ client, ai, onOpen, refresh }: { client: KumruClient; ai: AiState; onOpen: () => void; refresh: number }) {
   const { c } = useTheme();
   const [hide, setHide] = useState(setupHidden);
-  const on = ai.on === true && !!ai.f.today;
-  const key = on ? `today:${dayKey()}` : null;
+  const on = ai.on === true && !!ai.f.today && bugunStil !== 'C';   // C: istek de yok
+  const key = on ? `today:${lang()}:${dayKey()}` : null;
   const r = useAi<AiToday>(key, HOUR, () => client.aiToday(), client);
   useEffect(() => { if (refresh && key) r.retry(); }, [refresh]);   // eslint-disable-line react-hooks/exhaustive-deps
   if (ai.on === false) {
@@ -140,26 +146,29 @@ export function TodayCard({ client, ai, onOpen, refresh }: { client: KumruClient
     return <AiPanel><AiSetup text={t('ai.setup.d')} setup={ai.setup} onDismiss={() => { setupHidden = true; setHide(true); }} /></AiPanel>;
   }
   if (!on) return null;
+  if (r.error) return <View style={{ marginHorizontal: 16, marginBottom: 12 }}><AiError error={r.error} retry={r.retry} setup={ai.setup} /></View>;
   const items = r.data?.items || [];
-  const n = (k: string) => items.filter((x) => x.kind === k).length;
+  const w = items.filter((x) => x.kind === 'waiting').length, i = items.length - w;
+  const line = r.loading ? t('today.line.loading')
+    : bugunStil === 'B' ? items[0]?.text || t('today.line.none')
+    : w && i ? t('today.line.both', { i, w }) : w ? t('today.line.w', { w }) : i ? t('today.line.i', { i }) : t('today.line.none');
+  const press = r.data ? onOpen : undefined;
+  if (bugunStil === 'B') return (
+    <Pressable accessibilityRole="button" accessibilityLabel={`${t('box.today')}: ${line}`} onPress={press} hitSlop={10}
+      style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 24, paddingHorizontal: 16, marginTop: -4, marginBottom: 12, opacity: pressed ? 0.6 : 1 })}>
+      <Icon name="sparkles" size={13} color={c.text3} />
+      <Text numberOfLines={1} style={{ flex: 1, fontSize: 13, color: c.text3 }}>{line}</Text>
+    </Pressable>
+  );
   return (
-    <AiPanel onPress={r.data ? onOpen : undefined} label={t('box.today')}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        <AiMark size={17} />
-        <Text accessibilityRole="header" style={{ flex: 1, fontSize: 17, fontWeight: '700', color: c.text }}>{t('box.today')}</Text>
-        {r.data ? <Icon name="right" size={16} color={c.text3} /> : null}
-      </View>
-      {r.loading ? <Skeleton lines={3} />
-        : r.error ? <AiError error={r.error} retry={r.retry} setup={ai.setup} />
-        : r.data && (r.data.empty || !items.length) ? <Text style={{ fontSize: 15, color: c.text2 }}>{t('today.empty.d')}</Text>
-        : r.data ? (
-          <>
-            <Text style={{ fontSize: 15, fontWeight: '600', color: c.text2 }}>{t('today.card.counts', { i: n('important') + n('date'), w: n('waiting') })}</Text>
-            {items.slice(0, 2).map((it, i) => <Text key={i} numberOfLines={2} style={{ fontSize: 15, lineHeight: 20, color: c.text }}>{it.text}</Text>)}
-            {items.length > 2 ? <Text style={{ fontSize: 14, color: c.text3 }}>{t('today.card.more', { n: items.length - 2 })}</Text> : null}
-          </>
-        ) : null}
-    </AiPanel>
+    <Pressable accessibilityRole="button" accessibilityLabel={`${t('box.today')}: ${line}`} onPress={press}
+      style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, marginHorizontal: 16, marginBottom: 8, opacity: pressed ? 0.6 : 1 })}>
+      <Icon name="sparkles" size={15} color={c.accent} />
+      <Text numberOfLines={1} style={{ flex: 1, fontSize: 15, color: c.text2 }}>
+        <Text style={{ color: c.text }}>{t('box.today')}</Text>{'  '}{line}
+      </Text>
+      {r.data ? <Icon name="right" size={14} color={c.text3} /> : null}
+    </Pressable>
   );
 }
 
@@ -189,7 +198,7 @@ export function ThreadAi({ client, th, messages, ai, state, onMenu }: { client: 
   const { want, tr, setTr, acts } = state;
   const [open, setOpen] = useState(true);
   const sumOn = ai.on === true && !!ai.f.summary, trOn = ai.on === true && !!ai.f.translate && !!last;
-  const sum = useAi<AiSummary>(sumOn && want ? `sum:${th.id}:${last?.id}` : null, 24 * HOUR, () => client.aiSummary(th.id), client);
+  const sum = useAi<AiSummary>(sumOn && want ? `sum:${lang()}:${th.id}:${last?.id}` : null, 24 * HOUR, () => client.aiSummary(th.id), client);
   const trR = useAi<{ text: string; truncated: boolean }>(trOn && tr ? `tr:${lang()}:${last.id}` : null, 24 * HOUR, () => client.aiTranslate(last.id), client);
   if (ai.on === false) return <View style={{ marginHorizontal: -16 }}><AiPanel><AiSetup text={t('ai.setup.thread')} setup={ai.setup} /></AiPanel></View>;
   if (!sumOn && !trOn && !acts.length) return null;
@@ -260,7 +269,7 @@ export function AskBox({ client, q, ai, onOpenThread }: { client: KumruClient; q
   const { c } = useTheme();
   const [asked, setAsked] = useState<string | null>(null);
   const on = ai.on === true && !!ai.f.ask;
-  const r = useAi<AiAnswer>(on && asked ? `ask:${asked}` : null, HOUR, () => client.aiAsk(asked!), client);
+  const r = useAi<AiAnswer>(on && asked ? `ask:${lang()}:${asked}` : null, HOUR, () => client.aiAsk(asked!), client);
   if (ai.on === false) return <AiPanel><AiSetup text={t('ai.setup.ask')} setup={ai.setup} /></AiPanel>;
   if (!on) return null;
   const question = q.trim();

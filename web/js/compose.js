@@ -2,7 +2,7 @@
 import { h, clear, $, debounce } from './dom.js';
 import { icon } from './icons.js';
 import { get, post, put, del, api, qs } from './api.js';
-import { t, errText } from './i18n.js';
+import { t, errText, lang } from './i18n.js';
 import { S, cmd, aiOn, account, fmtSize, fmtShort } from './store.js';
 import { toastErr, iconBtn, confirm, menu, dialog, sheetDrag } from './ui.js';
 
@@ -249,7 +249,7 @@ async function runAI(req) {
   const c = C, f = c.f;
   f.aiState.textContent = t('ai.drafting'); f.aiRow.classList.add('busy');
   try {
-    const r = await post('/api/ai/draft', { message_id: c.d.reply_to_message_id, ...req });
+    const r = await post('/api/ai/draft', { message_id: c.d.reply_to_message_id, ...req, language: lang() });
     if (C !== c) return;
     f.text.value = `${r.text.trim()}\n\n${f.text.value.replace(/^\s+/, '')}`;
     f.text.setSelectionRange(0, 0); f.text.scrollTop = 0; f.text.focus();

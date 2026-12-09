@@ -2,7 +2,7 @@
 import { h, add, clear, $ } from './dom.js';
 import { icon } from './icons.js';
 import { post, patch } from './api.js';
-import { t, errText } from './i18n.js';
+import { t, errText, lang } from './i18n.js';
 import { S, cmd, CATS, aiOn, fmtShort, nameOf } from './store.js';
 import { toast, toastErr, dialog, field } from './ui.js';
 
@@ -10,7 +10,7 @@ import { toast, toastErr, dialog, field } from './ui.js';
 cmd.summarize = async () => {
   const st = S.thread; if (!st?.data || !aiOn('summary') || st.summary?.loading) return;
   st.summary = { loading: true }; cmd.renderSummary();
-  try { st.summary = { data: await post('/api/ai/summary', { thread_id: st.id }) }; } catch (e) { st.summary = { error: e }; }
+  try { st.summary = { data: await post('/api/ai/summary', { thread_id: st.id, language: lang() }) }; } catch (e) { st.summary = { error: e }; }
   if (S.thread === st) cmd.renderSummary();
 };
 cmd.renderSummary = () => {
@@ -46,7 +46,7 @@ cmd.openAsk = () => {
     e.preventDefault(); const question = q.value.trim(); if (!question) return;
     clear(out, h('i', { class: 'sk l2' }), h('i', { class: 'sk l3' }));
     try {
-      const r = await post('/api/ai/ask', { question });
+      const r = await post('/api/ai/ask', { question, language: lang() });
       if (r.no_results) { clear(out, h('p', {}, t('ask.none'))); return; }
       clear(out, h('p', { class: 'ask-a' }, r.answer),
         r.sources.length ? h('h3', {}, t('ask.sources')) : null,

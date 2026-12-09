@@ -3,7 +3,7 @@
 import { h, clear } from './dom.js';
 import { icon } from './icons.js';
 import { get, post, patch, put, del, qs } from './api.js';
-import { t, errText } from './i18n.js';
+import { t, errText, lang } from './i18n.js';
 import { S, cmd, fmtShort, fmtSize, nameOf } from './store.js';
 import { toast, toastErr, iconBtn, dialog, confirm, field } from './ui.js';
 
@@ -19,7 +19,7 @@ cmd.tools.today = {
   async load({ silent, live }) {
     if (silent && today) return;   // canlı olaylarda modeli yeniden çağırma; kullanıcı "Yenile" der
     // Yanıt geç gelip kullanıcı başka kutuya geçtiyse hiçbir şeye (S.cursor dahil) dokunulmaz.
-    try { const d = await post('/api/ai/today', { tz: new Date().getTimezoneOffset() }); if (!live()) return; today = d; }
+    try { const d = await post('/api/ai/today', { tz: new Date().getTimezoneOffset(), language: lang() }); if (!live()) return; today = d; }
     catch (e) { if (!live()) return; today = { error: e }; }
     S.cursor = null;
   },

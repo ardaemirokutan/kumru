@@ -317,7 +317,7 @@ Yanıt:
 ```
 - Sıra: en yeni üstte (`sort_date`; ertelemeden dönenler dönüş anına göre başa gelir ve `woke: true` taşır).
 - `next_cursor` `null` ise son sayfadır. Sonsuz kaydırmada aynı parametreler + `cursor` ile çağırın.
-- `needs_reply`: "yanıt bekliyor" işareti: son gelen posta bir kişiden ve soru içeriyor, yanıtlanmamış ve konuşmada son postayı kullanıcı yazmamış. `count`: konuşmadaki posta sayısı. `folder_roles`: konuşmanın postalarının bulunduğu klasör rolleri.
+- `needs_reply`: "yanıt bekliyor" işareti: son gelen posta Önemli; bir kişiden (otomatik/no-reply/bülten başlıklı ya da rol adresi, ör. `satis@`, `destek@`, `bilgi@`, `siparis@` değil); kullanıcı **Kime**'de (yalnız Bilgi'de değil); takvim daveti değil (`Davet:`/`Invitation:` konusu ya da `.ics` eki); alıntı dışı metinde gerçek soru/istek var (bağlantılardaki `?` sayılmaz; "lütfen", "could you" gibi istekler sayılır); yanıtlanmamış ve konuşmada son postayı kullanıcı yazmamış. AI sınıflandırması bu işareti yalnız bu koşulları sağlayan postaya koyabilir; Bugün özetinde `kind: "waiting"` de yalnız böyle postada çıkar. `count`: konuşmadaki posta sayısı. `folder_roles`: konuşmanın postalarının bulunduğu klasör rolleri.
 - v0.2 alanları: `otp` → `null` ya da `{"code": "482913", "message_id": 58, "date": 1796660890000}`: konuşmadaki en yeni doğrulama kodu (yerelde, AI'sız algılanır). Satırda "Kodu kopyala" düğmesi gösterin (`navigator.clipboard.writeText(code)`); eski kodu (ör. `date` 1 saatten eski) göstermemek arayüzün kararıdır. `muted`: konuşma sessize alınmış (§17.3). `reminded`: "yanıt gelmedi" hatırlatması doldu; konuşma gelen kutusunda en başta durur ("Yanıt gelmedi" rozeti; kapatmak için §17.6).
 - `box=inbox` ertelenmiş, onay bekleyen (screener) ve reddedilmiş göndericilerin postalarını **içermez**. `box=all` çöp ve spam dışındaki her şeydir.
 - Yerel taslaklar ayrı uçtadır (`/api/drafts`); `box=drafts` yalnız sunucudaki Taslaklar klasörünü gösterir.
@@ -656,13 +656,15 @@ Arayüz/uygulama `https://openrouter.ai/auth?callback_url=...&code_challenge=...
 Motor `POST https://openrouter.ai/api/v1/auth/keys` (`code`, `code_verifier`, `code_challenge_method: "S256"`) çağırır, dönen `key`'i `ai_api_key` olarak **şifreli** kaydeder ve `ai_provider`'ı `openrouter` yapar (model `ai_model` ile ayrıca seçilir). Yanıt: `{"ok": true, "provider": "openrouter"}`; **anahtar dönmez** (`ai_has_key` true olur). Hatalar: `400 bad_request` (alan eksik), `502 ai_auth` (kod/doğrulayıcı yanlış ya da süresi dolmuş: kod 10 dk geçerli), `502 ai_unreachable`. Demo'da `{"ok": true, "demo": true}` ve hiçbir şey kaydedilmez.
 
 ### `POST /api/ai/summary` - konuşma özeti (kullanıcı isteyince)
-İstek: `{"thread_id": 6}`
+İstek: `{"thread_id": 6, "language": "tr"}`
 ```json
 {"points": ["Can, Şubat'ta 3 gece Kapadokya gezisi öneriyor.", "Kahvaltı dahil otel ve balon turu seçildi.", "Kapora cumaya kadar gönderilmeli."],
  "asked_of_you": "Kişi başı 1.000 TL kaporayı cumaya kadar göndermen isteniyor.",
  "truncated": false}
 ```
 `points`: 1-3 kısa madde. `asked_of_you`: "senden istenen" ya da `null`. `truncated: true` ise konuşma çok uzundu ve yalnız son postalar özetlendi (arayüz bunu belirtmeli).
+
+**Çıktı dili** (summary, draft, ask, today): istekteki isteğe bağlı `"language"` (arayüz dili; §13 rewrite ile aynı dil kodları, geçersizse `400`), yoksa `language` ayarı `tr`/`en`. Model talimatı bu dili açıkça ister: posta İngilizce olsa bile Türkçe arayüzde Türkçe yazılır. İkisi de yoksa (ayar `auto`, istekte dil yok) içeriğin dili kullanılır. Arayüzler her istekte kendi dilini gönderir. draft'ta `instruction` verilmişse yanıt talimatın dilindedir.
 
 ### `POST /api/ai/draft` - taslak yanıt
 İstek: `{"message_id": 62, "instruction": "kabul et, saat 10 olsun"}` ya da hazır niyet: `{"message_id": 62, "intent": "accept" | "decline" | "later"}` (ikisi birlikte de olur; en az biri zorunlu).
@@ -674,7 +676,7 @@ Arayüz önce `GET /api/compose/prefill?mode=reply&message_id=62` ile pencereyi 
 Yanıt: `{"classified": 30, "changed": 4}`. Yalnız yerel kategori ve "yanıt bekliyor" işaretini değiştirir (`category_source: "ai"`); kullanıcının elle ya da kuralla verdiği kategoriye dokunmaz. Değişiklik varsa `mail` olayı gelir. `ai_features.classify` açıksa sunucu son 3 günün yeni postaları için bunu kendiliğinden yapar.
 
 ### `POST /api/ai/ask` - gelen kutuna sor
-İstek: `{"question": "Elektrik faturası ne kadar ve ne zaman ödenecek?"}`
+İstek: `{"question": "Elektrik faturası ne kadar ve ne zaman ödenecek?", "language": "tr"}`
 ```json
 {"answer": "Kasım faturanız 842,15 TL, son ödeme tarihi 20 Aralık.", "no_results": false,
  "sources": [{"message_id": 31, "thread_id": 27, "subject": "Kasım ayı faturanız: 842,15 TL", "from": {"name": "Ege Enerji", "email": "efatura@enerji.example.com"}, "date": 1796455690000}]}
@@ -691,7 +693,7 @@ Sunucu önce yerel aramayla en çok 8 aday posta bulur, modele yalnız onları v
 Hiçbir şey kaydedilmez. Arayüz kuralı ve "N postayı etkiler" önizlemesini gösterir; kullanıcı onaylarsa `POST /api/rules` çağrılır.
 
 ### `POST /api/ai/today` - "Bugün" özeti (v0.2, kullanıcı isteyince)
-İstek: `{"tz": -180}` (`new Date().getTimezoneOffset()`; "bugün"ün başlangıcı buna göre hesaplanır, verilmezse UTC).
+İstek: `{"tz": -180, "language": "tr"}` (`new Date().getTimezoneOffset()`; "bugün"ün başlangıcı buna göre hesaplanır, verilmezse UTC).
 ```json
 {"empty": false, "items": [
   {"text": "Selin sunum için yarın öğlene kadar son onayını bekliyor.", "kind": "waiting", "thread_id": 20, "message_id": 61,

@@ -94,7 +94,7 @@ export async function ingest(app, { accountId, folderId, uid = null, raw, flags 
     myEmails: myEmails(db), isContact: (e) => !!db.prepare('SELECT 1 FROM contacts WHERE email = ? AND (sent_to = 1 OR screen = \'accepted\')').get(e),
   });
   const rule = userRules(db).find((r) => r.category && ruleMatches(r, { from_email: from.email, subject: parsed.subject, text, to: [...to, ...cc] }));
-  if (rule) { cls.category = rule.category; cls.source = 'user_rule'; }
+  if (rule) { cls.category = rule.category; cls.source = 'user_rule'; if (cls.category !== 'important') cls.needs_reply = 0; }
 
   return tx(db, () => {
     if (uid != null) {
