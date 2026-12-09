@@ -47,6 +47,8 @@ const TABLE: &[(&str, &str)] = &[
     ("GET", "/api/searches"), ("POST", "/api/searches"), ("PATCH", "/api/searches/:id"), ("DELETE", "/api/searches/:id"),
     ("GET", "/api/ai/status"), ("POST", "/api/ai/test"), ("POST", "/api/ai/summary"), ("POST", "/api/ai/draft"), ("POST", "/api/ai/classify"), ("POST", "/api/ai/ask"),
     ("POST", "/api/ai/today"), ("POST", "/api/ai/rewrite"), ("POST", "/api/ai/translate"), ("POST", "/api/ai/rule"),
+    ("GET", "/api/ai/budget"), ("PATCH", "/api/ai/budget"),
+    ("POST", "/api/push/pair-code"), ("GET", "/api/push/devices"), ("DELETE", "/api/push/devices/:id"),
 ];
 
 /// Kalıp yolla eşleşirse ":ad" parçalarının değerleri.
@@ -142,6 +144,11 @@ pub async fn handle(app: &Arc<App>, rq: &Req<'_>) -> Res<Reply> {
             let (name, raw) = extras::eml_of(app, id()?).await?;
             return Ok(download(&name, raw));
         }
+        ("DELETE", "/api/push/devices/:id") => crate::push::remove(app, p0).await?,
+        ("POST", "/api/push/pair-code") => crate::push::new_code(app, &rq.origin)?,
+        ("GET", "/api/push/devices") => crate::push::list(app)?,
+        ("GET", "/api/ai/budget") => crate::budget::status(app, &app.db())?,
+        ("PATCH", "/api/ai/budget") => crate::budget::set_limit(app, &app.db(), &json()?)?,
         ("POST", "/api/accounts/test") => accounts::test_account(app, &json()?).await?,
         ("POST", "/api/accounts") => json!({ "account": accounts::add_account(app, &json()?).await? }),
         ("PATCH", "/api/accounts/:id") => json!({ "account": accounts::update_account(app, p0, &json()?).await? }),
