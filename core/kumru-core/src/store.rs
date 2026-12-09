@@ -377,7 +377,7 @@ pub fn get_thread(app: &App, db: &Connection, thread_id: i64, remote: bool, orig
         let atts = rows(db, "SELECT id, filename, mime, size, cid, inline, content IS NULL AND part IS NOT NULL AS remote FROM attachments WHERE message_id = ?", [id])?;
         let ics = atts.iter().find(|a| !gb(a, "remote") && (re!(r"(?i)^text/calendar").is_match(gs(a, "mime")) || re!(r"(?i)\.ics$").is_match(gs(a, "filename"))));
         let contact = row(db, "SELECT show_images, screen FROM contacts WHERE email = ?", [gs(m, "from_email")])?.unwrap_or_default();
-        let show = remote || gb(&contact, "show_images");
+        let show = remote || gb(&contact, "show_images") || gb(&crate::settings::get(app, db)?, "images_auto");
         let html_view = match m["html"].as_str().filter(|h| !h.is_empty()) {
             None => J::Null,
             Some(html) => {

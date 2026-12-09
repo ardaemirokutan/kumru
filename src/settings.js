@@ -23,6 +23,7 @@ export const DEFAULTS = {
   avatar_contacts: true,
   avatar_logos: true,
   avatar_logos_notice: false,
+  images_auto: false, // true: uzak görseller her postada görsel vekili üzerinden kendiliğinden yüklenir (varsayılan kapalı)
   ai_features: { summary: true, draft: true, classify: false, ask: true, rules: true, today: true, rewrite: true, translate: true },
 };
 const ENUMS = { language: ['auto', 'tr', 'en'], theme: ['auto', 'light', 'dark'], ai_provider: [null, 'anthropic', 'openai', 'openrouter', 'ollama', 'mock'] };

@@ -578,7 +578,7 @@ Hatalar: `400 no_unsubscribe`, `no_one_click`, `no_mailto`; `502 blocked_address
 ```json
 {"language": "auto", "theme": "auto", "undo_send_seconds": 10,
  "screener": false, "screener_asked": false, "screener_since": 0, "sync_limit": 500,
- "attachment_lazy_bytes": 1048576, "notify": true,
+ "attachment_lazy_bytes": 1048576, "notify": true, "images_auto": false,
  "ai_provider": null, "ai_model": "", "ai_base_url": "", "ai_mask": true,
  "ai_features": {"summary": true, "draft": true, "classify": false, "ask": true, "rules": true, "today": true, "rewrite": true, "translate": true},
  "ai_has_key": false,
@@ -591,6 +591,7 @@ Hatalar: `400 no_unsubscribe`, `no_one_click`, `no_mailto`; `502 blocked_address
 | `undo_send_seconds` | 0-120 |
 | `sync_limit` | 10-5000 (klasör başına ilk eşitlemede indirilen posta) |
 | `attachment_lazy_bytes` (v0.2) | 0-104857600. Bundan büyük ekler istenince indirilir (§7); `0` = bütün ekler hemen indirilir |
+| `images_auto` | Varsayılan `false`. `true` ise uzak görseller her postada, bir kerelik/gönderici izni beklenmeden görsel vekili üzerinden yüklenir (`images_shown: true`); gönderen postayı açtığını görebilir |
 | `notify` (v0.2) | `false` ise sunucu `new_mail` olayı yaymaz (yeni Önemli posta bildirimi kapalı). Tarayıcı bildirim iznini arayüz ayrıca ister |
 | `ai_provider` | `null` (AI kapalı), `anthropic`, `openai` (OpenAI uyumlu uç), `openrouter` (adres sabit `https://openrouter.ai/api/v1`, `ai_base_url` yok sayılır), `ollama`, `mock` (demo) |
 | `ai_model` | Boşsa Anthropic'te `claude-haiku-5-5`; `openai`, `openrouter` ve `ollama` için zorunlu |

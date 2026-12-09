@@ -135,6 +135,16 @@ describe('ayarlar', () => {
     await waitFor(() => expect(changed).toHaveBeenCalled());
   });
 
+  it('görselleri otomatik göster varsayılan kapalı; açılınca images_auto gider, açıklama görünür', async () => {
+    const { api, calls } = mkApi({ ...base, 'PATCH /api/settings': { images_auto: true } });
+    render(<SettingsScreen api={api} theme={lightTheme} t={t} initialPage="look" />);
+    const sw = await screen.findByLabelText(T('set.images_auto'));
+    expect((sw as HTMLInputElement).checked).toBe(false);
+    expect(screen.getByText('Açıkken gönderen postayı açtığını görebilir; görseller Kumru üzerinden yüklenir.')).toBeTruthy();
+    fireEvent.click(sw);
+    await waitFor(() => expect(calls.find((c) => c[0] === 'PATCH')?.[2]).toEqual({ images_auto: true }));
+  });
+
   it('AI anahtarı alanı kayıtlı anahtarı göstermez; yazılan anahtar ai_api_key olarak gider', async () => {
     const { api, calls } = mkApi({ ...base, 'PATCH /api/settings': { ai_has_key: true } });
     render(<SettingsScreen api={api} theme={lightTheme} t={t} initialPage="ai" />);

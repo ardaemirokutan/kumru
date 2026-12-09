@@ -84,6 +84,9 @@ function Settings({ onClose, style = 'sade', onStyleChange, onSettingsChange, in
           <Toggle label={t('set.avatar_contacts')} value={settings.avatar_contacts !== false} onChange={(v) => save({ avatar_contacts: v })} />
           <Toggle label={t('set.avatar_logos')} value={settings.avatar_logos !== false} onChange={(v) => save({ avatar_logos: v })} />
         </Section>
+        <Section hint={t('set.images_auto.h')}>
+          <Toggle label={t('set.images_auto')} value={!!settings.images_auto} onChange={(v) => save({ images_auto: v })} />
+        </Section>
         {/* Şirket logosu gönderenin sitesine istek atar: bir kez söylenir, "Anladım" ile avatar_logos_notice yazılır (API.md). */}
         {settings.avatar_logos !== false && !settings.avatar_logos_notice ? (
           <Section><Note>{t('set.avatar_logos.notice')}</Note><Btn label={t('set.avatar_logos.ok')} onPress={() => save({ avatar_logos_notice: true })} /></Section>

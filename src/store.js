@@ -245,7 +245,7 @@ export function getThread(app, threadId, { remote = false, origin = '' } = {}) {
       const ics = atts.find((a) => !a.remote && (/^text\/calendar/i.test(a.mime) || /\.ics$/i.test(a.filename)));
       const mine = myEmails(db);
       const contact = db.prepare('SELECT show_images, screen FROM contacts WHERE email = ?').get(m.from_email);
-      const showImages = !!(remote || contact?.show_images);
+      const showImages = !!(remote || contact?.show_images || app.settings.get().images_auto);
       let html_view = null;
       if (m.html) {
         html_view = renderHtml(m.html, {
