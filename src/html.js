@@ -53,9 +53,8 @@ export function renderHtml(html, { cid = () => null, proxy = null, imgSrc = '' }
   };
   let out = String(html)
     .replace(/<script\b[\s\S]*?<\/script\s*>/gi, '')
-    .replace(/<(script|iframe|frame|frameset|object|embed|applet|base|link|svg|math)\b[^>]*>/gi, '')
+    .replace(/<(script|iframe|frame|frameset|object|embed|applet|base|link|svg|math|meta)\b(?:"[^"]*"|'[^']*'|[^'">])*>/gi, '')
     .replace(/<\/(iframe|frame|frameset|object|embed|applet|svg|math)\s*>/gi, '')
-    .replace(/<meta\b[^>]*http-equiv[^>]*>/gi, '')
     .replace(/(\s)on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '$1')
     .replace(ATTR_RE, (all, sp, name, val) => {
       const raw = val[0] === '"' || val[0] === "'" ? val.slice(1, -1) : val;
