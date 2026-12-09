@@ -1,0 +1,6 @@
+node_modules/
+npm-debug.log
+*.jsbundle
+.metro-health-check*
+/coverage
+windows/kumru.exe
