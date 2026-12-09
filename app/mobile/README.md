@@ -48,7 +48,27 @@ yeniden derlemesiz gelir. Yalnız yerel kod (motor, yerel modül, yerel bağıml
   `libkumru_engine.so` var, JNI sembolleri tanımlı. Telefonda/öykünücüde açılmadı.
 - EAS iOS simülatör: fc072e55 (Rust kaynağı eksikti) ve 4d94d7e5 (Swift `kumru.h`'yi görmedi) DÜŞTÜ. Düzeltme
   (module.modulemap + `@_implementationOnly import KumruFFI`) Swift derleyicisinde (Linux, Docker) tür denetiminden geçti;
-  EAS'ta yeniden derlenmedi.
+  EAS'ta yeniden derlenmedi. Sonra f1a60149 (x86_64 dilimi yok -> lipo) ve 40878d20 (pod install kancadan önce koştu ->
+  pre-install) düştü; c1f7bebc GEÇTİ (Kumru.debug.dylib'de kumru_start tanımlı).
 - `@kumru/ui` ile Metro paketi iOS + Android için oluşuyor (`npx expo export`), tek React kopyası.
 Android Rust çapraz derlemesi (NDK r27b) ve JNI köprüsü + motor Linux'ta uçtan uca
 (başlat, anahtarla giriş, oturum, hesaplar, yeniden başlat, durdur) sınandı. Gerçek iPhone/Android cihazda çalıştırılmadı.
+
+## Hızlı güncelleme (EAS Update, OTA)
+`expo-updates` kurulu; derlemeler kanal taşır (eas.json: development / preview / production), `runtimeVersion` =
+`version` (app.config.js). JS/arayüz değişikliği (`@kumru/ui` dahil) yeniden derlemesiz telefona gider:
+```
+cd app/mobile && eas update --channel preview --message "<ne değişti>"
+```
+Uygulama bir sonraki açılışta indirir, ondan sonraki açılışta uygular. Yerel kod (motor, yerel modül, yerel bağımlılık:
+reanimated, gesture-handler gibi) değişince `version` artırılır ve yeni derleme alınır; aksi halde OTA uygulanmaz.
+
+**Mağaza sürümünden önce açılmalı:** EAS Update uçtan uca kod imzalaması yalnız EAS Production/Enterprise (ücretli)
+planlarında var ("Expo Update Code Signing is only available to accounts subscribed to the Production or Enterprise
+plans", docs.expo.dev/eas-update/code-signing, 2026-12-09). Şu an güncellemeler imzasız: güven, Expo hesabının
+güvenliğine dayanır (2FA açık olmalı). Mağazaya çıkmadan önce plan + `codesigning:generate` kararı verilmeli.
+
+## Hareket
+`@kumru/ui` hareketi `src/motion.tsx` (düz: masaüstü, dev-web, Jest) / `src/motion.mobile.tsx` (iOS + Android:
+Reanimated + Gesture Handler + expo-haptics) üzerinden alır; Metro `.ios` / `.android` uzantısıyla seçer. Bu dört
+yerel bağımlılık bu yüzden burada kurulu.

@@ -6,6 +6,7 @@ import { P } from './iconPaths';
 import { useTheme } from './theme';
 import { avatarColor, initials } from './format';
 import type { Addr } from './api';
+import { Appear } from './motion';
 
 export function Icon({ name, size = 20, color, filled }: { name: string; size?: number; color?: string; filled?: boolean }) {
   const { c } = useTheme();
@@ -47,7 +48,7 @@ export function Toast({ msg, bottom = 24 }: { msg: ToastMsg | null; bottom?: num
   const { c } = useTheme();
   if (!msg) return null;
   return (
-    <View pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom, alignItems: 'center', zIndex: 60 }}>
+    <Appear key={msg.id} from="fade" pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom, alignItems: 'center', zIndex: 60 }}>
       <View accessibilityLiveRegion="polite" style={{ flexDirection: 'row', alignItems: 'center', gap: 14, maxWidth: 480, marginHorizontal: 16, paddingVertical: 12, paddingHorizontal: 18, borderRadius: 99, backgroundColor: c.invBg }}>
         <Text style={{ color: c.invText, fontSize: 15, flexShrink: 1 }}>{msg.text}</Text>
         {msg.action ? (
@@ -56,7 +57,7 @@ export function Toast({ msg, bottom = 24 }: { msg: ToastMsg | null; bottom?: num
           </Pressable>
         ) : null}
       </View>
-    </View>
+    </Appear>
   );
 }
 

@@ -7,6 +7,7 @@ import { SettingsScreen, WizardScreen, AiToolsScreen, makeTheme, type StyleName 
 import { setLang, lang as curLang, t, errText } from './i18n';
 import { ThemeContext, size, hair, type Colors } from './theme';
 import { Icon, Toast, type ToastMsg } from './ui';
+import { Appear, MotionRoot, Press, Push, haptic, type PushHandle } from './motion';
 import { Sidebar } from './screens/Sidebar';
 import { MailList, title } from './screens/MailList';
 import { ThreadView } from './screens/Thread';
@@ -46,6 +47,10 @@ export function KumruApp({ engine, platform }: KumruAppProps) {
   const [reloadKey, setReloadKey] = useState(0);
   const [toast, setToast] = useState<ToastMsg | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Telefonda konuşma / ayarlar / AI yığına itilir: kapanış önce çıkış hareketini oynatır, sonra durum temizlenir.
+  const pushRef = useRef<PushHandle>(null);
+  const onPopped = useCallback(() => { setOpenId(null); setPanel(null); }, []);
+  const popReader = useCallback(() => { if (pushRef.current) pushRef.current.close(); else onPopped(); }, [onPopped]);
 
   const dark = themePref === 'dark' || (themePref !== 'light' && sys === 'dark');
   const ayarTheme = useMemo(() => makeTheme(dark ? 'dark' : 'light', styleName), [dark, styleName]);
@@ -93,7 +98,7 @@ export function KumruApp({ engine, platform }: KumruAppProps) {
   const act = useCallback(async (action: string, ids: number[]) => {
     try {
       const r = await client.act(action, { thread_ids: ids });
-      if ((action === 'archive' || action === 'trash') && openId != null && ids.includes(openId)) setOpenId(null);
+      if ((action === 'archive' || action === 'trash') && openId != null && ids.includes(openId)) { if (phone) popReader(); else setOpenId(null); }
       setReloadKey((k) => k + 1); refreshMeta().catch(() => {});
       const done = t(`done.${action}`, null, '');
       if (done || ['archive', 'trash', 'spam'].includes(action)) {
@@ -102,11 +107,12 @@ export function KumruApp({ engine, platform }: KumruAppProps) {
             .catch(() => show(t('undo.expired')));
         } });
       }
-    } catch (e) { show(errText(e as Error)); }
-  }, [client, openId, refreshMeta, show]);
+    } catch (e) { show(errText(e as Error)); setReloadKey((k) => k + 1); }   // liste iyimser düşürdüğü satırı geri alsın
+  }, [client, openId, refreshMeta, show, phone, popReader]);
 
   const onSent = useCallback((id: number) => {
     setCompose(null);
+    haptic.success();
     show(t('send.sending'), { label: t('undo'), run: () => {
       client.cancelSend(id).then(() => { show(t('outbox.cancelled')); setReloadKey((k) => k + 1); }).catch((e) => show(errText(e)));
     } }, Math.max(3000, undoSec * 1000));
@@ -119,12 +125,12 @@ export function KumruApp({ engine, platform }: KumruAppProps) {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (compose) { setCompose(null); return true; }
       if (navOpen) { setNavOpen(false); return true; }
-      if (panel) { setPanel(null); return true; }
-      if (openId != null && phone) { setOpenId(null); return true; }
+      if (panel) { if (phone) popReader(); else setPanel(null); return true; }
+      if (openId != null && phone) { popReader(); return true; }
       return false;
     });
     return () => sub.remove();
-  }, [compose, navOpen, panel, openId, phone]);
+  }, [compose, navOpen, panel, openId, phone, popReader]);
 
   const { c } = theme;
   let body: React.ReactNode;
@@ -147,30 +153,37 @@ export function KumruApp({ engine, platform }: KumruAppProps) {
         onOpenDraft={(d) => setCompose({ mode: 'new', draft: d })} onMenu={layout === 'wide' ? undefined : () => setNavOpen(true)}
         act={act} reloadKey={reloadKey} touch={touch} phone={phone} notify={notify} />
     );
-    const close = layout === 'wide' ? undefined : () => setPanel(null);
+    const close = layout === 'wide' ? undefined : phone ? popReader : () => setPanel(null);
     const common = { api, theme: ayarTheme, t: (k: string, v?: Record<string, string | number>) => t(k, v), lang: curLang(), onClose: close };
     const reader = settings ? (
       <SettingsScreen {...common} style={styleName} onStyleChange={setStyleName}
         onSettingsChange={(st: { language?: string; theme?: string; undo_send_seconds?: number }) => { setLang(st.language); setThemePref(st.theme || 'auto'); setUndoSec(st.undo_send_seconds ?? 10); setLangTick((x) => x + 1); }} />
     ) : panel === 'ai' ? <AiToolsScreen key={aiTab} {...common} initialTab={aiTab} onOpenThread={(id) => { setPanel(null); setOpenId(id); }} />
       : openId != null ? (
-        <ThreadView key={openId} client={client} id={openId} phone={phone} accounts={accounts} backLabel={title(route, folderName)} onBack={phone ? () => setOpenId(null) : undefined}
+        <ThreadView key={openId} client={client} id={openId} phone={phone} accounts={accounts} backLabel={title(route, folderName)} onBack={phone ? popReader : undefined}
           act={act} notify={notify} reloadKey={reloadKey}
           onReply={(mode, m: Message) => setCompose({ mode, messageId: m.id })} />
       ) : phone ? null : <Greeting c={c} counts={counts} />;
     const fab = (phone || layout === 'mid') && !compose && !(phone && (openId != null || panel)) ? (
-      <Pressable accessibilityRole="button" accessibilityLabel={t('compose')} onPress={() => setCompose({ mode: 'new' })}
-        style={({ pressed }) => ({ position: 'absolute', right: phone ? 18 : undefined, left: phone ? undefined : Math.max(340, width * 0.38) - 76, bottom: 20, width: 58, height: 58, borderRadius: 29,
-          backgroundColor: c.accentFill, alignItems: 'center', justifyContent: 'center', transform: [{ scale: pressed ? 0.9 : 1 }],
-          shadowColor: c.accentFill, shadowOpacity: 0.45, shadowRadius: 10, shadowOffset: { width: 0, height: 6 }, elevation: 6 })}>
+      <Press accessibilityRole="button" accessibilityLabel={t('compose')} onPress={() => setCompose({ mode: 'new' })}
+        style={{ position: 'absolute', right: phone ? 18 : undefined, left: phone ? undefined : Math.max(340, width * 0.38) - 76, bottom: 20, width: 58, height: 58, borderRadius: 29,
+          backgroundColor: c.accentFill, alignItems: 'center', justifyContent: 'center',
+          shadowColor: c.accentFill, shadowOpacity: 0.45, shadowRadius: 10, shadowOffset: { width: 0, height: 6 }, elevation: 6 }}>
         <Icon name="compose" size={24} color={c.onAccent} />
-      </Pressable>
+      </Press>
     ) : null;
     body = (
       <View style={{ flex: 1, flexDirection: 'row' }}>
         {layout === 'wide' ? <View style={{ width: size.sideW, borderRightWidth: hair, borderRightColor: c.line }}>{sidebar(false)}</View> : null}
         {phone ? (
-          <View style={{ flex: 1 }}>{reader || list}</View>
+          <View style={{ flex: 1 }}>
+            {list}
+            {reader ? (
+              <Push key={settings ? 'settings' : panel === 'ai' ? `ai-${aiTab}` : `t${openId}`} ref={pushRef} onClosed={onPopped} edgeBack={platform === 'ios'} style={{ backgroundColor: c.bg }}>
+                {reader}
+              </Push>
+            ) : null}
+          </View>
         ) : (
           <>
             <View style={{ width: layout === 'wide' ? Math.max(380, width * 0.3) : Math.max(340, width * 0.38), borderRightWidth: hair, borderRightColor: c.line }}>{list}</View>
@@ -179,28 +192,34 @@ export function KumruApp({ engine, platform }: KumruAppProps) {
         )}
         {fab}
         {navOpen && layout !== 'wide' ? (
-          <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 40, flexDirection: 'row' }}>
-            <View style={{ width: Math.min(330, width * 0.86), shadowColor: '#000', shadowOpacity: 0.2, shadowRadius: 20, elevation: 12 }}>{sidebar(true)}</View>
+          <Appear from="fade" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 40 }}>
             <Pressable accessibilityLabel={t('close')} onPress={() => setNavOpen(false)} style={{ flex: 1, backgroundColor: c.scrim }} />
-          </View>
+          </Appear>
+        ) : null}
+        {navOpen && layout !== 'wide' ? (
+          <Appear from="left" style={{ position: 'absolute', top: 0, left: 0, bottom: 0, zIndex: 41, width: Math.min(330, width * 0.86), shadowColor: '#000', shadowOpacity: 0.2, shadowRadius: 20, elevation: 12 }}>
+            {sidebar(true)}
+          </Appear>
         ) : null}
         {compose ? (
-          <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 50, backgroundColor: phone ? c.raised : c.scrim, alignItems: 'center', justifyContent: 'center' }}>
+          <Appear from={phone ? 'bottom' : 'fade'} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 50, backgroundColor: phone ? c.raised : c.scrim, alignItems: 'center', justifyContent: 'center' }}>
             <View style={phone ? { flex: 1, alignSelf: 'stretch' } : { width: Math.min(720, width - 48), height: '86%', borderRadius: 22, overflow: 'hidden' }}>
               <Compose client={client} req={compose} accounts={accounts} onClose={() => { setCompose(null); setReloadKey((k) => k + 1); refreshMeta().catch(() => {}); }}
                 onSent={onSent} notify={notify} />
             </View>
-          </View>
+          </Appear>
         ) : null}
       </View>
     );
   }
   return (
     <ThemeContext.Provider value={theme}>
-      <SafeAreaView style={{ flex: 1, backgroundColor: c.base }}>
-        {body}
-        <Toast msg={toast} bottom={phone && openId != null ? 84 : 24} />
-      </SafeAreaView>
+      <MotionRoot>
+        <SafeAreaView style={{ flex: 1, backgroundColor: c.base }}>
+          {body}
+          <Toast msg={toast} bottom={phone && openId != null ? 84 : 24} />
+        </SafeAreaView>
+      </MotionRoot>
     </ThemeContext.Provider>
   );
 }

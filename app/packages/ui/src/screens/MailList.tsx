@@ -1,11 +1,12 @@
 // Konuşma listesi: büyük başlık, arama, sekmeler, satırlar, çoklu seçim, çek-yenile, sonsuz kaydırma, kaydırarak arşivle/sil.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Animated, FlatList, PanResponder, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
+import { FlatList, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
 import { t } from '../i18n';
 import { useTheme, accDot, hair } from '../theme';
 import { fmtShort, freshOtp, nameOf, people } from '../format';
 import { Avatar, Chip, Empty, Icon, IconButton } from '../ui';
 import { copyText } from '../clipboard';
+import { Dot, List, SwipeRow } from '../motion';
 import type { Account, Counts, Draft, KumruClient, Thread } from '../api';
 import { CATS, type Route } from '../App';
 
@@ -30,6 +31,8 @@ export function MailList({ client, route, go, counts, accounts, openId, onOpen, 
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sel, setSel] = useState<Set<number>>(new Set());
+  // Kaydırarak arşivlenen/silinen satır sunucu yanıtını beklemeden düşer; liste yeniden yüklenince sıfırlanır.
+  const [gone, setGone] = useState<Set<number>>(new Set());
   const [q, setQ] = useState(route.q);
   const mine = new Set(accounts.map((a) => a.email.toLowerCase()));
   const key = JSON.stringify(route);
@@ -51,7 +54,7 @@ export function MailList({ client, route, go, counts, accounts, openId, onOpen, 
       }
       const r = await client.threads({ ...params(), cursor: more ? cursor : undefined });
       if (my !== seq.current) return;
-      setDrafts(null); setThreads((old) => (more ? [...old, ...r.threads] : r.threads)); setCursor(r.next_cursor); setError(null);
+      setDrafts(null); setThreads((old) => (more ? [...old, ...r.threads] : r.threads)); setCursor(r.next_cursor); setError(null); if (!more) setGone(new Set());
     } catch { if (my === seq.current) setError(t('list.error')); } finally { if (my === seq.current) { setLoading(false); setRefreshing(false); } }
   }, [client, params, cursor]);
 
@@ -137,15 +140,15 @@ export function MailList({ client, route, go, counts, accounts, openId, onOpen, 
   return (
     <View style={{ flex: 1, backgroundColor: c.base }}>
       {bulkBar}
-      <FlatList
-        data={threads} keyExtractor={(x) => String(x.id)} ListHeaderComponent={selMode ? undefined : header} ListFooterComponent={footer ?? undefined}
+      <List
+        data={gone.size ? threads.filter((x) => !gone.has(x.id)) : threads} keyExtractor={(x) => String(x.id)} ListHeaderComponent={selMode ? undefined : header} ListFooterComponent={footer ?? undefined}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(false); }} tintColor={c.text3} />}
         onEndReachedThreshold={0.5} onEndReached={() => { if (cursor && !loading) load(true); }}
         renderItem={({ item }) => (
           <Row th={item} route={route} mine={mine} accounts={accounts} phone={phone} open={openId === item.id} picked={sel.has(item.id)} selMode={selMode}
             swipe={touch && !selMode} notify={notify}
             onPress={() => (selMode ? toggle(item.id) : onOpen(item.id))} onLongPress={() => toggle(item.id)}
-            onSwipe={(dir) => act(dir === 'left' ? 'archive' : 'trash', [item.id])} />
+            onSwipe={(dir) => { setGone((g) => new Set(g).add(item.id)); act(dir === 'left' ? 'archive' : 'trash', [item.id]); }} />
         )} />
     </View>
   );
@@ -174,31 +177,10 @@ type RowProps = {
   th: Thread; route: Route; mine: Set<string>; accounts: Account[]; phone: boolean; open: boolean; picked: boolean; selMode: boolean; swipe: boolean;
   onPress: () => void; onLongPress: () => void; onSwipe: (dir: 'left' | 'right') => void; notify: (s: string) => void;
 };
-const SWIPE_AT = 96;   // web ile aynı eşik (px)
 
 export function Row({ th, route, mine, accounts, phone, open, picked, selMode, swipe, onPress, onLongPress, onSwipe, notify }: RowProps) {
   const { c } = useTheme();
   const p = people(th, mine);
-  const x = useRef(new Animated.Value(0)).current;
-  const [dir, setDir] = useState<'left' | 'right' | null>(null);
-  // PanResponder bir kez kurulur; güncel değerleri ref'ten okur.
-  const live = useRef({ swipe, canLeft: false, canRight: false, onSwipe });
-  live.current = { swipe, canLeft: route.box === 'inbox', canRight: route.box !== 'trash', onSwipe };
-  const pan = useRef(PanResponder.create({
-    onMoveShouldSetPanResponder: (_, g) => live.current.swipe && Math.abs(g.dx) > 12 && Math.abs(g.dx) > Math.abs(g.dy) * 1.5,
-    onPanResponderMove: (_, g) => {
-      const { canLeft, canRight } = live.current;
-      const dx = (g.dx < 0 && !canLeft) || (g.dx > 0 && !canRight) ? 0 : g.dx;
-      setDir(dx < 0 ? 'left' : dx > 0 ? 'right' : null); x.setValue(dx);
-    },
-    onPanResponderRelease: (_, g) => {
-      const { canLeft, canRight, onSwipe } = live.current;
-      const go = Math.abs(g.dx) > SWIPE_AT && ((g.dx < 0 && canLeft) || (g.dx > 0 && canRight));
-      if (go) Animated.timing(x, { toValue: g.dx < 0 ? -600 : 600, duration: 180, useNativeDriver: false }).start(() => { onSwipe(g.dx < 0 ? 'left' : 'right'); x.setValue(0); setDir(null); });
-      else Animated.spring(x, { toValue: 0, useNativeDriver: false }).start(() => setDir(null));
-    },
-    onPanResponderTerminate: () => { x.setValue(0); setDir(null); },
-  })).current;
 
   const otp = freshOtp(th);
   const accIdx = accounts.findIndex((a) => a.id === th.account_id);
@@ -211,20 +193,18 @@ export function Row({ th, route, mine, accounts, phone, open, picked, selMode, s
   ].filter(Boolean);
   const label = `${th.unread ? `${t('unread')}. ` : ''}${p.text}. ${th.subject || t('nosubject')}. ${fmtShort(th.date)}`;
   return (
-    <View style={{ overflow: 'hidden' }}>
-      {dir ? (
+    <SwipeRow enabled={swipe} canLeft={route.box === 'inbox'} canRight={route.box !== 'trash'} onCommit={onSwipe} background={(dir) => (
         <View style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 22, gap: 8,
           justifyContent: dir === 'left' ? 'flex-end' : 'flex-start', backgroundColor: dir === 'left' ? c.swArchive : c.dangerFill }}>
           <Icon name={dir === 'left' ? 'archive' : 'trash'} size={22} color="#ffffff" />
           <Text style={{ color: '#ffffff', fontWeight: '600', fontSize: 14 }}>{t(dir === 'left' ? 'act.archive' : 'act.trash')}</Text>
         </View>
-      ) : null}
-      <Animated.View {...pan.panHandlers} style={{ transform: [{ translateX: x }] }}>
+      )}>
         <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: picked }} onPress={onPress} onLongPress={onLongPress} delayLongPress={480}
           style={({ pressed }) => ({ flexDirection: 'row', gap: 8, paddingVertical: 10, paddingLeft: phone ? 4 : 2, paddingRight: phone ? 16 : 12,
             marginHorizontal: phone ? 0 : 8, borderRadius: phone ? 0 : 12, backgroundColor: hl ? c.selBg : picked ? c.accentSoft : pressed ? c.surface2 : c.base })}>
           <View style={{ width: phone ? 16 : 14, alignItems: 'center', paddingTop: 15 }}>
-            {th.unread ? <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: hl ? c.selInk : c.accentFill }} /> : null}
+            {th.unread ? <Dot style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: hl ? c.selInk : c.accentFill }} /> : null}
           </View>
           {selMode ? (
             <View style={{ width: phone ? 42 : 40, height: phone ? 42 : 40, alignItems: 'center', justifyContent: 'center' }}>
@@ -260,7 +240,6 @@ export function Row({ th, route, mine, accounts, phone, open, picked, selMode, s
               </View>
             ) : null}
         {phone || !hl ? <View style={{ height: hair, backgroundColor: c.line, marginLeft: phone ? 78 : 74, marginRight: phone ? 0 : 20 }} /> : null}
-      </Animated.View>
-    </View>
+    </SwipeRow>
   );
 }
