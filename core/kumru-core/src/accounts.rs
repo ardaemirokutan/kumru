@@ -258,6 +258,7 @@ pub async fn delete_account(app: &Arc<App>, id: &str) -> Res<J> {
         exec(&db, "DELETE FROM threads WHERE account_id = ?", [aid])?;
         exec(&db, "DELETE FROM drafts WHERE account_id = ?", [aid])?;
         exec(&db, "DELETE FROM accounts WHERE id = ?", [aid])?;
+        exec(&db, "DELETE FROM settings WHERE key = ?", [crate::oauth::client_key(aid)])?;
         Ok(())
     })?;
     app.emit(&db, "accounts", json!({}));

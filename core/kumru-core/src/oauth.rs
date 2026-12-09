@@ -22,8 +22,27 @@ pub const MS_TOKEN: &str = "https://login.microsoftonline.com/common/oauth2/v2.0
 pub const MS_SCOPE: &str = "https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send offline_access";
 pub const GOOGLE_AUTH: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 pub const GOOGLE_TOKEN: &str = "https://oauth2.googleapis.com/token";
-pub const GOOGLE_SCOPE: &str = "https://mail.google.com/";
+// contacts.*: gönderen profil resimleri (avatar.rs, People API); openid email: mobil akışta adres id_token'dan okunur.
+pub const GOOGLE_SCOPE: &str = "https://mail.google.com/ openid email https://www.googleapis.com/auth/contacts.readonly https://www.googleapis.com/auth/contacts.other.readonly";
 pub const GOOGLE_CALLBACK: &str = "/oauth/google/callback";
+
+/// Google hesabının yetkilendirildiği istemci kimliği (settings tablosu; yenileme aynı istemciyle yapılır). Node: oauth.js CLIENT_KEY.
+pub fn client_key(account_id: i64) -> String {
+    format!("oauth_client:{account_id}")
+}
+
+/// Hazır Google istemcisi (depoda YOK): ortam KUMRU_GOOGLE_CLIENT_ID / KUMRU_GOOGLE_CLIENT_SECRET, yoksa veri klasöründe oauth.json
+/// {"google": {"client_id", "client_secret"}}. Ayarlar'a girilen kimlik her zaman önce gelir. Node: loadGoogleDefault.
+pub fn load_google_default(data_dir: Option<&std::path::Path>, env: impl Fn(&str) -> Option<String>) -> Option<(String, Option<String>)> {
+    let (mut id, mut secret) = (env("KUMRU_GOOGLE_CLIENT_ID").unwrap_or_default(), env("KUMRU_GOOGLE_CLIENT_SECRET").unwrap_or_default());
+    if id.is_empty() {
+        if let Some(g) = data_dir.and_then(|d| std::fs::read(d.join("oauth.json")).ok()).and_then(|b| serde_json::from_slice::<J>(&b).ok()).map(|v| v["google"].clone()) {
+            id = js_str(&g["client_id"]);
+            secret = js_str(&g["client_secret"]);
+        }
+    }
+    re!(r"^[\w.-]{1,200}$").is_match(&id).then(|| (id, Some(secret).filter(|s| !s.is_empty())))
+}
 
 const SKEW_MS: i64 = 5 * 60 * 1000; // erişim anahtarı bitmeden bu kadar önce yenilenir
 const GOOGLE_FLOW_MS: i64 = 10 * 60 * 1000;
@@ -119,10 +138,28 @@ fn client(app: &App, kind: &str) -> Option<(String, Option<String>)> {
     let s = settings::get(app, &db).ok()?;
     let id = gs(&s, if kind == "google" { "oauth_google_client_id" } else { "oauth_microsoft_client_id" }).to_string();
     if id.is_empty() {
-        return None;
+        return if kind == "google" { app.google_default.clone() } else { None };
     }
     let secret = if kind == "google" { settings::google_secret(app, &db).ok().flatten().filter(|s| !s.is_empty()) } else { None };
     Some((id, secret))
+}
+
+/// Belirli bir Google istemci kimliğinin sırrı: yalnız o kimliğe ait bilinen sırsa (iOS istemcisinin sırrı yoktur).
+fn google_secret_for(app: &App, id: &str) -> Option<String> {
+    let db = app.db();
+    let s = settings::get(app, &db).ok()?;
+    if gs(&s, "oauth_google_client_id") == id {
+        return settings::google_secret(app, &db).ok().flatten().filter(|s| !s.is_empty());
+    }
+    app.google_default.as_ref().filter(|d| d.0 == id).and_then(|d| d.1.clone())
+}
+fn stored_client(app: &App, account_id: i64) -> Option<String> {
+    let r = row(&app.db(), "SELECT value FROM settings WHERE key = ?", [client_key(account_id)]).ok().flatten()?;
+    serde_json::from_str::<J>(gs(&r, "value")).ok()?.as_str().map(String::from)
+}
+/// Bağlı Google OAuth hesapları (profil resimleri için People API; avatar.rs).
+pub fn google_accounts(app: &App) -> Vec<i64> {
+    rows(&app.db(), "SELECT id, provider FROM accounts WHERE auth = 'oauth'", []).unwrap_or_default().iter().filter(|a| kind_of(gs(a, "provider")) == Some("google")).map(|a| gi(a, "id")).collect()
 }
 
 /// loopback: istek bu makineden geldi mi (Google yalnız o zaman sunulur).
@@ -182,7 +219,11 @@ async fn refresh(app: &Arc<App>, account_id: i64) -> Res<String> {
     loop {
         let a = row(&app.db(), "SELECT id, provider, secret_enc FROM accounts WHERE id = ? AND auth = 'oauth'", [account_id])?.ok_or_else(|| err(404, "no_account", "hesap yok"))?;
         let kind = kind_of(gs(&a, "provider"));
-        let (Some(kind), Some((client_id, secret))) = (kind, kind.and_then(|k| client(app, k))) else {
+        let stored = kind.filter(|k| *k == "google").and_then(|_| stored_client(app, account_id)).map(|id| {
+            let secret = google_secret_for(app, &id);
+            (id, secret)
+        });
+        let (Some(kind), Some((client_id, secret))) = (kind, stored.or_else(|| kind.and_then(|k| client(app, k)))) else {
             return Err(reauth("Bu hesabın OAuth istemci kimliği ayarlardan silinmiş. Kimliği yeniden girin ya da hesaba yeniden giriş yapın."));
         };
         let rt = decrypt(&app.key, gs(&a, "secret_enc")).map_err(|_| reauth(REAUTH))?;
@@ -299,7 +340,7 @@ async fn finish(app: &Arc<App>, flow_id: &str, tok: &J) -> Res<()> {
     let Some(rt) = tok["refresh_token"].as_str().filter(|s| !s.is_empty()) else {
         return fail("no_refresh_token", "Sağlayıcı kalıcı giriş anahtarı vermedi. İstemci kaydının türünü ve kapsamlarını denetleyin (Google: \"Masaüstü uygulaması\"; Microsoft: offline_access).".into());
     };
-    let Some(t) = app.oauth.flow(flow_id, |f| f.target.clone()) else { return Ok(()) };
+    let Some((t, kind, client_id)) = app.oauth.flow(flow_id, |f| (f.target.clone(), f.kind, f.client_id.clone())) else { return Ok(()) };
     let base: Option<Obj> = match t.account_id {
         Some(id) => row(&app.db(), "SELECT * FROM accounts WHERE id = ?", [id])?,
         None => provider(&t.provider).map(|p| json!({ "imap_host": p["imap"]["host"], "imap_port": p["imap"]["port"], "imap_security": p["imap"]["security"],
@@ -343,6 +384,9 @@ async fn finish(app: &Arc<App>, flow_id: &str, tok: &J) -> Res<()> {
             }
         }
     };
+    if kind == "google" {
+        exec(&app.db(), "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", params![client_key(id), json!(client_id).to_string()])?;
+    }
     app.oauth.lock().dead.remove(&id);
     app.oauth.remember(app, id, tok);
     app.oauth.flow(flow_id, |f| {
@@ -519,7 +563,7 @@ pub async fn google_callback(app: &Arc<App>, query: &[(String, String)]) -> bool
     };
     let Some(Some((id, client_id, verifier, redirect_uri, code))) = found else { return false };
     let r: Res<()> = async {
-        let secret = client(app, "google").filter(|c| c.0 == client_id).and_then(|c| c.1);
+        let secret = google_secret_for(app, &client_id);
         let mut p = vec![("grant_type", "authorization_code"), ("code", code.as_str()), ("code_verifier", verifier.as_str()), ("client_id", client_id.as_str()), ("redirect_uri", redirect_uri.as_str())];
         if let Some(s) = &secret {
             p.push(("client_secret", s));
@@ -549,4 +593,63 @@ pub async fn google_callback(app: &Arc<App>, query: &[(String, String)]) -> bool
         f.state == "done"
     })
     .unwrap_or(false)
+}
+
+/// Mobil akış: uygulama Google'ın yetkilendirme kodunu sistem tarayıcısında PKCE ile kendisi aldı (yönlendirme tersine çevrilmiş
+/// istemci kimliği şeması). Motor kodu sabit anahtar ucunda değiştirir, adresi id_token'dan okur, hesabı sınar ve ekler (ya da
+/// {account_id} ile yeniden yetkilendirir). Yanıt akış görünümüdür (done | error). Node: googleExchange.
+pub async fn google_exchange(app: &Arc<App>, body: &Obj) -> Res<J> {
+    if app.demo {
+        let mut e = err(409, "oauth_unavailable", "Demo kipinde hesap eklenmez.");
+        e.extra = json!({ "reason": "demo" }).as_object().cloned().map(Box::new);
+        return Err(e);
+    }
+    let client_id = js_str(g(body, "client_id"));
+    let prefix = re!(r"^([0-9]{1,30}-[a-z0-9]{1,64})\.apps\.googleusercontent\.com$").captures(&client_id).map(|c| c[1].to_string()).ok_or_else(|| bad("client_id bir Google istemci kimliği olmalı"))?;
+    let redirect = js_str(g(body, "redirect_uri"));
+    if !redirect.starts_with(&format!("com.googleusercontent.apps.{prefix}:/")) || !re!(r"^[\w.-]+:/[\w/-]{0,100}$").is_match(&redirect) {
+        return Err(bad("redirect_uri istemci kimliğinin tersine çevrilmiş şeması olmalı"));
+    }
+    let (code, verifier) = (js_str(g(body, "code")), js_str(g(body, "code_verifier")));
+    if code.is_empty() || code.chars().count() > 2048 || !re!(r"^[A-Za-z0-9._~-]{43,128}$").is_match(&verifier) {
+        return Err(bad("code ve code_verifier (43-128 karakter) gerekli"));
+    }
+    let secret = google_secret_for(app, &client_id);
+    let mut p = vec![("grant_type", "authorization_code"), ("code", code.as_str()), ("code_verifier", verifier.as_str()), ("redirect_uri", redirect.as_str()), ("client_id", client_id.as_str())];
+    if let Some(s) = &secret {
+        p.push(("client_secret", s));
+    }
+    let r = post(app, GOOGLE_TOKEN, &p).await.map_err(|_| err(502, "oauth_failed", "Google giriş sunucusuna ulaşılamadı."))?;
+    if !r.ok || !r.data["access_token"].is_string() {
+        return Err(err(502, "oauth_failed", format!("Google girişi tamamlanamadı ({}).", err_code(&r.data["error"]))));
+    }
+    // id_token doğrudan Google'ın anahtar ucundan TLS ile geldi: imza denetimi gerekmez (OpenID Connect Core 3.1.3.7), aud yine sınanır.
+    use base64::Engine;
+    let claims: J = r.data["id_token"].as_str().and_then(|t| t.split('.').nth(1)).and_then(|p| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(p.trim_end_matches('=')).ok())
+        .and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(J::Null);
+    let email = claims["email"].as_str().unwrap_or("").to_string();
+    if claims["aud"].as_str() != Some(client_id.as_str()) || email.is_empty() || claims["email_verified"] == json!(false) {
+        return Err(err(502, "oauth_failed", "Google e-posta adresini vermedi (\"openid email\" kapsamlarını isteyin)."));
+    }
+    let mut tb = Obj::new();
+    if g(body, "account_id").is_null() {
+        tb.insert("email".into(), json!(email));
+        tb.insert("name".into(), json!(claims["name"].as_str().unwrap_or("")));
+    } else {
+        tb.insert("account_id".into(), g(body, "account_id").clone());
+    }
+    let t = target(app, "google", &tb)?;
+    if t.email.to_lowercase() != email.to_lowercase() {
+        return Err(err(409, "account_mismatch", format!("Google'da {email} ile giriş yapıldı; bu hesap {}.", t.email)));
+    }
+    let f = new_flow(app, blank("google", t, client_id, app.now() + GOOGLE_FLOW_MS))?;
+    if let Err(e) = finish(app, &f.id, &r.data).await {
+        app.log(&format!("oauth akış hatası: {}", e.code));
+        app.oauth.flow(&f.id, |f| {
+            if f.state == "pending" {
+                end(f, "error", Some(("internal", "Giriş tamamlanırken beklenmeyen bir hata oluştu.".into())));
+            }
+        });
+    }
+    flow_view(app, &f.id)
 }

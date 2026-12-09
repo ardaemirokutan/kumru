@@ -18,6 +18,11 @@ export const DEFAULTS = {
   ai_mask: true,
   oauth_microsoft_client_id: '', // OAuth istemci kimlikleri gizli değildir; Google "masaüstü" istemcisinin sırrı ayrı anahtarda şifreli durur
   oauth_google_client_id: '',
+  // Profil resimleri (avatar.js): Google kişileri yalnız Google OAuth hesabında, zaten bağlı olunan Google'a gider; şirket logosu
+  // gönderenin alan adına (BIMI/simge) istek atar, arayüz ilk açılışta bir kez bilgilendirir ve avatar_logos_notice'i true yapar.
+  avatar_contacts: true,
+  avatar_logos: true,
+  avatar_logos_notice: false,
   ai_features: { summary: true, draft: true, classify: false, ask: true, rules: true, today: true, rewrite: true, translate: true },
 };
 const ENUMS = { language: ['auto', 'tr', 'en'], theme: ['auto', 'light', 'dark'], ai_provider: [null, 'anthropic', 'openai', 'ollama', 'mock'] };

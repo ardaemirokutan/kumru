@@ -1,4 +1,4 @@
-# Kumru API sözleşmesi (v0.3)
+# Kumru API sözleşmesi (v0.4)
 
 ## OAuth (v0.3) - arayüz için özet
 
@@ -8,6 +8,8 @@ Sihirbazı yazmak için bu bölüm yeterlidir. Geriye dönük uyumu bozan deği�
 - Hesap nesnesinde `auth`: `"password"` | `"oauth"`.
 - `GET /api/providers`: iki yeni ön ayar `outlook` (Outlook.com / Hotmail / Live) ve `microsoft365`; sağlayıcıda `oauth` (`"microsoft"` | `"google"` | yok) ve `oauth_only` (`true` ise şifre formu GÖSTERİLMEZ; `POST /api/accounts` bunlar için `400 oauth_only` döner). `gmail` artık `oauth: "google"` taşır ama şifre formu varsayılan kalır.
 - Ayarlar (§12): `oauth_microsoft_client_id`, `oauth_google_client_id` (düz metin, geri okunur), `oauth_google_client_secret` (yalnız yazılır; `null` siler), salt okunur `oauth_google_has_secret`. Depoda gömülü istemci kimliği yoktur: kullanıcı kendi kaydını açıp buraya girer.
+- Hazır Google istemcisi (v0.4): Ayarlar'da `oauth_google_client_id` boşsa motor kimliği ortamdan (`KUMRU_GOOGLE_CLIENT_ID`, isteğe bağlı `KUMRU_GOOGLE_CLIENT_SECRET`) ya da veri klasöründeki `oauth.json`'dan (`{"google": {"client_id": "...", "client_secret": "..."}}`) okur; değerler depoda yoktur, varsayılan boştur. O zaman `GET /api/oauth/status` içinde `google.available: true` olur ve kullanıcı kimlik girmeden "Google ile giriş" yapar. Hazır kimlik ve sır `GET /api/settings`'te görünmez (`oauth_google_client_id` boş kalır); Ayarlar'a girilen kimlik her zaman önce gelir.
+- Google kapsamı (v0.4): `https://mail.google.com/ openid email https://www.googleapis.com/auth/contacts.readonly https://www.googleapis.com/auth/contacts.other.readonly` (kişiler: profil resimleri, §"Profil resimleri"; `openid email`: mobil akışta adres). Her Google hesabı yetkilendirildiği istemci kimliğiyle yenilenir (sır yalnız o kimliğin bilinen sırrıysa gönderilir).
 
 **1. Önce durumu sorun: `GET /api/oauth/status`**
 ```json
@@ -48,6 +50,14 @@ Ekranda: `user_code` büyük ve kopyalanabilir, `verification_uri` yeni sekmede 
 ```
 `auth_url`'i **yeni sekmede** açın (`window.open(auth_url, '_blank', 'noopener')`; iframe/gömülü pencere olmaz, Google reddeder; masaüstü programında bu çağrı sistem tarayıcısını açar). Kullanıcı onaylayınca Google o sekmeyi Kumru'nun geri çağırma adresine yollar; sekmede "Giriş tamamlandı, bu sekmeyi kapatın" yazar. Sihirbaz bu sırada aynı `GET /api/oauth/flows/:flow_id` ucunu 2 saniyede bir sorar; durumlar yukarıdaki tabloyla aynıdır (`kind: "google"`, `interval` yok). Süre 10 dakikadır.
 
+**3b. Google: mobil uygulamadan tek tuş giriş (v0.4)**
+Mobil uygulama Google'ın iOS istemcisiyle (sırrı yoktur) yetkilendirme kodunu sistem tarayıcısında (ASWebAuthenticationSession) PKCE S256 ile kendisi alır: `https://accounts.google.com/o/oauth2/v2/auth?client_id=<id>&redirect_uri=com.googleusercontent.apps.<id'nin .apps... öncesi>:/oauth2redirect&response_type=code&scope=<yukarıdaki kapsam>&code_challenge=...&code_challenge_method=S256` (`login_hint` isteğe bağlı). Sonra kodu motora verir:
+`POST /api/oauth/google/exchange` gövde `{"code": "...", "code_verifier": "<43-128 karakter>", "redirect_uri": "com.googleusercontent.apps.123-abc:/oauth2redirect", "client_id": "123-abc.apps.googleusercontent.com"}` (yeniden giriş için ayrıca `"account_id": 3`) →
+```json
+{"flow_id": "x1...", "kind": "google", "state": "done", "expires_in": 600, "error": null, "account": {"id": 4, "auth": "oauth", "email": "ad@gmail.com", "...": "..."}, "reauthorized": false}
+```
+Motor kodu Google'ın sabit anahtar ucunda değiştirir, adresi `id_token`'dan okur (`aud` istemci kimliğine eşit olmalı), IMAP/SMTP'yi XOAUTH2 ile sınar ve hesabı ekler. Kullanıcı adres yazmaz. Yanıt yukarıdaki akış görünümüdür; `state: "error"` ise `error.message` gösterilir (tablodaki kodlar). Hatalar: `400 bad_request` (`client_id` Google biçiminde değil, `redirect_uri` o kimliğin tersine çevrilmiş şeması değil, `code`/`code_verifier` eksik), `502 oauth_failed` (Google kodu kabul etmedi ya da adres vermedi), `409 account_exists`, `409 account_mismatch` (yeniden girişte başka Google hesabı seçildi), `409 oauth_unavailable` (`reason: "demo"`). Bu uç Ayarlar'daki kimliğe bakmaz; masaüstü yönlendirmeli girişten (§3) bağımsızdır.
+
 **4. Yeniden giriş (hesap silinmez, yerel posta/kural/taslak korunur)**
 OAuth hesabında yenileme anahtarı reddedilirse (kullanıcı izni geri aldı, 90 gün kullanılmadı, Google "Testing" kipinde 7 gün) hesap `status.state: "auth_error"`, `status.error.code: "reauth_required"` olur (`auth_failed` da olabilir: sunucu geçerli anahtarı reddetti). `account.auth === "oauth"` ve `state === "auth_error"` ise "Şifreyi güncelle" yerine **"Yeniden giriş yap"** gösterin ve aynı başlatma ucunu `{"account_id": 3}` ile çağırın (`email`/`provider` verilmez; hangi uç: sağlayıcının `oauth` alanı). Akış aynı ekranlarla ilerler; `done` yanıtında `reauthorized: true`, `account.id` aynıdır ve bağlantı kendiliğinden yeniden kurulur. OAuth hesabında `PATCH /api/accounts/:id` ile `password` / `username` / `imap` / `smtp` gönderilemez (`400 oauth_account`); `name` ve `signature` değişir. Şifreli Gmail hesabı da `{"account_id"}` ile Google girişine geçirilebilir.
 
@@ -56,6 +66,12 @@ OAuth hesabında yenileme anahtarı reddedilirse (kullanıcı izni geri aldı, 9
 - `GET /oauth/google/callback?state=...&code=...` (dikkat: `/api` altında değil) **oturum çerezi ve Origin denetimi olmadan** çalışır, çünkü tarayıcı oraya Google'dan yönlendirilerek gelir (çerez `SameSite=Strict`). Yetki şunlardan gelir: (a) istek yalnız loopback soketinden, loopback `Host` adıyla ve vekil başlığı (`X-Forwarded-*`, `Forwarded`, `CF-Connecting-IP`) olmadan kabul edilir, yoksa `403 loopback_only`; (b) `state` 256 bit rastgele, tek kullanımlık (hatalı dönüşte de harcanır) ve 10 dakika ömürlüdür, yalnız oturumlu `start` çağrısına verilir; (c) PKCE S256 doğrulayıcısı sunucuda kalır. Yanıt, istekten hiçbir şey yansıtmayan sabit bir HTML sayfasıdır (200 tamam, 400 geçersiz/süresi dolmuş/reddedilmiş; `Cache-Control: no-store`). Arayüz bu adresi kendisi çağırmaz; servis çalışanı `/oauth/` altına dokunmaz (önbelleğe almaz).
 - Yönlendirme adresi istekten değil sunucunun kendi dinlediği adresten kurulur (`http://127.0.0.1:<port>/oauth/google/callback`; yalnız `::1` dinleniyorsa `http://[::1]:<port>/...`). Yetkilendirme ve anahtar uçları kodda sabittir; ayarlardan adres girilmez.
 
+
+## Profil resimleri (v0.4)
+
+`GET /api/avatar?email=ad@firma.com` → görsel baytları (`Content-Type` `image/png|jpeg|gif|webp|x-icon|svg+xml`, `Cache-Control: private, max-age=86400`, `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox`) ya da `404` (resim yok; arayüz baş harfi gösterir). Geçersiz adres `400`. Demo kipinde her zaman `404`, ağ yok. `<img src="/api/avatar?email=...">` ile kullanılır (oturum çerezi gider).
+
+Sıra: (1) `avatar_contacts` açık ve bağlı Google OAuth hesabı varsa People API (`people/me/connections` + `otherContacts`, günde bir kez, sayfalı) e-posta → fotoğraf; fotoğraf yalnız `*.googleusercontent.com`'dan, Google'ın varsayılan baş harf resmi kullanılmaz. (2) `avatar_logos` açıksa gönderen alanının BIMI kaydı (DNS TXT `default._bimi.<alan>`, `l=` yalnız https SVG, en çok 32 KB, yalnız şekil öğeleri: betik, olay özniteliği, `href`, dış `url()`, DOCTYPE/ENTITY varsa reddedilir), yoksa `https://<alan>/apple-touch-icon.png`, sonra `/favicon.ico` (en çok 256 KB, tür baytlardan anlaşılır). Kişisel posta alanlarına (gmail.com, outlook.com, icloud.com, yahoo, proton vb.) ve toplu gönderim servislerine logo isteği atılmaz. Her görsel isteği: yalnız https, özel/yerel adrese çözülen sunucu reddedilir, en çok 3 yönlendirme (her adım yeniden denetlenir, https'den çıkan izlenmez), 8 sn. Sonuç veri klasöründe `avatars/` altında önbelleklenir (bulunan 7 gün, bulunamayan 1 gün).
 
 ## v0.2'de değişenler (arayüz için özet)
 
@@ -584,6 +600,9 @@ Hatalar: `400 no_unsubscribe`, `no_one_click`, `no_mailto`; `502 blocked_address
 | `ai_has_key` | Salt okunur: kayıtlı API anahtarı var mı |
 | `oauth_microsoft_client_id`, `oauth_google_client_id` (v0.3) | Kullanıcının kendi OAuth istemci kimliği (harf, rakam, `.`, `-`, `_`; en çok 200). Boş metin siler. Gizli değildir, geri okunur |
 | `oauth_google_has_secret` (v0.3) | Salt okunur: Google istemci sırrı kayıtlı mı |
+| `avatar_contacts` (v0.4) | Varsayılan `true`. Gönderen profil resmi Google kişilerinden (yalnız Google OAuth hesabı varsa) |
+| `avatar_logos` (v0.4) | Varsayılan `true`. Gönderen alanının şirket logosu (BIMI, yoksa site simgesi) |
+| `avatar_logos_notice` (v0.4) | Varsayılan `false`. Arayüz şirket logosu bilgilendirmesini bir kez gösterip `true` yapar |
 
 ### `PATCH /api/settings`
 Yalnız değişen alanlar gönderilir; yanıt ayarların tamamıdır. `ai_features` kısmi verilebilir (`{"ai_features": {"summary": false}}`). Bilinmeyen alan ya da yanlış tür `400`.

@@ -30,9 +30,9 @@ pub enum Reply {
 }
 
 const TABLE: &[(&str, &str)] = &[
-    ("GET", "/api/providers"), ("GET", "/api/settings"), ("PATCH", "/api/settings"),
+    ("GET", "/api/avatar"), ("GET", "/api/providers"), ("GET", "/api/settings"), ("PATCH", "/api/settings"),
     ("GET", "/api/accounts"), ("POST", "/api/accounts/test"), ("POST", "/api/accounts"), ("PATCH", "/api/accounts/:id"), ("DELETE", "/api/accounts/:id"), ("POST", "/api/accounts/:id/sync"),
-    ("GET", "/api/oauth/status"), ("POST", "/api/oauth/microsoft/start"), ("POST", "/api/oauth/google/start"), ("GET", "/api/oauth/flows/:id"), ("DELETE", "/api/oauth/flows/:id"),
+    ("GET", "/api/oauth/status"), ("POST", "/api/oauth/microsoft/start"), ("POST", "/api/oauth/google/start"), ("POST", "/api/oauth/google/exchange"), ("GET", "/api/oauth/flows/:id"), ("DELETE", "/api/oauth/flows/:id"),
     ("GET", "/api/folders"), ("POST", "/api/folders/:id/older"),
     ("GET", "/api/threads"), ("GET", "/api/threads/:id"), ("POST", "/api/actions"), ("POST", "/api/undo"), ("POST", "/api/snooze"), ("POST", "/api/categorize"),
     ("GET", "/api/attachments/:id"), ("POST", "/api/uploads"), ("DELETE", "/api/uploads/:id"),
@@ -192,6 +192,17 @@ pub async fn handle(app: &Arc<App>, rq: &Req<'_>) -> Res<Reply> {
         ("DELETE", "/api/oauth/flows/:id") => crate::oauth::cancel(app, p0)?,
         ("POST", "/api/oauth/microsoft/start") => crate::oauth::microsoft_start(app, &json()?).await?,
         ("GET", "/api/oauth/flows/:id") => crate::oauth::flow_status(app, p0).await?,
+        ("POST", "/api/oauth/google/exchange") => crate::oauth::google_exchange(app, &json()?).await?,
+        // Profil resmi: görsel ya da 404 (arayüz baş harfe düşer). SVG yalnız güvenli alt küme ve sandbox CSP ile.
+        ("GET", "/api/avatar") => {
+            let email = rq.query.iter().find(|(k, _)| k == "email").map(|(_, v)| v.as_str()).unwrap_or("");
+            let (typ, body) = crate::avatar::get(app, email).await?.ok_or_else(|| err(404, "not_found", "profil resmi yok"))?;
+            return Ok(Reply::Raw { body, headers: vec![
+                ("Content-Type", typ),
+                ("Cache-Control", "private, max-age=86400".into()),
+                ("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox".into()),
+            ] });
+        }
         ("POST", "/api/actions") => mail::apply_action(app, &json()?, &LOUD).await?,
         ("POST", "/api/undo") => mail::undo(app, &js_str(g(&json()?, "token"))).await?,
         ("POST", "/api/threads/mute") => mail::mute_threads(app, &json()?).await?,

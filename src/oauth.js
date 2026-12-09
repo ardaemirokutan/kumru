@@ -5,6 +5,8 @@
 //   https://developers.google.com/identity/protocols/oauth2/native-app
 //   https://developers.google.com/workspace/gmail/imap/xoauth2-protocol
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { HttpError } from './http-error.js';
 import { encrypt, decrypt } from './secret.js';
 import { providerById, OAUTH_SETUP } from './providers.js';
@@ -19,8 +21,26 @@ export const ENDPOINTS = {
     token: 'https://login.microsoftonline.com/common/oauth2/v2.0/token',
     scope: 'https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send offline_access',
   },
-  google: { auth: 'https://accounts.google.com/o/oauth2/v2/auth', token: 'https://oauth2.googleapis.com/token', scope: 'https://mail.google.com/' },
+  // contacts.*: gönderen profil resimleri (avatar.js, People API); openid email: mobil akışta adres id_token'dan okunur.
+  google: { auth: 'https://accounts.google.com/o/oauth2/v2/auth', token: 'https://oauth2.googleapis.com/token',
+    scope: 'https://mail.google.com/ openid email https://www.googleapis.com/auth/contacts.readonly https://www.googleapis.com/auth/contacts.other.readonly' },
 };
+// Mobil (iOS) istemci kimliği ve onun tersine çevrilmiş şemayla yönlendirme adresi (Google "iOS" istemci türü; sırrı yoktur).
+const GOOGLE_CLIENT_ID = /^([0-9]{1,30}-[a-z0-9]{1,64})\.apps\.googleusercontent\.com$/;
+
+/**
+ * Hazır Google istemcisi (depoda YOK): ortam KUMRU_GOOGLE_CLIENT_ID / KUMRU_GOOGLE_CLIENT_SECRET, yoksa veri klasöründe
+ * oauth.json {"google": {"client_id", "client_secret"}}. Ayarlar'a girilen kimlik her zaman önce gelir. -> {client_id, client_secret?} | null
+ */
+export function loadGoogleDefault(opts = {}, env = process.env) {
+  if (opts.googleDefault !== undefined) return opts.googleDefault; // testler
+  let id = env.KUMRU_GOOGLE_CLIENT_ID || '', secret = env.KUMRU_GOOGLE_CLIENT_SECRET || '';
+  if (!id && opts.dataDir) {
+    try { const g = JSON.parse(fs.readFileSync(path.join(opts.dataDir, 'oauth.json'), 'utf8')).google || {}; id = String(g.client_id || ''); secret = String(g.client_secret || ''); } catch { /* dosya yok */ }
+  }
+  return /^[\w.-]{1,200}$/.test(id) ? { client_id: id, ...(secret ? { client_secret: secret } : {}) } : null;
+}
+const CLIENT_KEY = (id) => `oauth_client:${id}`; // Google hesabının yetkilendirildiği istemci kimliği (settings tablosu; yenileme aynı istemciyle)
 export const GOOGLE_CALLBACK = '/oauth/google/callback';
 
 const SKEW_MS = 5 * 60 * 1000; // erişim anahtarı bitmeden bu kadar önce yenilenir
@@ -44,6 +64,7 @@ export function createOAuth(app) {
   const dead = new Set(); // yenilemesi reddedilen hesaplar: yeniden giriş yapılana dek sağlayıcıya istek atılmaz
   const flows = new Map(); // flow_id -> akış (bellekte, kısa ömürlü)
   const byState = new Map(); // Google "state" -> akış; ilk kullanımda silinir
+  const googleDefault = loadGoogleDefault(app.opts);
 
   /** Sabit uca form gönderir. -> {ok, status, data}. Yanıt gövdesi günlüğe ya da hata iletisine yazılmaz. */
   async function post(url, params) {
@@ -60,11 +81,19 @@ export function createOAuth(app) {
 
   function client(kind) {
     const s = app.settings.get();
+    if (kind === 'google' && !s.oauth_google_client_id) return googleDefault;
     const id = kind === 'google' ? s.oauth_google_client_id : s.oauth_microsoft_client_id;
     if (!id) return null;
     const secret = kind === 'google' ? app.settings.googleSecret() : null;
     return { client_id: id, ...(secret ? { client_secret: secret } : {}) };
   }
+  /** Belirli bir Google istemci kimliğinin bilgileri: sır yalnız o kimliğe ait bilinen sırsa eklenir (iOS istemcisinin sırrı yoktur). */
+  function googleClient(id) {
+    const s = app.settings.get();
+    const secret = s.oauth_google_client_id === id ? app.settings.googleSecret() : googleDefault?.client_id === id ? googleDefault.client_secret : null;
+    return { client_id: id, ...(secret ? { client_secret: secret } : {}) };
+  }
+  const storedClient = (accountId) => { const v = app.db.prepare('SELECT value FROM settings WHERE key = ?').get(CLIENT_KEY(accountId))?.value; return v ? JSON.parse(v) : null; };
 
   /** loopbackBase: istek bu makineden geldiyse sunucunun loopback adresi ("http://127.0.0.1:7878"), değilse null (server.js). */
   function availability(kind, loopbackBase) {
@@ -85,7 +114,7 @@ export function createOAuth(app) {
   async function refresh(accountId) {
     const a = app.db.prepare("SELECT id, provider, secret_enc FROM accounts WHERE id = ? AND auth = 'oauth'").get(accountId);
     if (!a) throw Object.assign(new Error('hesap yok'), { code: 'no_account' });
-    const kind = providerById(a.provider)?.oauth, c = kind && client(kind);
+    const kind = providerById(a.provider)?.oauth, stored = kind === 'google' && storedClient(a.id), c = stored ? googleClient(stored) : kind && client(kind);
     if (!c) throw reauthError('Bu hesabın OAuth istemci kimliği ayarlardan silinmiş. Kimliği yeniden girin ya da hesaba yeniden giriş yapın.');
     const r = await post(ENDPOINTS[kind].token, { grant_type: 'refresh_token', refresh_token: decrypt(app.key, a.secret_enc), ...c });
     // Bu sırada yeniden giriş yapıldıysa (secret_enc değişti) eski yanıt ne saklanır ne uygulanır: ret de başarı da yeni anahtarı ezmez.
@@ -174,6 +203,7 @@ export function createOAuth(app) {
       if (app.db.prepare('SELECT 1 FROM accounts WHERE lower(email) = lower(?)').get(t.email)) return fail(flow, 'account_exists', 'Bu adres zaten ekli');
       id = insertAccount(app, { ...c, provider: t.provider, email: t.email, name: t.name, password: tok.refresh_token, auth: 'oauth' }, r.is_gmail);
     }
+    if (flow.kind === 'google') app.db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(CLIENT_KEY(id), JSON.stringify(flow.client_id));
     dead.delete(id); remember(id, tok);
     flow.account_id = id;
     end(flow, 'done');
@@ -258,9 +288,7 @@ export function createOAuth(app) {
       return false;
     }
     flow.busy = (async () => {
-      const secret = client('google');
-      const r = await post(ENDPOINTS.google.token, { grant_type: 'authorization_code', code, code_verifier: flow.verifier, client_id: flow.client_id, redirect_uri: flow.redirect_uri,
-        ...(secret?.client_id === flow.client_id && secret.client_secret ? { client_secret: secret.client_secret } : {}) });
+      const r = await post(ENDPOINTS.google.token, { grant_type: 'authorization_code', code, code_verifier: flow.verifier, redirect_uri: flow.redirect_uri, ...googleClient(flow.client_id) });
       if (flow.state !== 'pending') return;
       if (!r.ok || !r.data.access_token) return fail(flow, 'oauth_failed', `Google girişi tamamlanamadı (${errCode(r.data.error)}). İstemci kimliğini ve sırrını denetleyin.`);
       await finish(flow, r.data);
@@ -272,9 +300,42 @@ export function createOAuth(app) {
     return flow.state === 'done';
   }
 
+  /**
+   * Mobil akış: uygulama Google'ın yetkilendirme kodunu sistem tarayıcısında PKCE ile kendisi aldı (yönlendirme tersine çevrilmiş
+   * istemci kimliği şeması). Motor kodu sabit anahtar ucunda değiştirir, adresi id_token'dan okur, hesabı sınar ve ekler (ya da
+   * {account_id} ile yeniden yetkilendirir). Yanıt akış görünümüdür (done | error); aynı akış /api/oauth/flows/:id ile de okunur.
+   */
+  async function googleExchange(body) {
+    if (app.demo) throw new HttpError(409, 'oauth_unavailable', REASONS.demo, { reason: 'demo' });
+    const clientId = String(body.client_id || ''), m = GOOGLE_CLIENT_ID.exec(clientId);
+    if (!m) throw new HttpError(400, 'bad_request', 'client_id bir Google istemci kimliği olmalı');
+    const redirect = String(body.redirect_uri || '');
+    if (!redirect.startsWith(`com.googleusercontent.apps.${m[1]}:/`) || !/^[\w.-]+:\/[\w/-]{0,100}$/.test(redirect)) throw new HttpError(400, 'bad_request', 'redirect_uri istemci kimliğinin tersine çevrilmiş şeması olmalı');
+    const code = String(body.code || ''), verifier = String(body.code_verifier || '');
+    if (!code || code.length > 2048 || !/^[A-Za-z0-9._~-]{43,128}$/.test(verifier)) throw new HttpError(400, 'bad_request', 'code ve code_verifier (43-128 karakter) gerekli');
+    const r = await post(ENDPOINTS.google.token, { grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: redirect, ...googleClient(clientId) })
+      .catch(() => { throw new HttpError(502, 'oauth_failed', 'Google giriş sunucusuna ulaşılamadı.'); });
+    if (!r.ok || !r.data.access_token) throw new HttpError(502, 'oauth_failed', `Google girişi tamamlanamadı (${errCode(r.data.error)}).`);
+    // id_token doğrudan Google'ın anahtar ucundan TLS ile geldi: imza denetimi gerekmez (OpenID Connect Core 3.1.3.7), aud yine sınanır.
+    let claims = {};
+    try { claims = JSON.parse(Buffer.from(String(r.data.id_token).split('.')[1], 'base64url').toString('utf8')) || {}; } catch { /* aşağıda */ }
+    const email = typeof claims.email === 'string' ? claims.email : '';
+    if (claims.aud !== clientId || !email || claims.email_verified === false) throw new HttpError(502, 'oauth_failed', 'Google e-posta adresini vermedi ("openid email" kapsamlarını isteyin).');
+    const t = target('google', body.account_id != null ? { account_id: body.account_id } : { email, name: typeof claims.name === 'string' ? claims.name : '' });
+    if (t.email.toLowerCase() !== email.toLowerCase()) throw new HttpError(409, 'account_mismatch', `Google'da ${email} ile giriş yapıldı; bu hesap ${t.email}.`);
+    const flow = newFlow('google', { target: t, client_id: clientId, exp: now() + GOOGLE_FLOW_MS });
+    try { await finish(flow, r.data); } catch (e) {
+      app.log(`oauth akış hatası: ${e.code || e.name}`);
+      if (flow.state === 'pending') fail(flow, 'internal', 'Giriş tamamlanırken beklenmeyen bir hata oluştu.');
+    }
+    return flowView(flow);
+  }
+
   return {
-    accessToken,
-    forget(accountId) { tokens.delete(accountId); dead.delete(accountId); },
+    accessToken, googleExchange,
+    /** Bağlı Google OAuth hesapları (profil resimleri için People API; avatar.js). */
+    googleAccounts: () => app.db.prepare("SELECT id, provider FROM accounts WHERE auth = 'oauth'").all().filter((a) => providerById(a.provider)?.oauth === 'google').map((a) => a.id),
+    forget(accountId) { tokens.delete(accountId); dead.delete(accountId); app.db.prepare('DELETE FROM settings WHERE key = ?').run(CLIENT_KEY(accountId)); },
     status: (loopbackBase) => ({ microsoft: availability('microsoft', loopbackBase), google: availability('google', loopbackBase) }),
     microsoftStart, googleStart, googleCallback,
     async flowStatus(id) { const f = getFlow(id); await advance(f); return flowView(f); },
