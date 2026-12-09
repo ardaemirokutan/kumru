@@ -69,6 +69,7 @@ export function AiPane({ back, settings, save, phone }: { back: () => void; sett
     <View style={{ flex: 1 }}>
       <Screen title={t('set.ai')} onBack={back} backLabel={t('settings')}>
         <P dim size={14}>{t('ai.intro')}</P>
+        <P dim size={14}>{t('ai.where')}</P>
         <Section title={t('ai.provider')}>
           {opts.map(([v, l, h]) => <Row key={v || 'off'} label={l} sub={h} selected={pre === v} onPress={() => pick(v)} />)}
         </Section>

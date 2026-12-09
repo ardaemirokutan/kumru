@@ -1,15 +1,31 @@
 // AI'nın görünür yüzü: tek işaret (sparkles simgesi + vurgu rengi), iskelet, açık hata, "AI'yı aç" çağrısı ve önbellekli çağrılar.
 // Model çıktısı yalnız <Text> ile düz metin basılır (CLAUDE.md). Hiçbir bileşen gönderme/silme/taşıma yapmaz.
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { t, errText, lang } from '../i18n';
 import { useTheme } from '../theme';
 import { Icon } from '../ui';
 import { fmtShort, nameOf } from '../format';
+import { detectLang } from '../detect';
 import type { AiAnswer, AiSummary, AiToday, KumruClient, Message, Thread } from '../api';
 
 /** Uygulamanın bildiği AI durumu: on=null henüz bilinmiyor (durum okunamadı), false kapalı. */
-export type AiState = { on: boolean | null; f: Record<string, boolean | undefined>; setup: () => void };
+/** provider/local: GET /api/ai/status; konuşmada "AI: ... gönderildi" bilgisi için. */
+export type AiState = { on: boolean | null; f: Record<string, boolean | undefined>; setup: () => void; provider?: string | null; local?: boolean };
+
+const PROVIDER: Record<string, string> = { anthropic: 'Anthropic', openrouter: 'OpenRouter', openai: 'OpenAI' };
+/** Gizlilik: AI'nın postayı nereye götürdüğü (kullanıcı istediğinde, yalnız sonuç geldiyse gösterilir). */
+export function AiSent({ ai }: { ai: AiState }) {
+  const { c } = useTheme();
+  const p = ai.provider ? PROVIDER[ai.provider] : null;
+  const text = ai.local ? t('ai.sent.local') : ai.provider === 'mock' ? t('ai.sent.demo') : p ? t('ai.sent', { p }) : t('ai.sent.any');
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+      <Icon name="shield" size={13} color={c.text3} />
+      <Text style={{ flex: 1, fontSize: 13, color: c.text3 }}>{text}</Text>
+    </View>
+  );
+}
 
 // Önbellek: aynı istek (Bugün, özet, öneri) her açılışta yeniden ücretlendirilmesin. Hata önbellekte kalmaz.
 // Anahtar istemciye (motor adresi + oturum) bağlıdır: başka sunucu/hesap eski yanıtı görmez.
@@ -167,27 +183,46 @@ export function useThreadAi(messages: Message[] | undefined, ai: AiState | undef
   const [asked, setWant] = useState(false);
   const [tr, setTr] = useState(false);
   const want = long || asked;
+  // Son postanın dili arayüz dilinden farklıysa çeviri şeridi çıkar (yalnız kestirim; emin değilse null).
+  const last = messages?.[messages.length - 1];
+  const foreign = useMemo(() => { const l = last ? detectLang(last.text) : null; return l && l !== lang() ? l : null; }, [last?.id, last?.text]);   // eslint-disable-line react-hooks/exhaustive-deps
   const on = ai?.on === true, f = ai?.f || {};
   const acts: AiAct[] = !on || !messages?.length ? [] : [
     ...(f.summary && !want ? [{ key: 'sum', label: t('ai.summarize'), run: () => setWant(true) }] : []),
     ...(f.draft && onSuggest ? [{ key: 'sug', label: t('ai.suggest.do'), run: onSuggest }] : []),
-    ...(f.translate && !tr ? [{ key: 'tr', label: t('tr.show'), run: () => setTr(true) }] : []),
+    // Yabancı postada çeviri şeritte durur (çubukta ikinci "Çevir" olmasın).
+    ...(f.translate && !tr && !foreign ? [{ key: 'tr', label: t('tr.show'), run: () => setTr(true) }] : []),
     ...(f.ask && onAsk ? [{ key: 'ask', label: t('ask.title'), run: onAsk }] : []),
   ];
-  return { want, tr, setTr, acts };
+  return { want, tr, setTr, acts, foreign };
 }
 
 /** Konuşma üstü: katlanabilir özet kartı, çeviri kartı ve AI çubuğu (birincil "Özetle" + tek "Yapay zekâ" menü düğmesi). */
 export function ThreadAi({ client, th, messages, ai, state, onMenu }: { client: KumruClient; th: Thread; messages: Message[]; ai: AiState; state: ReturnType<typeof useThreadAi>; onMenu?: () => void }) {
   const { c } = useTheme();
   const last = messages[messages.length - 1];
-  const { want, tr, setTr, acts } = state;
+  const { want, tr, setTr, acts, foreign } = state;
   const [open, setOpen] = useState(true);
   const sumOn = ai.on === true && !!ai.f.summary, trOn = ai.on === true && !!ai.f.translate && !!last;
   const sum = useAi<AiSummary>(sumOn && want ? `sum:${lang()}:${th.id}:${last?.id}` : null, 24 * HOUR, () => client.aiSummary(th.id), client);
-  const trR = useAi<{ text: string; truncated: boolean }>(trOn && tr ? `tr:${lang()}:${last.id}` : null, 24 * HOUR, () => client.aiTranslate(last.id), client);
+  // Bir kez istenen çeviri, "Orijinali göster" ile gizlenince de önbellekte kalır: yeniden göstermek ücretsiz ve anında.
+  const [trAsked, setTrAsked] = useState(false);
+  useEffect(() => { if (tr) setTrAsked(true); }, [tr]);
+  const trR = useAi<{ text: string; truncated: boolean }>(trOn && (tr || trAsked) ? `tr:${lang()}:${last.id}` : null, 24 * HOUR, () => client.aiTranslate(last.id), client);
+  // Boş çeviri sessiz başarısızlık sayılmaz: açık hata + yeniden dene.
+  const trErr = trR.error || (trR.data && !trR.data.text?.trim() ? Object.assign(new Error(t('err.tr_empty')), { code: 'tr_empty' }) : null);
+  const langName = foreign ? t(`lang.${foreign}`, null, foreign) : '';
   if (ai.on === false) return <View style={{ marginHorizontal: -16 }}><AiPanel><AiSetup text={t('ai.setup.thread')} setup={ai.setup} /></AiPanel></View>;
   if (!sumOn && !trOn && !acts.length) return null;
+  // İnce şerit: "Bu posta İngilizce · Çevir"; çevrilince "Çevrildi (İngilizce) · Orijinali göster".
+  const strip = trOn && foreign ? (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', alignContent: 'center', columnGap: 8, minHeight: 44, paddingHorizontal: 12, borderRadius: 12, backgroundColor: c.surface2 }}>
+      <Icon name="globe" size={16} color={c.text2} />
+      <Text style={{ flexShrink: 1, fontSize: 15, color: c.text2 }}>{t(tr ? 'tr.done' : 'tr.strip', { lang: langName })}</Text>
+      <Text style={{ fontSize: 15, color: c.text3 }}>{'·'}</Text>
+      <Link text={tr ? t('tr.orig') : trR.data?.text?.trim() ? t('tr.again') : t('tr.show')} onPress={() => setTr(!tr)} />
+    </View>
+  ) : null;
   const primary = acts.find((a) => a.key === 'sum');
   const btn = (key: string, label: string, onPress: () => void, filled?: boolean, chevron?: boolean) => (
     <Pressable key={key} accessibilityRole="button" onPress={onPress} style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 40, paddingHorizontal: 14, borderRadius: 99, backgroundColor: filled ? c.accentFill : c.accentSoft, opacity: pressed ? 0.7 : 1 })}>
@@ -198,6 +233,7 @@ export function ThreadAi({ client, th, messages, ai, state, onMenu }: { client: 
   );
   return (
     <View style={{ gap: 8, marginTop: 4 }}>
+      {strip}
       {sumOn && want ? (
         <View style={{ backgroundColor: c.surface, borderRadius: 16, padding: 14, gap: 8 }}>
           <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => setOpen((o) => !o)} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 32 }}>
@@ -218,6 +254,7 @@ export function ThreadAi({ client, th, messages, ai, state, onMenu }: { client: 
               ) : null}
               {sum.data.truncated ? <Text style={{ fontSize: 13, color: c.text3 }}>{t('ai.summary.truncated')}</Text> : null}
               <Text style={{ fontSize: 13, color: c.text3 }}>{t('ai.note')}</Text>
+              <AiSent ai={ai} />
             </View>
           ) : null}
         </View>
@@ -229,11 +266,12 @@ export function ThreadAi({ client, th, messages, ai, state, onMenu }: { client: 
             <Text accessibilityRole="header" style={{ flex: 1, fontSize: 16, fontWeight: '700', color: c.text }}>{t('tr.title')}</Text>
             <Link text={t('close')} onPress={() => setTr(false)} />
           </View>
-          {trR.loading ? <Skeleton lines={4} /> : trR.error ? <AiError error={trR.error} retry={trR.retry} setup={ai.setup} /> : trR.data ? (
+          {trR.loading ? <Skeleton lines={4} /> : trErr ? <AiError error={trErr} retry={trR.retry} setup={ai.setup} /> : trR.data ? (
             <View style={{ gap: 6 }}>
               <Text selectable style={{ fontSize: 15, lineHeight: 21, color: c.text }}>{trR.data.text}</Text>
               {trR.data.truncated ? <Text style={{ fontSize: 13, color: c.text3 }}>{t('tr.truncated')}</Text> : null}
               <Text style={{ fontSize: 13, color: c.text3 }}>{t('ai.note')}</Text>
+              <AiSent ai={ai} />
             </View>
           ) : null}
         </View>

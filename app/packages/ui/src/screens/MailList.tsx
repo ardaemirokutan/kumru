@@ -19,7 +19,11 @@ type Props = {
   /** Telefon: alt sekme düzeni. Hamburger yerine "Kutular", basılı tutunca önizleme, kaydırarak erteleme, açık listenin sırası. */
   /** AI: Gelen Kutusu (Önemli) başında "Bugün" kartı, arama sekmesinin başında "Gelen kutuna sor". */
   ai?: { state: AiState; onToday: () => void };
-  tabs?: { search: boolean; onBoxes?: () => void; onCompose?: () => void; onPeek: (th: Thread) => void; onSnooze: (id: number) => void; onThreads: (ids: number[]) => void };
+  tabs?: { search: boolean; onBoxes?: () => void; onCompose?: () => void; onPeek: (th: Thread) => void; onSnooze: (id: number) => void };
+  /** Açık listenin sırası (önceki/sonraki, j/k). findKey artınca arama kutusuna odaklanılır (/ kısayolu). */
+  onThreads?: (ids: number[]) => void; findKey?: number;
+  /** Çevrimdışı şeridinin metni (posta sunucusuna ya da motora ulaşılamıyor); null: şerit yok. */
+  offline?: string | null;
 };
 export type SwipeKind = 'read' | 'unread' | 'snooze' | 'archive' | 'trash';
 
@@ -29,7 +33,7 @@ export function title(r: Route, folderName?: string) {
   return t(`box.${r.box}`);
 }
 
-export function MailList({ client, route, go, counts, accounts, openId, onOpen, onOpenDraft, onMenu, act, reloadKey, touch, phone, notify, tabs, ai }: Props) {
+export function MailList({ client, route, go, counts, accounts, openId, onOpen, onOpenDraft, onMenu, act, reloadKey, touch, phone, notify, tabs, ai, onThreads, findKey, offline }: Props) {
   const { c, dark, look } = useTheme();
   const sh = rowShape(look, phone);
   const [threads, setThreads] = useState<Thread[]>([]);
@@ -46,6 +50,7 @@ export function MailList({ client, route, go, counts, accounts, openId, onOpen, 
   const [scrolled, setScrolled] = useState(false);  // büyük başlık üst çubuğa küçüldü mü
   const [findOpen, setFindOpen] = useState(false);  // telefon gelen kutusunda arama aşağı çekince açılır
   const [pulls, setPulls] = useState(0);            // çek-yenile: Bugün kartı da yeniden üretilir
+  const findRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const mine = new Set(accounts.map((a) => a.email.toLowerCase()));
   const key = JSON.stringify(route);
   const seq = useRef(0);
@@ -67,12 +72,14 @@ export function MailList({ client, route, go, counts, accounts, openId, onOpen, 
       const r = await client.threads({ ...params(), cursor: more ? cursor : undefined });
       if (my !== seq.current) return;
       setDrafts(null); setThreads((old) => (more ? [...old, ...r.threads] : r.threads)); setCursor(r.next_cursor); setError(null); if (!more) setGone(new Set());
-    } catch { if (my === seq.current) setError(t('list.error')); } finally { if (my === seq.current) { setLoading(false); setRefreshing(false); } }
+    } catch (e) { if (my === seq.current) setError((e as { code?: string })?.code === 'offline' ? 'offline' : 'error'); } finally { if (my === seq.current) { setLoading(false); setRefreshing(false); } }
   }, [client, params, cursor]);
 
   useEffect(() => { setLoading(true); setSel(new Set()); setPicking(false); setQ(route.q); load(false); }, [key]);
-  useEffect(() => { tabs?.onThreads(threads.filter((x) => !gone.has(x.id)).map((x) => x.id)); }, [threads, gone]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { onThreads?.(threads.filter((x) => !gone.has(x.id)).map((x) => x.id)); }, [threads, gone]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (reloadKey) load(false); }, [reloadKey]);
+  // "/" kısayolu: arama kutusu görünür olur ve odak alır.
+  useEffect(() => { if (!findKey) return; setFindOpen(true); const h = setTimeout(() => findRef.current?.focus(), 0); return () => clearTimeout(h); }, [findKey]);
   // Arama: yazmayı 350 ms bekler; arama "her yerde" (box=all) yapılır, web ile aynı.
   useEffect(() => {
     if (q === route.q) return;
@@ -113,11 +120,17 @@ export function MailList({ client, route, go, counts, accounts, openId, onOpen, 
           <IconButton name="menu" label={t('nav')} onPress={onMenu} />
         </View>
       ) : <View style={{ height: 16 }} />}
+      {offline ? (
+        <View accessibilityRole="alert" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginTop: 4, marginBottom: 8, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12, backgroundColor: c.warnSoft }}>
+          <Icon name="alert" size={16} color={c.warn} />
+          <Text style={{ flex: 1, fontSize: 14, color: c.text }}>{offline}</Text>
+        </View>
+      ) : null}
       {native ? null : <Text accessibilityRole="header" numberOfLines={1}
         style={{ fontSize: phone ? 34 : 30, fontWeight: '700', letterSpacing: phone ? -0.75 : -0.66, color: c.text, paddingHorizontal: 16, paddingBottom: 8 }}>{bigTitle}</Text>}
       {showFind ? <View style={{ marginHorizontal: 16, marginBottom: 10, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 10, borderRadius: 11, backgroundColor: c.surface2 }}>
         <Icon name="search" size={18} color={c.text3} />
-        <TextInput value={q} onChangeText={setQ} placeholder={t('search.ph')} placeholderTextColor={c.text3} accessibilityLabel={t('search')}
+        <TextInput ref={findRef} value={q} onChangeText={setQ} placeholder={t('search.ph')} placeholderTextColor={c.text3} accessibilityLabel={t('search')}
           returnKeyType="search" autoCorrect={false} autoCapitalize="none" autoFocus={!!tabs && findOpen && !q} onSubmitEditing={() => go(q.trim() ? { box: 'all', q: q.trim() } : { box: 'inbox', q: '' })}
           style={{ flex: 1, minHeight: 38, fontSize: phone ? 17 : 15.5, color: c.text, outlineStyle: 'none' } as never} />
       </View> : null}
@@ -159,10 +172,17 @@ export function MailList({ client, route, go, counts, accounts, openId, onOpen, 
     </View>
   ) : null;
 
-  const footer = loading ? <Text style={{ textAlign: 'center', color: c.text3, padding: 24 }}>{t('loading')}</Text>
-    : error ? <Empty title={error} />
+  const retry = () => { setLoading(true); setError(null); load(false); };
+  // Gelen kutusu boşken: ilk eşitleme sürüyorsa "postaların geliyor", değilse "her şey okundu".
+  const firstSync = accounts.length > 0 && accounts.every((a) => !a.status?.last_sync && (a.status?.state === 'syncing' || a.status?.state === 'connecting'));
+  const emptyKey = route.box === 'inbox' ? (firstSync ? 'empty.first' : 'empty.inbox.done') : `empty.${route.box}`;
+  const footer = loading ? <ListSkeleton phone={phone} />
+    : error ? <Empty title={t(error === 'offline' ? 'list.offline' : 'list.error')} detail={error === 'offline' ? t('err.offline') : undefined} action={{ label: t('retry'), run: retry }} />
     : drafts ? (drafts.length ? null : <Empty title={t('empty.drafts.t')} detail={t('empty.drafts.d')} />)
-    : !threads.length ? <Empty title={t(route.q ? 'empty.search.t' : `empty.${route.box}.t`)} detail={t(route.q ? 'empty.search.d' : `empty.${route.box}.d`)} />
+    : !threads.length ? (route.q
+      ? <Empty title={t('empty.search.q', { q: route.q })} detail={t('empty.search.d')}
+          action={{ label: t('search.clear'), run: () => { setQ(''); go(tabs?.search ? { box: 'all', q: '' } : { box: 'inbox', q: '' }); } }} />
+      : <Empty title={t(`${emptyKey}.t`)} detail={t(`${emptyKey}.d`)} />)
     : !cursor ? <Text style={{ textAlign: 'center', color: c.text3, paddingTop: 18, paddingBottom: 110 }}>{t('list.end')}</Text> : null;
 
   if (drafts) {
@@ -214,7 +234,7 @@ export function MailList({ client, route, go, counts, accounts, openId, onOpen, 
       {topBar}
       <List
         onScroll={onScroll} scrollEventThrottle={16} keyboardDismissMode="on-drag" contentInsetAdjustmentBehavior={native ? 'automatic' : undefined}
-        data={gone.size ? threads.filter((x) => !gone.has(x.id)) : threads} keyExtractor={(x) => String(x.id)} ListHeaderComponent={selMode || (native && !(route.box === 'inbox' && !route.q) && !(ai && tabs?.search)) ? undefined : header} ListFooterComponent={footer ?? undefined}
+        data={gone.size ? threads.filter((x) => !gone.has(x.id)) : threads} keyExtractor={(x) => String(x.id)} ListHeaderComponent={selMode || (native && !offline && !(route.box === 'inbox' && !route.q) && !(ai && tabs?.search)) ? undefined : header} ListFooterComponent={footer ?? undefined}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); setPulls((n) => n + 1); load(false); }} tintColor={c.text3} />}
         onEndReachedThreshold={0.5} onEndReached={() => { if (cursor && !loading) load(true); }}
         renderItem={({ item }) => (
@@ -223,6 +243,25 @@ export function MailList({ client, route, go, counts, accounts, openId, onOpen, 
             onPress={() => (selMode ? toggle(item.id) : onOpen(item.id))} onLongPress={() => (tabs && !selMode ? tabs.onPeek(item) : toggle(item.id))}
             onSwipe={(k) => swiped(item, k)} />
         )} />
+    </View>
+  );
+}
+
+/** Yüklenirken satır iskeleti (hareketsiz: liste sık açılır). */
+function ListSkeleton({ phone }: { phone: boolean }) {
+  const { c, look } = useTheme();
+  const sh = rowShape(look, phone);
+  return (
+    <View accessibilityLabel={t('loading')} accessibilityLiveRegion="polite">
+      {[0, 1, 2, 3, 4, 5].map((i) => (
+        <View key={i} style={{ flexDirection: 'row', gap: 12, paddingVertical: sh.padV + 4, paddingLeft: phone ? 20 : 24, paddingRight: 16 }}>
+          <View style={{ width: sh.avatar, height: sh.avatar, borderRadius: sh.avatar / 2, backgroundColor: c.fill2 }} />
+          <View style={{ flex: 1, gap: 8, paddingTop: 4 }}>
+            <View style={{ height: 12, width: '45%', borderRadius: 6, backgroundColor: c.fill2 }} />
+            <View style={{ height: 12, width: i % 2 ? '70%' : '85%', borderRadius: 6, backgroundColor: c.fill2 }} />
+          </View>
+        </View>
+      ))}
     </View>
   );
 }

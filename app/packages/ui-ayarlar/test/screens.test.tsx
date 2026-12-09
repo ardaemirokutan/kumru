@@ -176,6 +176,26 @@ describe('ayarlar', () => {
     await waitFor(() => expect(calls.find((c) => c[0] === 'PATCH')?.[2]).toMatchObject({ ai_provider: 'anthropic', ai_api_key: 'sk-test-123' }));
   });
 
+  it('klavye kısayolları: yalnız keys verilince satır görünür; sayfa tuşları listeler', async () => {
+    const { api } = mkApi(base);
+    const v = render(<SettingsScreen api={api} theme={lightTheme} t={t} />);
+    expect(await screen.findByText(T('set.language'))).toBeTruthy();
+    expect(screen.queryByText(T('help.title'))).toBeNull();
+    v.unmount();
+    render(<SettingsScreen api={api} theme={lightTheme} t={t} keys />);
+    fireEvent.click(await screen.findByRole('button', { name: new RegExp(T('help.title')) }));
+    expect(await screen.findByText(T('help.jk'))).toBeTruthy();
+    expect(screen.getByText('j / k')).toBeTruthy();
+    expect(screen.getByText('#')).toBeTruthy();
+    expect(screen.getByText('Esc')).toBeTruthy();
+  });
+
+  it('AI sayfası postanın nereye gittiğini söyler', async () => {
+    const { api } = mkApi(base);
+    render(<SettingsScreen api={api} theme={lightTheme} t={t} initialPage="ai" />);
+    expect(await screen.findByText(T('ai.where'))).toBeTruthy();
+  });
+
   it('hesap sil: onay sorar, onaylanınca DELETE', async () => {
     const { api, calls } = mkApi({ ...base, 'DELETE /api/accounts/1': { ok: true } });
     render(<SettingsScreen api={api} theme={lightTheme} t={t} initialPage="account:1" />);

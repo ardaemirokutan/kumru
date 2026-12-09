@@ -116,7 +116,7 @@ export class KumruClient {
   // AI uçları (API.md §13). Hepsi yalnız okur/öneri döner; çıktı düz metin basılır, hiçbir şey kendiliğinden uygulanmaz.
   aiToday() { return this.request<AiToday>('POST', '/api/ai/today', { tz: new Date().getTimezoneOffset(), language: lang() }); }
   aiSummary(threadId: number) { return this.request<AiSummary>('POST', '/api/ai/summary', { thread_id: threadId, language: lang() }); }
-  aiTranslate(messageId: number) { return this.request<{ text: string; language: string; truncated: boolean }>('POST', '/api/ai/translate', { message_id: messageId }); }
+  aiTranslate(messageId: number) { return this.request<{ text: string; language: string; truncated: boolean }>('POST', '/api/ai/translate', { message_id: messageId, language: lang() }); }
   aiAsk(question: string) { return this.request<AiAnswer>('POST', '/api/ai/ask', { question, language: lang() }); }
   aiRewrite(text: string, mode: 'fix' | 'shorten' | 'formal' | 'friendly') { return this.request<{ text: string }>('POST', '/api/ai/rewrite', { text, mode }); }
   undo(token: string) { return this.request('POST', '/api/undo', { token }); }

@@ -36,6 +36,28 @@ const D: Record<string, [string, string]> = {
   'today.act.reply': ['Yanıtla', 'Reply'], 'today.act.read': ['Oku', 'Read'],
   'today.todo.n': ['Bugün {n} iş var', '{n} things for today'],
   'today.todo.all': ['Hepsi tamam', 'All done'],
+  // Çeviri şeridi (dil istemcide kestirilir).
+  'tr.strip': ['Bu posta {lang}', 'This message is in {lang}'], 'tr.done': ['Çevrildi ({lang})', 'Translated ({lang})'],
+  'tr.orig': ['Orijinali göster', 'Show original'], 'tr.again': ['Çeviriyi göster', 'Show translation'],
+  'err.tr_empty': ['Çeviri boş döndü; model bir şey yazmadı.', 'The translation came back empty; the model wrote nothing.'],
+  'lang.en': ['İngilizce', 'English'], 'lang.tr': ['Türkçe', 'Turkish'], 'lang.de': ['Almanca', 'German'], 'lang.fr': ['Fransızca', 'French'],
+  'lang.es': ['İspanyolca', 'Spanish'], 'lang.it': ['İtalyanca', 'Italian'], 'lang.nl': ['Felemenkçe', 'Dutch'], 'lang.pt': ['Portekizce', 'Portuguese'],
+  'lang.ru': ['Rusça', 'Russian'], 'lang.ar': ['Arapça', 'Arabic'], 'lang.ja': ['Japonca', 'Japanese'], 'lang.zh': ['Çince', 'Chinese'],
+  // Gizlilik: AI'ya ne gitti.
+  'ai.sent': ['AI: bu posta {p} sunucusuna gönderildi', 'AI: this message was sent to {p}'],
+  'ai.sent.any': ['AI: bu posta seçtiğin sağlayıcıya gönderildi', 'AI: this message was sent to your chosen provider'],
+  'ai.sent.local': ['AI: bu cihazdaki modelde işlendi, dışarı gitmedi', 'AI: handled by the model on this device; nothing left it'],
+  'ai.sent.demo': ['AI: demo modeli, posta hiçbir yere gönderilmedi', 'AI: demo model; the message was not sent anywhere'],
+  'ai.where': ['Postaların yalnız açtığın AI özellikleri için ve yalnız seçtiğin sağlayıcıya gider. Reklam ve izleme yok.', 'Your mail goes only to the provider you pick, and only for the AI features you turn on. No ads, no tracking.'],
+  // Klavye kısayolları (iPad / masaüstü).
+  'help.h': ['Donanım klavyesiyle; yazı alanında değilken çalışır.', 'With a hardware keyboard; works when you are not typing in a field.'],
+  // Boş / hata / çevrimdışı durumları.
+  'empty.inbox.done.t': ['Her şey okundu', 'All caught up'], 'empty.inbox.done.d': ['Bu sekmede bekleyen posta yok. Yeni posta gelince burada görünür.', 'Nothing waiting in this tab. New mail will show up here.'],
+  'empty.first.t': ['Postaların geliyor', 'Your mail is on its way'], 'empty.first.d': ['İlk eşitleme sürüyor; postalar birkaç dakika içinde burada görünür.', 'The first sync is running; mail shows up here in a few minutes.'],
+  'empty.search.q': ['"{q}" için sonuç yok', 'No results for "{q}"'],
+  'search.clear': ['Aramayı temizle', 'Clear search'],
+  'offline.strip': ['Çevrimdışı: posta sunucusuna ulaşılamıyor. Bağlantı gelince kendiliğinden eşitlenir.', 'Offline: cannot reach the mail server. It syncs on its own when the connection is back.'],
+  'list.offline': ['Kumru\'ya ulaşılamadı', 'Could not reach Kumru'],
   'set.advanced.h': ['Kurallar, reddedilen göndericiler ve cihaz eşleştirme.', 'Rules, blocked senders and device pairing.'],
 };
 
