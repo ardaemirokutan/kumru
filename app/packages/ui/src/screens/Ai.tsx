@@ -127,17 +127,11 @@ export function AiPanel({ children, onPress, label }: { children: React.ReactNod
 let setupHidden = false;   // "AI'yı aç" kartı kapatılınca bu oturumda yeniden çıkmaz
 const dayKey = () => { const d = new Date(); return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`; };
 
-// GEÇİCİ (Arda seçene dek; 2026-12-09 "Bugün göz yoruyor, daha sade olsun"): üç sade görünüm. Seçimden sonra tek olana inilir.
-// A: tek satırlık ince özet şeridi. B: başlığın altında en acil maddenin küçük gri satırı. C: gelen kutusunda hiçbir şey yok (yalnız sekme).
-export type BugunStil = 'A' | 'B' | 'C';
-export let bugunStil: BugunStil = 'A';
-export const setBugunStil = (s: BugunStil) => { bugunStil = s; };
-
 /** Gelen Kutusu üstündeki "Bugün" satırı: AI açıksa kendiliğinden (saatte en çok bir kez) üretilir; dokununca Bugün ekranı. */
 export function TodayCard({ client, ai, onOpen, refresh }: { client: KumruClient; ai: AiState; onOpen: () => void; refresh: number }) {
   const { c } = useTheme();
   const [hide, setHide] = useState(setupHidden);
-  const on = ai.on === true && !!ai.f.today && bugunStil !== 'C';   // C: istek de yok
+  const on = ai.on === true && !!ai.f.today;
   const key = on ? `today:${lang()}:${dayKey()}` : null;
   const r = useAi<AiToday>(key, HOUR, () => client.aiToday(), client);
   useEffect(() => { if (refresh && key) r.retry(); }, [refresh]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -150,16 +144,8 @@ export function TodayCard({ client, ai, onOpen, refresh }: { client: KumruClient
   const items = r.data?.items || [];
   const w = items.filter((x) => x.kind === 'waiting').length, i = items.length - w;
   const line = r.loading ? t('today.line.loading')
-    : bugunStil === 'B' ? items[0]?.text || t('today.line.none')
     : w && i ? t('today.line.both', { i, w }) : w ? t('today.line.w', { w }) : i ? t('today.line.i', { i }) : t('today.line.none');
   const press = r.data ? onOpen : undefined;
-  if (bugunStil === 'B') return (
-    <Pressable accessibilityRole="button" accessibilityLabel={`${t('box.today')}: ${line}`} onPress={press} hitSlop={10}
-      style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 24, paddingHorizontal: 16, marginTop: -4, marginBottom: 12, opacity: pressed ? 0.6 : 1 })}>
-      <Icon name="sparkles" size={13} color={c.text3} />
-      <Text numberOfLines={1} style={{ flex: 1, fontSize: 13, color: c.text3 }}>{line}</Text>
-    </Pressable>
-  );
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={`${t('box.today')}: ${line}`} onPress={press}
       style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, marginHorizontal: 16, marginBottom: 8, opacity: pressed ? 0.6 : 1 })}>
