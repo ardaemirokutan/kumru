@@ -42,7 +42,7 @@ pub fn seed(app: &App, db: &Connection, now: i64) -> Res<()> {
             }
         }
         // FTS dizini dökümde yoktur; postalardan yeniden kurulur (ingest ile aynı içerik).
-        exec(db, "INSERT INTO messages_fts (rowid, subject, sender, body) SELECT id, subject, from_name || ' ' || from_email, substr(text, 1, 100000) FROM messages", [])?;
+        exec(db, crate::db::migration_4().split_once('\n').map(|x| x.1).unwrap_or(""), [])?; // katlamalı FTS (göç 4 ile aynı)
         Ok(())
     })?;
     *app.settings_cache.guard() = None;

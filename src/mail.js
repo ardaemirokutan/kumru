@@ -90,7 +90,18 @@ function remember(app, prior) {
 }
 
 /** opts (yalnız sunucu içi; istek gövdesinden gelmez): silent = olay yayma, noUndo = geri alma jetonu üretme. */
-export async function applyAction(app, body, { silent = false, noUndo = false } = {}) {
+// Posta eylemleri (taşıma, bayrak, geri alma) tek sırada: aynı postaya eşzamanlı iki taşıma (arşiv + çöp) bayat klasör/uid ile
+// çalışmasın (ikinci taşıma sunucuda boşa gider, yerelde uid'siz hayalet kalırdı). Postalar sıra gelince okunur.
+function inOrder(app, fn) {
+  const run = (app.actionQueue || Promise.resolve()).then(fn, fn);
+  app.actionQueue = run.catch(() => {});
+  return run;
+}
+
+export function applyAction(app, body, opts) { return inOrder(app, () => applyActionNow(app, body, opts)); }
+export function undo(app, token) { return inOrder(app, () => undoNow(app, token)); }
+
+async function applyActionNow(app, body, { silent = false, noUndo = false } = {}) {
   const { action } = body;
   if (!ACTIONS.includes(action)) throw new HttpError(400, 'bad_request', 'geçersiz action');
   let msgs = resolveMessages(app.db, body);
@@ -244,7 +255,7 @@ function threadIdsOf(db, ids) {
   return [...out];
 }
 
-export async function undo(app, token) {
+async function undoNow(app, token) {
   const entry = app.undo.get(token);
   if (!entry) throw new HttpError(404, 'not_found', 'Geri alınacak işlem bulunamadı ya da süresi doldu');
   app.undo.delete(token);

@@ -3,7 +3,7 @@ import { ImapFlow } from 'imapflow';
 import nodemailer from 'nodemailer';
 import net from 'node:net';
 import { decrypt } from './secret.js';
-import { ingest, deleteMessages } from './store.js';
+import { ingest, deleteMessages, STALE_COPIES } from './store.js';
 import { tx } from './db.js';
 import { onNewInboxMessage } from './mail.js';
 
@@ -294,6 +294,10 @@ export class ImapBackend {
       // Gelen kutusu önce (kullanıcı ilk onu görür); Gmail'de "Tüm Postalar" en son: diğer klasörlerde olan posta orada yeniden indirilmez.
       const folders = app.db.prepare("SELECT * FROM folders WHERE account_id = ? AND synced = 1 ORDER BY role = 'archive', role <> 'inbox', id").all(this.accountId);
       for (const f of folders) { if (this.stopped) return; await this.syncFolder(f); } // withBox her işten sonra gelen kutusuna döner: IDLE orada
+      if (!this.isGmail()) {
+        const stale = app.db.prepare(STALE_COPIES).all(this.accountId).map((r) => r.id);
+        if (stale.length) { deleteMessages(app.db, stale); app.emit('mail', {}); }
+      }
       this.setStatus('connected');
     } catch (e) {
       const err = explainError(e);
@@ -327,7 +331,11 @@ export class ImapBackend {
         const limit = app.settings.get().sync_limit;
         const minUid = minOf(local.keys());
         const range = minUid ? `${minUid}:*` : `${Math.max(1, c.mailbox.exists - limit + 1)}:*`;
-        for await (const m of c.fetch(range, { uid: true, flags: true }, { uid: !!minUid })) { remote.set(m.uid, m.flags || new Set()); if (gmail && m.emailId) gmIds.set(m.uid, String(m.emailId)); }
+        for await (const m of c.fetch(range, { uid: true, flags: true }, { uid: !!minUid })) {
+          // \Deleted işaretli (başka istemcide silinmiş, henüz EXPUNGE edilmemiş) posta silinmiş sayılır: indirilmez, yerelde kalmaz.
+          if (m.flags?.has('\\Deleted')) continue;
+          remote.set(m.uid, m.flags || new Set()); if (gmail && m.emailId) gmIds.set(m.uid, String(m.emailId));
+        }
       }
       // Sunucuda silinenler + (Tüm Postalar'da) artık başka klasörde de yerel kopyası olanlar.
       const gone = [...local.values()].filter((r) => !remote.has(r.uid) || (allMail && elsewhere(r.gm_msgid)));

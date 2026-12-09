@@ -29,6 +29,8 @@ struct Mbox {
     /// Kabul edilen XOAUTH2 erişim anahtarları; `once` içindekiler yalnız bir kez kabul edilir.
     tokens: Vec<String>,
     once: Vec<String>,
+    /// Başka istemcinin \Deleted işaretlediği (EXPUNGE edilmemiş) uid'ler.
+    deleted: Vec<u32>,
 }
 type Shared = Arc<Mutex<Mbox>>;
 
@@ -96,6 +98,7 @@ async fn server(m: Shared) -> Fake {
             return vec![ok(tag, "STORE tamam")];
         }
         let gmail = st.gmail;
+        let deleted = st.deleted.clone();
         let msgs: Vec<(usize, u32, Option<u64>, bool)> = st.boxes.iter().find(|b| b.0 == st.selected).map(|b| b.2.iter().enumerate().map(|(i, m)| (i + 1, m.uid, m.gm, m.seen)).collect()).unwrap_or_default();
         let max = msgs.iter().map(|m| m.1).max().unwrap_or(0);
         let gmx = |g: Option<u64>| g.filter(|_| gmail).map(|g| format!(" X-GM-MSGID {g} X-GM-THRID {g}")).unwrap_or_default();
@@ -118,7 +121,8 @@ async fn server(m: Shared) -> Fake {
             return vec![format!("{tag} NO sunucu hatasi")];
         }
         let mut out: Vec<String> = sel.iter().map(|(seq, uid, g, seen)| {
-            let fl = if *seen { "\\Seen" } else { "" };
+            let fl = [if *seen { "\\Seen" } else { "" }, if deleted.contains(uid) { "\\Deleted" } else { "" }].join(" ");
+            let fl = fl.trim();
             if items.contains("BODY.PEEK[]") {
                 format!("* {seq} FETCH (UID {uid} BODY[] {})", lit(&raw(*uid)))
             } else if items.contains("BODYSTRUCTURE") {
@@ -353,4 +357,25 @@ async fn gmail_gonderilenler_duzenli_yoklamayla_gorunur() {
     }
     b.stop().await;
     assert_eq!(roles(&app), ["sent:false"]);
+}
+
+// Senkron (yorumlar: "silinen posta geri geliyor"): başka istemcide \Deleted işaretlenen, henüz EXPUNGE edilmemiş posta
+// yerelden kalkar, sonraki eşitlemede geri gelmez; ilk eşitlemede zaten işaretli olan hiç inmez.
+#[tokio::test]
+async fn deleted_isaretli_posta_yerelden_kalkar_ve_geri_gelmez() {
+    let m = mbox(vec![("INBOX", "\\HasNoChildren", vec![1, 2, 3])]);
+    m.lock().unwrap().deleted = vec![3];
+    let srv = server(m.clone()).await;
+    let app = plain_app();
+    let id = add_account(&app, srv.port, "password", "custom");
+    let b = backend(&app, id);
+    let uids = || rows(&app.db(), "SELECT uid FROM messages ORDER BY uid", []).unwrap().iter().map(|r| gi(r, "uid")).collect::<Vec<_>>();
+    b.sync_all(&app).await.unwrap();
+    assert_eq!(uids(), vec![1, 2]);
+    m.lock().unwrap().deleted.push(2);
+    b.sync_all(&app).await.unwrap();
+    assert_eq!(uids(), vec![1]);
+    b.sync_all(&app).await.unwrap();
+    assert_eq!(uids(), vec![1], "sonraki eşitlemede geri gelmez");
+    b.stop().await;
 }

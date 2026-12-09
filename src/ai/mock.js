@@ -7,10 +7,12 @@ const CAT_WORDS = [['invoice', /fatura|invoice|makbuz|receipt/i], ['newsletter',
 export function mockComplete({ task, input }) {
   if (task === 'summary') {
     const msgs = input.messages;
-    const points = msgs.slice(-3).map((m) => `${m.from_name || m.from_email}: ${firstSentence(m.text)}`);
+    const last = msgs.slice(-3);
+    const points = last.map((m) => `${m.from_name || m.from_email}: ${firstSentence(m.text)}`);
+    const sources = last.map((m, i) => ({ point: i + 1, quote: firstSentence(m.text) }));
     const q = [...msgs].reverse().find((m) => !m.from_me && /\?/.test(m.text));
     const asked = q ? (q.text.replace(/\s+/g, ' ').match(/[^.!?\n]{3,200}\?/)?.[0] || '').trim() : '';
-    return JSON.stringify({ points, asked_of_you: asked });
+    return JSON.stringify({ points, asked_of_you: asked, sources });
   }
   if (task === 'draft') {
     const last = input.messages[input.messages.length - 1];

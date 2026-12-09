@@ -63,7 +63,13 @@ pub fn view(app: &App, a: &Obj) -> J {
         "auth": Some(gs(a, "auth")).filter(|s| !s.is_empty()).unwrap_or("password"), "status": status,
         "id": a["id"], "name": a["name"], "email": a["email"], "provider": a["provider"], "username": a["username"], "signature": a["signature"], "is_gmail": gb(a, "is_gmail"),
         "imap": { "host": a["imap_host"], "port": a["imap_port"], "security": a["imap_security"] }, "smtp": { "host": a["smtp_host"], "port": a["smtp_port"], "security": a["smtp_security"] },
+        "school_suggestion": school_suggestion(gs(a, "email"), gs(a, "provider")),
     })
+}
+/// Okul hesabı olabilir (Microsoft 365 ya da .edu/.k12 alanı): arayüz "Bu alanı Okul'a ekle?" diye sorar (school_domains'te yoksa).
+pub fn school_suggestion(email: &str, provider: &str) -> Option<String> {
+    let d = email.to_lowercase().split('@').nth(1).unwrap_or("").to_string();
+    (!d.is_empty() && (provider == "microsoft365" || re!(r"(^|\.)(edu|k12)(\.[a-z]{2,3})*$").is_match(&d))).then_some(d)
 }
 pub fn list_accounts(app: &App, db: &Connection) -> Res<J> {
     Ok(J::Array(rows(db, "SELECT * FROM accounts ORDER BY id", [])?.iter().map(|a| view(app, a)).collect()))

@@ -73,12 +73,16 @@ pub fn patch(app: &App, db: &Connection, body: &Obj) -> Res<J> {
         } else if k == "ai_features" {
             let feats = def.as_object().cloned().unwrap_or_default();
             if !v.as_object().is_some_and(|o| o.iter().all(|(f, on)| feats.contains_key(f) && on.is_boolean())) { return Err(bad("ai_features geçersiz")); }
+        } else if k == "school_domains" {
+            let ok = v.as_array().is_some_and(|a| a.len() <= 50 && a.iter().all(|d| d.as_str().is_some_and(|d| crate::re!(r"(?i)^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$").is_match(d.strip_prefix('@').unwrap_or(d)))));
+            if !ok { return Err(bad("school_domains alan adı listesi olmalı (ör. \"okul.example.com\", en çok 50)")); }
         } else if js_type(v) != js_type(def) {
             return Err(bad(format!("{k} türü yanlış")));
         }
         if k == "undo_send_seconds" && !int_in(v, 0, 120) { return Err(bad("undo_send_seconds 0-120 olmalı")); }
         if k == "sync_limit" && !int_in(v, 10, 5000) { return Err(bad("sync_limit 10-5000 olmalı")); }
         if k == "attachment_lazy_bytes" && !int_in(v, 0, 100 * 1024 * 1024) { return Err(bad("attachment_lazy_bytes 0-104857600 olmalı")); }
+        if k == "attachment_keep_days" && !int_in(v, 0, 3650) { return Err(bad("attachment_keep_days 0-3650 olmalı")); }
         let sv = v.as_str().unwrap_or("");
         if k == "ai_base_url" && !sv.is_empty() && !crate::re!(r"^https?://[^\s]+$").is_match(sv) { return Err(bad("ai_base_url http(s) adresi olmalı")); }
         if k.starts_with("oauth_") && !crate::re!(r"^[A-Za-z0-9_.-]{0,200}$").is_match(sv) { return Err(bad(format!("{k} geçersiz (harf, rakam, nokta, tire)"))); }
@@ -86,6 +90,13 @@ pub fn patch(app: &App, db: &Connection, body: &Obj) -> Res<J> {
             let mut f = cur["ai_features"].as_object().cloned().unwrap_or_default();
             f.extend(v.as_object().cloned().unwrap_or_default());
             J::Object(f)
+        } else if k == "school_domains" {
+            let mut out: Vec<String> = Vec::new();
+            for d in v.as_array().into_iter().flatten().filter_map(|d| d.as_str()) {
+                let d = d.strip_prefix('@').unwrap_or(d).to_lowercase();
+                if !out.contains(&d) { out.push(d); }
+            }
+            json!(out)
         } else {
             v.clone()
         };
@@ -97,6 +108,11 @@ pub fn patch(app: &App, db: &Connection, body: &Obj) -> Res<J> {
     }
     for (k, v) in &next {
         write(db, k, &v.to_string())?;
+    }
+    // Yeni okul alanından önceden gelmiş postalar da Okul'a geçer (kullanıcının elle verdiği kategoriye dokunulmaz).
+    // shortcut: alan listeden çıkarılınca eski postalar Okul'da kalır (başlıklar saklanmadığı için yeniden sınıflandırılamaz).
+    for d in next.get("school_domains").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|d| d.as_str()) {
+        exec(db, "UPDATE messages SET category = 'school', needs_reply = 0 WHERE category_source IN ('rule','ai') AND (lower(from_email) LIKE ? OR lower(from_email) LIKE ?)", [format!("%@{d}"), format!("%.{d}")])?;
     }
     // Anahtar, kaydedildiği sağlayıcı ve adrese bağlıdır: biri değişirse eski anahtar yeni adrese gitmesin diye silinir.
     if ["ai_provider", "ai_base_url"].iter().any(|k| next.get(*k).is_some_and(|v| v != g(&cur, k))) {

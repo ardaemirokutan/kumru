@@ -68,7 +68,7 @@ async fn anthropic_istegi_ve_istem_kurma() {
     let (app, calls) = app_with(reply(|_| claude(r#"{"points":["Kod geldi."],"asked_of_you":""}"#)), anthropic());
     let tid = otp_thread(&app);
     let out = ai::summarize(&app, &obj(json!({ "thread_id": tid }))).await.unwrap();
-    assert_eq!(out, json!({ "points": ["Kod geldi."], "asked_of_you": null, "truncated": false }));
+    assert_eq!(out, json!({ "points": ["Kod geldi."], "asked_of_you": null, "sources": [], "truncated": false }));
     let c = calls.lock().unwrap()[0].clone();
     assert_eq!((c.method.as_str(), c.url.as_str()), ("POST", "https://api.anthropic.com/v1/messages"));
     assert_eq!([c.header("x-api-key"), c.header("anthropic-version"), c.header("content-type")], [Some("sk-ant-test"), Some("2026-10-21"), Some("application/json")]);
@@ -169,7 +169,7 @@ async fn siniflandirma_uydurma_sira_yok_sayilir_ve_yalniz_yerel_etiket() {
     assert_eq!((gs(&m, "category"), gs(&m, "category_source")), ("invoice", "ai"));
     assert_eq!(int(&app.db(), "SELECT COUNT(*) FROM outbox", []).unwrap(), outbox, "hiçbir şey gönderilmez");
     let c = calls.lock().unwrap()[0].clone();
-    assert_eq!(c.body["output_config"]["format"]["schema"]["properties"]["items"]["items"]["properties"]["category"]["enum"], json!(["important", "other", "newsletter", "notification", "invoice"]));
+    assert_eq!(c.body["output_config"]["format"]["schema"]["properties"]["items"]["items"]["properties"]["category"]["enum"], json!(["important", "other", "newsletter", "notification", "invoice", "school"]));
     // Şema dışı kategori reddedilir.
     let (bad, _) = app_with(reply(|_| claude(r#"{"items":[{"n":1,"category":"trash","needs_reply":false}]}"#)), anthropic());
     kumru_core::settings::patch(&bad, &bad.db(), &obj(json!({ "ai_features": { "classify": true } }))).unwrap();

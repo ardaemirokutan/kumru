@@ -1,5 +1,13 @@
 // Rule-based split inbox, used when AI is off (and as the starting point when it is on).
-export const CATEGORIES = ['important', 'other', 'newsletter', 'notification', 'invoice'];
+export const CATEGORIES = ['important', 'other', 'newsletter', 'notification', 'invoice', 'school'];
+// Okul duyurusu kalıbı (konu): okul alan adı ayarlanmamış olsa da e-Okul, veli bilgilendirmesi, karne gibi postalar.
+const SCHOOL = /(^|[^a-zçğıöşü])((e-?okul|veli bilgilendirme|okul duyurusu|karne)([^a-zçğıöşü]|$)|veli toplant)/i;
+
+/** Gönderen alanı (ya da alt alanı) okul alan adlarından biri mi (ayar: school_domains). */
+export function schoolDomain(from, domains) {
+  const f = String(from || '').toLowerCase();
+  return (domains || []).some((d) => f.endsWith('@' + d) || f.endsWith('.' + d));
+}
 
 const INVOICE = /\b(fatura|faturanız|invoice|receipt|makbuz|dekont|ekstre|statement|e-arşiv|ödeme alındı|payment received)\b/i;
 const NOREPLY = /^(no-?reply|do-?not-?reply|noreply|notifications?|alerts?|bildirim|info|mailer-daemon|postmaster|security|account)[@+.-]/i;
@@ -17,7 +25,7 @@ export function replyCandidate(m, myEmails) {
     && !INVITE.test(m.subject || '') && !(m.attachments || []).some((a) => /\.ics$/i.test(a.filename || ''));
 }
 
-/** m: {from_email, subject, text, headers(Map-like get), to:[{email}], attachments:[{filename}]}, ctx: {myEmails:Set, isContact(email)} */
+/** m: {from_email, subject, text, headers(Map-like get), to:[{email}], attachments:[{filename}]}, ctx: {myEmails:Set, isContact(email), schoolDomains:[alan]} */
 export function classify(m, ctx = {}) {
   const h = (k) => (m.headers?.get?.(k) ?? '').toString();
   const subject = m.subject || '';
@@ -28,7 +36,8 @@ export function classify(m, ctx = {}) {
   const attNames = (m.attachments || []).map((a) => a.filename || '').join(' ');
 
   let category;
-  if (INVOICE.test(subject) || /fatura|invoice|receipt/i.test(attNames) || (auto && INVOICE.test(body.slice(0, 800)))) category = 'invoice';
+  if (schoolDomain(from, ctx.schoolDomains) || SCHOOL.test(subject)) category = 'school';
+  else if (INVOICE.test(subject) || /fatura|invoice|receipt/i.test(attNames) || (auto && INVOICE.test(body.slice(0, 800)))) category = 'invoice';
   else if (bulk) category = 'newsletter';
   else if (auto || CODE.test(subject) || CODE.test(body.slice(0, 500))) category = 'notification';
   else {

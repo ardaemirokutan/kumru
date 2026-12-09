@@ -5,7 +5,7 @@ use crate::authcheck::sender_warning;
 use crate::classify::{classify, rule_matches, ClassifyIn, RuleView};
 use crate::db::*;
 use crate::html::{analyze_html, html_to_text, render_html, RenderOpts};
-use crate::search::{page_size, parse_query};
+use crate::search::{fts_fold, page_size, parse_query};
 use crate::unsubscribe::parse_list_unsubscribe;
 use crate::util::*;
 use crate::{re, settings};
@@ -131,6 +131,11 @@ pub struct NewMessage {
 }
 
 /// Bir postayı saklar. Yeni posta kimliğini (zaten varsa var olanı) döner.
+/// Ayardaki okul alan adları (school_domains).
+pub fn school_domains(app: &App, db: &Connection) -> Res<Vec<String>> {
+    Ok(crate::settings::get(app, db)?["school_domains"].as_array().map(|a| a.iter().filter_map(|d| d.as_str().map(String::from)).collect()).unwrap_or_default())
+}
+
 pub fn ingest(app: &App, db: &Connection, m: &NewMessage) -> Res<i64> {
     let folder_role = row(db, "SELECT role FROM folders WHERE id = ?", [m.folder_id])?.and_then(|f| f["role"].as_str().map(String::from));
     let refs: Vec<String> = {
@@ -151,7 +156,7 @@ pub fn ingest(app: &App, db: &Connection, m: &NewMessage) -> Res<i64> {
     let to_only: Vec<String> = m.to.iter().map(|a| a.email.clone()).collect();
     let names: Vec<String> = m.attachments.iter().map(|a| a.filename.clone()).collect();
     let (mut category, mut needs_reply) = classify(
-        &ClassifyIn { from_email: &m.from.email, subject: &m.subject, text: &text, headers: &m.headers, to: &to_only, attachment_names: &names },
+        &ClassifyIn { from_email: &m.from.email, subject: &m.subject, text: &text, headers: &m.headers, to: &to_only, attachment_names: &names, school_domains: &school_domains(app, db)? },
         &|e| mine.contains(e),
         &|e| exists(db, "SELECT 1 FROM contacts WHERE email = ? AND (sent_to = 1 OR screen = 'accepted')", [e]).unwrap_or(false),
     );
@@ -195,7 +200,7 @@ pub fn ingest(app: &App, db: &Connection, m: &NewMessage) -> Res<i64> {
             exec(db, "INSERT INTO attachments (message_id, filename, mime, size, cid, inline, content, part) VALUES (?,?,?,?,?,?,?,?)",
                 params![id, a.filename, a.mime, a.size, a.cid, a.inline, a.content, a.part])?;
         }
-        exec(db, "INSERT INTO messages_fts (rowid, subject, sender, body) VALUES (?,?,?,?)", params![id, m.subject, format!("{} {}", m.from.name, m.from.email), cut(&text, 100000)])?;
+        exec(db, &format!("INSERT INTO messages_fts (rowid, subject, sender, body) VALUES (?, {}, {}, {})", fts_fold("?"), fts_fold("?"), fts_fold("?")), params![id, m.subject, format!("{} {}", m.from.name, m.from.email), cut(&text, 100000)])?;
         if folder_role.as_deref() == Some("sent") {
             for a in &to_all {
                 exec(db, "INSERT INTO contacts (email, sent_to) VALUES (?, 1) ON CONFLICT(email) DO UPDATE SET sent_to = 1", [a])?;
@@ -204,6 +209,12 @@ pub fn ingest(app: &App, db: &Connection, m: &NewMessage) -> Res<i64> {
         Ok(id)
     })
 }
+
+/// Tam eşitlemeden sonra uzlaştırma (Gmail dışı; Gmail'in kendi hayalet temizliği var): uid'siz yerel kopya, aynı Message-ID'li
+/// sunucuda doğrulanmış (uid'li) kopya BAŞKA klasörde varsa bayattır (ör. aynı postaya eşzamanlı arşiv + çöp). Yanlış silinse de
+/// posta sunucudaysa sonraki eşitleme onu yeniden indirir. Node: src/store.js STALE_COPIES (aynı metin).
+pub const STALE_COPIES: &str = "SELECT g.id FROM messages g WHERE g.account_id = ? AND g.uid IS NULL AND g.msgid IS NOT NULL
+    AND EXISTS (SELECT 1 FROM messages o WHERE o.account_id = g.account_id AND o.msgid = g.msgid AND o.folder_id <> g.folder_id AND o.uid IS NOT NULL)";
 
 pub fn delete_messages(db: &Connection, ids: &[i64]) -> Res<()> {
     tx(db, || {
@@ -241,9 +252,14 @@ fn num_sql(v: &str) -> Sql {
     safe_int_f(n).map(Sql::Integer).unwrap_or(if n.is_nan() { Sql::Null } else { Sql::Real(n) })
 }
 
+/// sort: "date" (varsayılan) ya da "relevance" (FTS bm25; metin parçası yoksa tarih). Alaka sırasında cursor "r<kaydırma>".
 pub fn list_threads(app: &App, db: &Connection, q: &HashMap<String, String>) -> Res<J> {
-    let _ = app;
     let get = |k: &str| q.get(k).map(|s| s.as_str()).filter(|s| !s.is_empty());
+    let sort = get("sort").unwrap_or("date");
+    if sort != "date" && sort != "relevance" {
+        return Err(bad("sort 'date' ya da 'relevance' olmalı"));
+    }
+    let (mut cte, mut join, mut rel) = (String::new(), "", false);
     let box_ = q.get("box").map(|s| s.as_str()).unwrap_or("inbox");
     let (mut where_, mut p): (Vec<String>, Vec<Sql>) = (vec![], vec![]);
     if box_ == "folder" {
@@ -263,16 +279,29 @@ pub fn list_threads(app: &App, db: &Connection, q: &HashMap<String, String>) -> 
         p.push(Sql::Text(tab.into()));
     }
     if let Some(query) = get("q") {
-        let pq = parse_query(query);
+        let pq = parse_query(query, app.now());
         where_.extend(pq.where_);
         p.extend(pq.params);
-        if let Some(fts) = pq.fts {
-            where_.push("m.id IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)".into());
-            p.push(Sql::Text(fts));
+        match pq.fts {
+            Some(fts) if sort == "relevance" => {
+                // MATERIALIZED: düzleştirilen alt sorguda bm25() kullanılamaz. Konu ve gönderen gövdeden ağır basar.
+                cte = "WITH s AS MATERIALIZED (SELECT rowid AS rid, bm25(messages_fts, 3.0, 2.0, 1.0) AS score FROM messages_fts WHERE messages_fts MATCH ?) ".into();
+                join = "JOIN s ON s.rid = m.id";
+                p.insert(0, Sql::Text(fts));
+                rel = true;
+            }
+            Some(fts) => {
+                where_.push("m.id IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)".into());
+                p.push(Sql::Text(fts));
+            }
+            None => {}
         }
     }
-    let mut having = "";
-    if let Some(c) = get("cursor") {
+    let (mut having, mut offset) = ("", 0i64);
+    if rel {
+        let n = str_num(get("cursor").unwrap_or("r0").get(1..).unwrap_or(""));
+        offset = if n.is_finite() { (n.trunc() as i64).max(0) } else { 0 };
+    } else if let Some(c) = get("cursor") {
         let parts: Vec<f64> = c.split(':').map(str_num).collect();
         if parts.len() >= 2 && parts[0].is_finite() && parts[1].is_finite() {
             having = "HAVING sort_key < ? OR (sort_key = ? AND tid < ?)";
@@ -280,18 +309,33 @@ pub fn list_threads(app: &App, db: &Connection, q: &HashMap<String, String>) -> 
         }
     }
     let lim = page_size(q.get("limit").map(|s| s.as_str()), 50, 200);
-    p.push(Sql::Integer(lim + 1));
-    let found = rows(db, &format!("SELECT m.thread_id AS tid, MAX(COALESCE(m.woke_at, m.date), COALESCE((SELECT reminded_at FROM threads t WHERE t.id = m.thread_id), 0)) AS sort_key
-    FROM messages m JOIN folders f ON f.id = m.folder_id WHERE {}
-    GROUP BY m.thread_id {having} ORDER BY sort_key DESC, tid DESC LIMIT ?", where_.join(" AND ")), params_from_iter(p))?;
+    p.extend([Sql::Integer(lim + 1), Sql::Integer(offset)]);
+    let found = rows(db, &format!("{cte}SELECT m.thread_id AS tid, MAX(COALESCE(m.woke_at, m.date), COALESCE((SELECT reminded_at FROM threads t WHERE t.id = m.thread_id), 0)) AS sort_key{}
+    FROM messages m JOIN folders f ON f.id = m.folder_id {join} WHERE {}
+    GROUP BY m.thread_id {having} ORDER BY {}sort_key DESC, tid DESC LIMIT ? OFFSET ?", if rel { ", MIN(s.score) AS score" } else { "" }, where_.join(" AND "), if rel { "score ASC, " } else { "" }), params_from_iter(p))?;
     let more = found.len() as i64 > lim;
     let page = &found[..found.len().min(lim as usize)];
     let mut threads = Vec::new();
     for r in page {
         threads.push(thread_summary(db, gi(r, "tid"), box_, r["sort_key"].clone())?);
     }
-    let next = page.last().filter(|_| more).map(|l| format!("{}:{}", l["sort_key"], l["tid"]));
+    let next = page.last().filter(|_| more).map(|l| if rel { format!("r{}", offset + lim) } else { format!("{}:{}", l["sort_key"], l["tid"]) });
     Ok(json!({ "threads": threads, "next_cursor": next }))
+}
+
+/// GET /api/search: list_threads (varsayılan box=all) + uygulanan süzgeçler ve metin parçaları.
+pub fn search(app: &App, db: &Connection, q: &HashMap<String, String>) -> Res<J> {
+    let mut q = q.clone();
+    q.entry("box".into()).or_insert_with(|| "all".into());
+    let pq = parse_query(q.get("q").map(|s| s.as_str()).unwrap_or(""), app.now());
+    let mut out = list_threads(app, db, &q)?;
+    let sort = if q.get("sort").map(|s| s.as_str()) == Some("relevance") && pq.fts.is_some() { "relevance" } else { "date" };
+    if let Some(o) = out.as_object_mut() {
+        o.insert("sort".into(), json!(sort));
+        o.insert("filters".into(), J::Array(pq.filters.iter().map(|(k, v)| json!({ "key": k, "value": v })).collect()));
+        o.insert("terms".into(), json!(pq.terms));
+    }
+    Ok(out)
 }
 
 // Aynı Message-ID birden çok klasörde (Gmail etiketleri): biri tutulur; gelen kutusu kopyası, sonra arşiv dışı kopya yeğlenir.
@@ -362,6 +406,8 @@ pub fn check_proxy_sig(app: &App, url: &str, sig: &str) -> bool {
     ct_eq(proxy_sig(app, url).as_bytes(), sig.as_bytes())
 }
 
+const AUTO_SUMMARY_CHARS: usize = 1500;
+
 pub fn get_thread(app: &App, db: &Connection, thread_id: i64, remote: bool, origin: &str) -> Res<Option<J>> {
     let all = rows(db, "SELECT m.*, f.role, f.path FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.thread_id = ? ORDER BY m.date ASC", [thread_id])?;
     if all.is_empty() {
@@ -416,7 +462,13 @@ pub fn get_thread(app: &App, db: &Connection, thread_id: i64, remote: bool, orig
             "snoozed_until": m["snoozed_until"], "screen": m["screen"], "sender_status": if gb(&contact, "screen") { contact["screen"].clone() } else { J::Null },
         }));
     }
-    Ok(Some(json!({ "thread": thread_summary(db, thread_id, if has_live { "inbox" } else { "trash" }, J::Null)?, "messages": out })))
+    let thread = thread_summary(db, thread_id, if has_live { "inbox" } else { "trash" }, J::Null)?;
+    let st = crate::settings::get(app, db)?;
+    let feat = |k: &str| gb(st["ai_features"].as_object().unwrap_or(&Obj::new()), k);
+    // Uzun okul postası: arayüz açılışta özeti kendiliğinden ister (AI ve ilgili özellikler açıksa).
+    let auto_summary = !gs(&st, "ai_provider").is_empty() && gb(&st, "ai_enabled") && feat("summary") && feat("auto_summary") && thread["category"] == "school"
+        && msgs.iter().any(|m| gs(m, "text").encode_utf16().count() >= AUTO_SUMMARY_CHARS);
+    Ok(Some(json!({ "thread": thread, "auto_summary": auto_summary, "messages": out })))
 }
 
 pub fn list_folders(db: &Connection) -> Res<J> {

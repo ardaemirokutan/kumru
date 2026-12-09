@@ -70,6 +70,10 @@ pub struct App {
     last_unread: Mutex<Option<i64>>,
     classify_gen: AtomicU64,
     classify_running: AtomicBool,
+    /// Posta eylemleri (taşıma, bayrak, geri alma) tek sırada: bkz. mail::apply_action.
+    pub action_lock: tokio::sync::Mutex<()>,
+    /// Son ek budaması (attachment_keep_days), ms.
+    pruned_at: std::sync::atomic::AtomicI64,
     pub demo_seq: AtomicU64,
     closed: AtomicBool,
     me: Weak<App>,
@@ -103,7 +107,7 @@ impl App {
         let app = Arc::new_cyclic(|me| App {
             demo: opts.demo, key, proxy_key: sub("img-proxy"), cookie_key: sub("cookie"), db: Mutex::new(db), settings_cache: Mutex::new(None), models_cache: Mutex::new(None),
             undo: Mutex::new(Vec::new()), loading: Mutex::new(HashMap::new()), bus: broadcast::channel(256).0, last_unread: Mutex::new(None),
-            classify_gen: AtomicU64::new(0), classify_running: AtomicBool::new(false), demo_seq: AtomicU64::new(0), closed: AtomicBool::new(false), opts, me: me.clone(),
+            classify_gen: AtomicU64::new(0), classify_running: AtomicBool::new(false), action_lock: tokio::sync::Mutex::new(()), pruned_at: std::sync::atomic::AtomicI64::new(0), demo_seq: AtomicU64::new(0), closed: AtomicBool::new(false), opts, me: me.clone(),
             backends: Mutex::new(HashMap::new()), sending: tokio::sync::Mutex::new(()), oauth: Default::default(), push: Default::default(),
             google_default, avatars: Default::default(),
         });
@@ -159,7 +163,7 @@ impl App {
     // Yeni gelen postaları (son 3 gün) kendiliğinden sınıflandırır; yalnız ai_features.classify açıksa. Son "mail" olayından 2 sn sonra.
     fn schedule_classify(&self, db: &Connection) {
         let Ok(s) = crate::settings::get(self, db) else { return };
-        if g(&s, "ai_provider").is_null() || !gb(s["ai_features"].as_object().unwrap_or(&Obj::new()), "classify") || self.classify_running.load(Ordering::SeqCst) {
+        if g(&s, "ai_provider").is_null() || !gb(&s, "ai_enabled") || !gb(s["ai_features"].as_object().unwrap_or(&Obj::new()), "classify") || self.classify_running.load(Ordering::SeqCst) {
             return;
         }
         let gen = self.classify_gen.fetch_add(1, Ordering::SeqCst) + 1;
@@ -199,7 +203,15 @@ impl App {
         }
         let r = {
             let db = self.db();
-            crate::mail::wake_snoozed(self, &db, now).and_then(|_| crate::mail::fire_reminders(self, &db, now))
+            crate::mail::wake_snoozed(self, &db, now).and_then(|_| crate::mail::fire_reminders(self, &db, now)).and_then(|_| {
+                // Eklerin yerel saklama süresi (attachment_keep_days): saatte bir, yalnız yeniden indirilebilir ekler.
+                let keep = gi(&crate::settings::get(self, &db)?, "attachment_keep_days");
+                if keep > 0 && now - self.pruned_at.load(Ordering::SeqCst) >= 3_600_000 {
+                    self.pruned_at.store(now, Ordering::SeqCst);
+                    crate::storage::drop_attachments(&db, keep, now)?;
+                }
+                Ok(())
+            })
         };
         let r = match r {
             Ok(_) => crate::outbox::process_outbox(self, now).await,

@@ -14,6 +14,7 @@ import { ImapBackend } from './imap.js';
 import { attachAutoClassify } from './ai/index.js';
 import { createOAuth } from './oauth.js';
 import { createAvatars } from './avatar.js';
+import { dropAttachments } from './storage.js';
 
 /** opts: {dataDir, demo, quiet, pollMs, now} ; dataDir yoksa her şey bellekte (demo/test). */
 export async function createApp(opts = {}) {
@@ -52,12 +53,17 @@ export async function createApp(opts = {}) {
     try { const n = unreadCount(app.db); if (n !== lastUnread) { lastUnread = n; app.emit('unread', { count: n }); } } catch { /* veritabanı kapanırken */ }
   });
 
-  let timer = null, ticking = null, closed = false;
+  let timer = null, ticking = null, closed = false, prunedAt = 0;
   app.tick = (now = Date.now()) => {
     if (closed) return Promise.resolve();
     if (!ticking) {
       ticking = (async () => {
-        try { wakeSnoozed(app, now); fireReminders(app, now); await processOutbox(app, now); } catch (e) { app.log(`zamanlayıcı hatası: ${e.code || e.message}`); }
+        try {
+          wakeSnoozed(app, now); fireReminders(app, now); await processOutbox(app, now);
+          // Eklerin yerel saklama süresi (attachment_keep_days): saatte bir, yalnız yeniden indirilebilir ekler.
+          const keep = app.settings.get().attachment_keep_days;
+          if (keep > 0 && now - prunedAt >= 3600e3) { prunedAt = now; dropAttachments(app, keep, now); }
+        } catch (e) { app.log(`zamanlayıcı hatası: ${e.code || e.message}`); }
       })().finally(() => { ticking = null; });
     }
     return ticking;

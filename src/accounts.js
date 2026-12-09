@@ -45,7 +45,13 @@ export const view = (a, app) => ({
   status: (!app || app.demo || app.opts.backend ? null : app.backends.get(a.id)?.status) || { state: 'connected', error: null, last_sync: null },
   id: a.id, name: a.name, email: a.email, provider: a.provider, username: a.username, signature: a.signature, is_gmail: !!a.is_gmail,
   imap: { host: a.imap_host, port: a.imap_port, security: a.imap_security }, smtp: { host: a.smtp_host, port: a.smtp_port, security: a.smtp_security },
+  school_suggestion: schoolSuggestion(a),
 });
+// Okul hesabı olabilir (Microsoft 365 ya da .edu/.k12 alanı): arayüz "Bu alanı Okul'a ekle?" diye sorar (school_domains'te yoksa).
+export function schoolSuggestion(a) {
+  const d = String(a.email || '').toLowerCase().split('@')[1] || '';
+  return d && (a.provider === 'microsoft365' || /(^|\.)(edu|k12)(\.[a-z]{2,3})*$/.test(d)) ? d : null;
+}
 export const listAccounts = (app) => app.db.prepare('SELECT * FROM accounts ORDER BY id').all().map((a) => view(a, app));
 
 export const probe = (app, c) => (app.opts.testConnection || testConnection)(c); // testler sahte sınama verir

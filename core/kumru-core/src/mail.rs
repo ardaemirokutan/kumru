@@ -183,6 +183,9 @@ pub async fn apply_action(app: &Arc<App>, body: &Obj, o: &ActOpts) -> Res<J> {
     if !ACTIONS.contains(&action) {
         return Err(bad("geçersiz action"));
     }
+    // Eylemler sıraya girer: aynı postaya eşzamanlı iki taşıma (arşiv + çöp) bayat klasör/uid ile çalışmasın
+    // (ikinci taşıma sunucuda boşa gider, yerelde uid'siz hayalet kalırdı). Postalar kilit alındıktan sonra okunur.
+    let _sira = app.action_lock.lock().await;
     let msgs = resolve_messages(&app.db(), g(body, "message_ids"), g(body, "thread_ids"))?;
     if msgs.is_empty() {
         return Err(bad("message_ids ya da thread_ids gerekli"));
@@ -395,6 +398,7 @@ pub fn fire_reminders(app: &App, db: &Connection, now: i64) -> Res<usize> {
 }
 
 pub async fn undo(app: &Arc<App>, token: &str) -> Res<J> {
+    let _sira = app.action_lock.lock().await; // apply_action ile aynı sıra
     let prior = {
         let mut u = app.undo.guard();
         let i = u.iter().position(|e| e.0 == token).ok_or_else(|| err(404, "not_found", "Geri alınacak işlem bulunamadı ya da süresi doldu"))?;

@@ -101,6 +101,7 @@ stdin kapatılınca çıkış kodu 0. `cargo test` Windows'ta koşturulmadı. MS
 | AI uçları | tamam (sahte sağlayıcı) | tamam: Anthropic, OpenAI uyumlu, Ollama, mock | T (gerçek API'ye hiç istek atılmadı) |
 | OAuth: durum, istemci kimliği, Microsoft cihaz kodu, Google loopback + PKCE, yenileme, yeniden giriş | 409 `oauth_unavailable` (Node ile aynı) | tamam | T (gerçek Google/Microsoft ile hiç denenmedi) |
 | XOAUTH2 ile IMAP/SMTP | | tamam | kumru-mail birim testi; arka uçla uçtan uca sınanmadı |
+| v0.6: `/api/search` (süzgeç yanıtı, alaka sırası), `/api/storage`, Okul sekmesi, özet dayanakları, `ai_enabled` | tamam | tamam | T (`tests/v06.rs`), Node `test/unit/v06.test.js` |
 | `/api/demo/event` | tamam | 404 (Node ile aynı) | D |
 | İşleyicide panik | 500 `internal`, süreç ayakta | aynı | T |
 
