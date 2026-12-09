@@ -328,4 +328,14 @@ export const D: Record<string, [string, string]> = {
   "style.canli.h": ["Fuşya ve nane, köşeli renkli avatarlar, kalın başlıklar.", "Fuchsia and mint, squared colorful avatars, heavy titles."],
   "style.keskin": ["Keskin", "Sharp"],
   "style.keskin.h": ["Soğuk gri ve kobalt, küçük köşeler, sıkı satırlar.", "Cool gray and cobalt, small corners, tight rows."],
+  // telefon (yalnız @kumru/ui telefon düzeni; web/ sözlüğünde yok)
+  'm.today': ['Bugün', 'Today'], 'm.select': ['Seç', 'Select'], 'm.more': ['Diğer eylemler', 'More actions'],
+  'm.quick.ph': ['Yanıt yaz', 'Write a reply'], 'm.quick.suggest': ['Öneri yaz', 'Suggest'], 'm.quick.sent': ['Yanıt gönderiliyor...', 'Sending reply...'],
+  'm.prev': ['Önceki konuşma', 'Previous conversation'], 'm.next': ['Sonraki konuşma', 'Next conversation'],
+  'm.phone': ['Bu telefon', 'This phone'],
+  'm.lock': ['Face ID ile kilitle', 'Lock with Face ID'], 'm.lock.h': ['Uygulama açılınca ve arka plandan dönünce kimlik sorulur.', 'Asks for your face or passcode when the app opens or returns.'],
+  'm.lock.none': ['Bu telefonda Face ID ya da parola kurulu değil.', 'Face ID or a passcode is not set up on this phone.'],
+  'm.badge': ['Simgede okunmamış sayısı', 'Unread count on the app icon'], 'm.badge.h': ['Önemli sekmesindeki okunmamışlar. iOS bildirim izni ister.', 'Unread mail in Important. iOS asks for notification permission.'],
+  'm.badge.denied': ['İzin verilmedi; Ayarlar > Bildirimler\'den açabilirsiniz.', 'Permission was not given; you can allow it in Settings > Notifications.'],
+  'm.locked': ['Kilitli', 'Locked'], 'm.unlock': ['Kilidi aç', 'Unlock'],
 };
