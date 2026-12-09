@@ -71,12 +71,19 @@ export function Toast({ msg, bottom = 24 }: { msg: ToastMsg | null; bottom?: num
   );
 }
 
-export function Empty({ title, detail }: { title: string; detail?: string }) {
+/** Boş/hata durumu: başlık, açıklama ve en çok bir eylem (ör. "Yeniden dene", "Aramayı temizle"). */
+export function Empty({ title, detail, action }: { title: string; detail?: string; action?: { label: string; run: () => void } }) {
   const { c } = useTheme();
   return (
     <View style={{ alignItems: 'center', paddingVertical: 56, paddingHorizontal: 24, gap: 6 }}>
       <Text style={{ fontSize: 19, fontWeight: '700', color: c.text, textAlign: 'center' }}>{title}</Text>
       {detail ? <Text style={{ fontSize: 15, color: c.text3, textAlign: 'center' }}>{detail}</Text> : null}
+      {action ? (
+        <Pressable accessibilityRole="button" onPress={action.run} hitSlop={8}
+          style={({ pressed }) => ({ marginTop: 12, minHeight: 44, paddingHorizontal: 20, borderRadius: 99, justifyContent: 'center', backgroundColor: c.accentSoft, opacity: pressed ? 0.7 : 1 })}>
+          <Text style={{ fontSize: 16, fontWeight: '600', color: c.accent }}>{action.label}</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }

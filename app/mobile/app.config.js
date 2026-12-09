@@ -35,7 +35,8 @@ module.exports = ({ config }) => ({
   icon: './assets/icon.png',
   ios: {
     bundleIdentifier: APP.bundleId,
-    supportsTablet: false,
+    // iPad: yatay/dikey döner, geniş ekranda 2-3 sütun (KumruApp kırılımları). Yerel değişiklik: yeni derleme gerekir.
+    supportsTablet: true,
     icon: { light: './assets/icon.png', dark: './assets/icon-dark.png' },
     infoPlist: {
       CFBundleDevelopmentRegion: 'tr',

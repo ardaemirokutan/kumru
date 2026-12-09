@@ -12,6 +12,7 @@ import { makeTheme, type StyleName } from './theme';
 import { Avatar, Icon } from '@kumru/ui/src/ui';
 import { ACCENT_NAMES, DENSITIES, STYLES, ThemeContext as UiTheme, defaultLook, rowShape, type AccentName, type Look } from '@kumru/ui/src/theme';
 import { sysColors } from '@kumru/ui/src/sysColors';
+import { SHORTCUTS } from '@kumru/ui/src/keys';
 
 export interface SettingsProps extends ScreenProps {
   look?: Look;                                       // stil, vurgu, yoğunluk (bu cihazda saklanır, sunucuda değil)
@@ -20,6 +21,7 @@ export interface SettingsProps extends ScreenProps {
   initialPage?: string;                              // doğrudan bir alt sayfada aç (kökün üstüne itilir; ör. 'ai')
   extra?: React.ReactNode;                           // kök sayfanın altına (telefon: "Bu telefon" bölümü); kit bileşenleriyle kurulur
   phone?: PhoneKit;                                  // yalnız telefon: Google girişi, ev sunucusu eşleştirme, OpenRouter
+  keys?: boolean;                                    // donanım klavyesi kısayolları çalışıyor (iPad/masaüstü): listesi gösterilir
   /** Telefon: her sayfa yığında ayrı ekran olarak çizilir (id 'set-<sayfa>'; own: ekran kendi başlığını çizer). pop(id): o
    *  ekran kullanıcı tarafından kapatıldı (geri / kenardan kaydırma). Verilmezse yalnız en üstteki sayfa çizilir. */
   renderStack?: (pages: { id: string; node: React.ReactNode; own?: boolean }[], pop: (id: string) => void) => React.ReactNode;
@@ -32,7 +34,7 @@ export function SettingsScreen(props: SettingsProps) {
 
 const PROVIDER: Record<string, string> = { openrouter: 'OpenRouter', anthropic: 'Anthropic', openai: 'OpenAI', ollama: 'Ollama', mock: 'Demo' };
 
-function Settings({ onClose, look = defaultLook, onLookChange, onSettingsChange, initialPage = 'root', extra, phone, renderStack }: SettingsProps) {
+function Settings({ onClose, look = defaultLook, onLookChange, onSettingsChange, initialPage = 'root', extra, phone, renderStack, keys }: SettingsProps) {
   const { api, t, theme, lang } = useK();
   const [stack, setStack] = useState<Page[]>(initialPage === 'root' ? ['root'] : ['root', initialPage]);
   const push = (p: Page) => setStack((s) => [...s, p]);
@@ -113,6 +115,10 @@ function Settings({ onClose, look = defaultLook, onLookChange, onSettingsChange,
       <Section>
         {([['auto', t('set.auto')], ['tr', 'Türkçe'], ['en', 'English']] as const).map(([v, l]) => <Row key={v} label={l} selected={(settings.language || 'auto') === v} onPress={() => save({ language: v })} />)}
       </Section>));
+    if (page === 'keys') return sub(t('help.title'), (
+      <Section hint={t('help.h')}>
+        {SHORTCUTS.map(([k, label]) => <Row key={k} label={t(label)} right={<Kbd k={k} />} />)}
+      </Section>));
     if (page === 'advanced') return sub(t('set.advanced'), (
       <>
         <Section hint={t('set.rules.h')}>
@@ -140,6 +146,7 @@ function Settings({ onClose, look = defaultLook, onLookChange, onSettingsChange,
           <Row icon={['bell', 'red']} label={t('set.notify')} chevron onPress={() => push('notify')} />
           <Row icon={['draft', 'orange']} label={t('set.templates')} chevron onPress={() => push('templates')} />
           <Row icon={['globe', 'blue']} label={t('set.language')} value={settings.language === 'tr' ? 'Türkçe' : settings.language === 'en' ? 'English' : t('set.auto')} chevron onPress={() => push('lang')} />
+          {keys ? <Row icon={['keyboard', 'gray']} label={t('help.title')} chevron onPress={() => push('keys')} /> : null}
         </Section>
         {extra}
         <Section hint={t('set.advanced.h')}>
@@ -164,6 +171,10 @@ export function accStatus(t: (k: string) => string, a: any) {
   const fixKey = state === 'auth_error' ? 'auth_error' : state === 'offline' ? 'offline' : code === 'over_quota' || code === 'too_many_connections' ? code : state === 'error' ? 'error' : null;
   const level = state === 'connected' ? 'ok' : state === 'syncing' || state === 'connecting' ? 'sync' : state === 'offline' ? 'warn' : 'bad';
   return { state, level, reauth, text: reauth ? t('acc.st.reauth') : tOr(t, `acc.st.${state}`, state), fix: reauth ? t('acc.fix.reauth') : fixKey ? t(`acc.fix.${fixKey}`) : '', last: st.last_sync as number | null };
+}
+function Kbd({ k }: { k: string }) {
+  const { theme: th } = useK();
+  return <Text style={{ color: th.colors.text2, fontSize: 15, fontWeight: '600', fontFamily: 'monospace', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, backgroundColor: th.colors.surface2, overflow: 'hidden' }}>{k}</Text>;
 }
 function Dot({ level }: { level: string }) {
   const { theme: th } = useK();
