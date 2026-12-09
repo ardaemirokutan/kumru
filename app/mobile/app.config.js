@@ -9,6 +9,8 @@ const APP = {
   easProjectId: '4bf1411f-e990-464c-84cd-1b232d5dce9e', // expo.dev'deki @ardaemiro/kumru projesi (slug ile eşleşmeli)
 };
 
+const { withEntitlementsPlist } = require('expo/config-plugins');
+
 module.exports = ({ config }) => ({
   ...config,
   name: APP.name,
@@ -34,8 +36,10 @@ module.exports = ({ config }) => ({
     },
   },
   android: { package: APP.bundleId },
-  // expo-notifications yalnız simge rozeti için (yerel); eklentisi bilerek yok: push yetkisi (aps-environment) gerekmez.
+  // expo-notifications yalnız simge rozeti için (yerel). Paket push yetkisini (aps-environment) kendiliğinden ekliyor; dağıtım
+  // profilinde Push yok (EAS derlemesi 110bd11e bu yüzden düştü): rozet için gerekmez, yetki çıkarılır.
   plugins: [
+    (c) => withEntitlementsPlist(c, (m) => { delete m.modResults['aps-environment']; return m; }),
     'expo-status-bar',
     ['expo-local-authentication', { faceIDPermission: 'Uygulama kilidini açmak için Face ID kullanılır.' }],
     ['expo-build-properties', {
