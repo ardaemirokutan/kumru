@@ -10,12 +10,15 @@ import { Blur, Dot, List, SwipeRow, type SwipeAct } from '../motion';
 import { nativeChrome, useNavHeader } from '../nav';
 import type { Account, Counts, Draft, KumruClient, Thread } from '../api';
 import { CATS, type Route } from '../App';
+import { AskBox, TodayCard, type AiState } from './Ai';
 
 type Props = {
   client: KumruClient; route: Route; go: (r: Partial<Route>) => void; counts: Counts; accounts: Account[];
   openId: number | null; onOpen: (id: number) => void; onOpenDraft: (d: Draft) => void; onMenu?: () => void;
   act: (action: string, ids: number[]) => void; reloadKey: number; touch: boolean; phone: boolean; notify: (s: string) => void;
   /** Telefon: alt sekme düzeni. Hamburger yerine "Kutular", basılı tutunca önizleme, kaydırarak erteleme, açık listenin sırası. */
+  /** AI: Gelen Kutusu (Önemli) başında "Bugün" kartı, arama sekmesinin başında "Gelen kutuna sor". */
+  ai?: { state: AiState; onToday: () => void };
   tabs?: { search: boolean; onBoxes?: () => void; onCompose?: () => void; onPeek: (th: Thread) => void; onSnooze: (id: number) => void; onThreads: (ids: number[]) => void };
 };
 export type SwipeKind = 'read' | 'unread' | 'snooze' | 'archive' | 'trash';
@@ -26,7 +29,7 @@ export function title(r: Route, folderName?: string) {
   return t(`box.${r.box}`);
 }
 
-export function MailList({ client, route, go, counts, accounts, openId, onOpen, onOpenDraft, onMenu, act, reloadKey, touch, phone, notify, tabs }: Props) {
+export function MailList({ client, route, go, counts, accounts, openId, onOpen, onOpenDraft, onMenu, act, reloadKey, touch, phone, notify, tabs, ai }: Props) {
   const { c, dark } = useTheme();
   const [threads, setThreads] = useState<Thread[]>([]);
   const [drafts, setDrafts] = useState<Draft[] | null>(null);
@@ -41,6 +44,7 @@ export function MailList({ client, route, go, counts, accounts, openId, onOpen, 
   const [picking, setPicking] = useState(false);    // telefon "Seç": hiçbiri işaretli değilken de seçim kipi
   const [scrolled, setScrolled] = useState(false);  // büyük başlık üst çubuğa küçüldü mü
   const [findOpen, setFindOpen] = useState(false);  // telefon gelen kutusunda arama aşağı çekince açılır
+  const [pulls, setPulls] = useState(0);            // çek-yenile: Bugün kartı da yeniden üretilir
   const mine = new Set(accounts.map((a) => a.email.toLowerCase()));
   const key = JSON.stringify(route);
   const seq = useRef(0);
@@ -116,6 +120,8 @@ export function MailList({ client, route, go, counts, accounts, openId, onOpen, 
           returnKeyType="search" autoCorrect={false} autoCapitalize="none" autoFocus={!!tabs && findOpen && !q} onSubmitEditing={() => go(q.trim() ? { box: 'all', q: q.trim() } : { box: 'inbox', q: '' })}
           style={{ flex: 1, minHeight: 38, fontSize: phone ? 17 : 15.5, color: c.text, outlineStyle: 'none' } as never} />
       </View> : null}
+      {ai && tabs?.search ? <AskBox client={client} q={route.q} ai={ai.state} onOpenThread={onOpen} /> : null}
+      {ai && route.box === 'inbox' && !route.q && route.tab === 'important' ? <TodayCard client={client} ai={ai.state} onOpen={ai.onToday} refresh={pulls} /> : null}
       {route.box === 'inbox' && !route.q ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityRole="tablist" contentContainerStyle={{ gap: 8, paddingHorizontal: 16, paddingBottom: 10 }}>
           {CATS.map((cat) => {
@@ -207,8 +213,8 @@ export function MailList({ client, route, go, counts, accounts, openId, onOpen, 
       {topBar}
       <List
         onScroll={onScroll} scrollEventThrottle={16} keyboardDismissMode="on-drag" contentInsetAdjustmentBehavior={native ? 'automatic' : undefined}
-        data={gone.size ? threads.filter((x) => !gone.has(x.id)) : threads} keyExtractor={(x) => String(x.id)} ListHeaderComponent={selMode || (native && !(route.box === 'inbox' && !route.q)) ? undefined : header} ListFooterComponent={footer ?? undefined}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(false); }} tintColor={c.text3} />}
+        data={gone.size ? threads.filter((x) => !gone.has(x.id)) : threads} keyExtractor={(x) => String(x.id)} ListHeaderComponent={selMode || (native && !(route.box === 'inbox' && !route.q) && !(ai && tabs?.search)) ? undefined : header} ListFooterComponent={footer ?? undefined}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); setPulls((n) => n + 1); load(false); }} tintColor={c.text3} />}
         onEndReachedThreshold={0.5} onEndReached={() => { if (cursor && !loading) load(true); }}
         renderItem={({ item }) => (
           <Row th={item} route={route} mine={mine} accounts={accounts} phone={phone} open={openId === item.id} picked={sel.has(item.id)} selMode={selMode}

@@ -9,6 +9,7 @@ import { Pager } from '../motion';
 import { nativeChrome, useNavHeader } from '../nav';
 import { QuickReply, type Option } from './Mobile';
 import { MailBody } from './MailBody';
+import { ThreadAi, useThreadAi, type AiAct, type AiState } from './Ai';
 import { copyText } from '../clipboard';
 import { ApiError, type Account, type KumruClient, type Message, type Thread as Th } from '../api';
 
@@ -16,14 +17,17 @@ type Props = {
   client: KumruClient; id: number; phone: boolean; accounts: Account[]; backLabel?: string; onBack?: () => void;
   act: (action: string, ids: number[]) => void; onReply: (mode: 'reply' | 'reply_all' | 'forward', m: Message) => void; notify: (s: string) => void; reloadKey: number;
   /** Telefon: alttan hızlı yanıt, "Diğer eylemler" alt sayfası, yana kaydırarak önceki/sonraki konuşma. */
-  mobile?: { aiDraft: boolean; onMore: (th: Th) => void; options: (th: Th) => Option[]; onSent: (id: number) => void; onPrev?: () => void; onNext?: () => void };
+  /** AI durumu: konuşmanın AI çubuğu (özet, yanıt öner, çevir, sor) ya da kapalıyken "AI'yı aç". */
+  ai?: AiState; onAsk?: () => void;
+  mobile?: { aiDraft: boolean; onMore: (th: Th) => void; onAiMenu?: (acts: AiAct[]) => void; options: (th: Th) => Option[]; onSent: (id: number) => void; onPrev?: () => void; onNext?: () => void };
 };
 
-export function ThreadView({ client, id, phone, accounts, backLabel, onBack, act, onReply, notify, reloadKey, mobile }: Props) {
+export function ThreadView({ client, id, phone, accounts, backLabel, onBack, act, onReply, notify, reloadKey, mobile, ai, onAsk }: Props) {
   const { c } = useTheme();
   const [data, setData] = useState<{ thread: Th; messages: Message[] } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [open, setOpen] = useState<Set<number>>(new Set());
+  const [suggest, setSuggest] = useState(0);   // "Yanıt öner" basıldı: alttaki yanıt kutusu önerileri yükler
   const mine = new Set(accounts.map((a) => a.email.toLowerCase()));
 
   const load = async (images = false) => {
@@ -43,6 +47,10 @@ export function ThreadView({ client, id, phone, accounts, backLabel, onBack, act
 
   const th = data?.thread;
   const last = data?.messages[data.messages.length - 1];
+  // Otomatik/bildirim postasına (no-reply, Bildirim/Bülten, doğrulama kodu) hızlı yanıt ve yanıt önerisi anlamsız; yanıt üst çubuktan yine mümkün.
+  const canReply = !!last && !mine.has(last.from.email.toLowerCase()) && !last.otp && !th?.otp && th?.category !== 'notification' && th?.category !== 'newsletter'
+    && !/(^|[._-])(no-?reply|do-?not-?reply|bildirim|notifications?)([._-]|@)/i.test(last.from.email);
+  const aiS = useThreadAi(data?.messages, ai, canReply && mobile?.aiDraft ? () => setSuggest((n) => n + 1) : undefined, onAsk);
   const tools = th ? [
     th.folder_roles.includes('inbox') ? { icon: 'archive', label: t('act.archive'), run: () => act('archive', [id]) } : null,
     { icon: 'trash', label: t('act.trash'), run: () => act('trash', [id]) },
@@ -56,6 +64,8 @@ export function ThreadView({ client, id, phone, accounts, backLabel, onBack, act
   useNavHeader(native ? { right: th ? [
     ...(th.folder_roles.includes('inbox') ? [{ key: 'archive', label: t('act.archive'), sf: 'archivebox', onPress: () => act('archive', [id]) }] : []),
     { key: 'trash', label: t('act.trash'), sf: 'trash', onPress: () => act('trash', [id]) },
+    // Tek "AI tuşu": sistem menüsünde Özetle / Yanıt öner / Çevir / Sor.
+    ...(aiS.acts.length ? [{ key: 'ai', label: t('ai.mark'), sf: 'sparkles', menu: aiS.acts.map((a) => ({ label: a.label, sf: 'sparkles', run: a.run })) }] : []),
     { key: 'more', label: t('m.more'), sf: 'ellipsis.circle', menu: [
       { label: t('act.unread'), sf: 'envelope.badge', run: () => act('unread', [id]) },
       ...mobile!.options(th).map((o) => ({ label: o.label, sf: o.sf, danger: o.danger, run: o.run })),
@@ -77,11 +87,13 @@ export function ThreadView({ client, id, phone, accounts, backLabel, onBack, act
       {err ? <Empty title={err} /> : !data ? <Text style={{ color: c.text3, textAlign: 'center', padding: 32 }}>{t('loading')}</Text> : (
         <Pager onPrev={mobile?.onPrev} onNext={mobile?.onNext}>
         <ScrollView keyboardDismissMode="interactive" contentContainerStyle={{ padding: phone ? 12 : 24, paddingBottom: mobile ? 24 : phone ? 110 : 72, maxWidth: 800, width: '100%', alignSelf: 'center' }}>
+          <OtpCard messages={data.messages} phone={phone} notify={notify} />
           <Text accessibilityRole="header" selectable style={{ fontSize: phone ? 24 : 26, fontWeight: '700', letterSpacing: -0.5, color: c.text, paddingHorizontal: 4 }}>{th!.subject || t('nosubject')}</Text>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 12, marginBottom: 6, paddingHorizontal: 2 }}>
             {th!.category ? <Chip text={t(`cat.${th!.category}`)} /> : null}
             {th!.needs_reply ? <Chip text={t('row.needs_reply')} tone="reply" /> : null}
           </View>
+          {ai ? <ThreadAi client={client} th={th!} messages={data.messages} ai={ai} state={aiS} onMenu={mobile?.onAiMenu ? () => mobile.onAiMenu!(aiS.acts) : undefined} /> : null}
           {data.messages.map((m) => (
             <MessageCard key={m.id} m={m} me={mine.has(m.from.email.toLowerCase())} open={open.has(m.id)} phone={phone}
               toggle={() => setOpen((s) => { const n = new Set(s); if (n.has(m.id)) n.delete(m.id); else n.add(m.id); return n; })}
@@ -92,9 +104,10 @@ export function ThreadView({ client, id, phone, accounts, backLabel, onBack, act
         </ScrollView>
         </Pager>
       )}
-      {mobile && last ? (
+      {mobile && last && canReply ? (
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <QuickReply key={last.id} client={client} last={last} aiDraft={mobile.aiDraft} onSent={mobile.onSent} notify={notify} />
+          <QuickReply key={last.id} client={client} last={last} aiDraft={mobile.aiDraft} suggest={suggest}
+            auto={!!th?.needs_reply} setup={ai?.setup} onSent={mobile.onSent} notify={notify} />
         </KeyboardAvoidingView>
       ) : null}
       {phone && !mobile && data ? (
@@ -137,19 +150,6 @@ function MessageCard({ m, me, open, phone, toggle, onReply, notify, showImages, 
       {open ? (
         <View style={{ gap: 10, marginTop: 10 }}>
           <Text numberOfLines={2} style={{ fontSize: 13.5, color: c.text3 }}>{t('thread.to', { who: [...m.to, ...m.cc].map(nameOf).join(', ') })}</Text>
-          {m.otp ? (
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: c.accentSoft, borderRadius: 12, padding: 12 }}>
-              <View style={{ flex: 1 }}>
-                <Text style={{ fontSize: 13, color: c.text2 }}>{t('otp.label')}</Text>
-                <Text selectable style={{ fontSize: 28, fontWeight: '600', letterSpacing: 4, color: c.text, fontFamily: 'monospace' }}>{m.otp}</Text>
-              </View>
-              <Pressable accessibilityRole="button" onPress={() => copyText(m.otp!).then((ok) => notify(t(ok ? 'otp.copied' : 'otp.failed')))}
-                style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, minHeight: 40, borderRadius: 99, backgroundColor: c.accentFill, opacity: pressed ? 0.7 : 1 })}>
-                <Icon name="copy" size={16} color={c.onAccent} />
-                <Text style={{ color: c.onAccent, fontWeight: '600' }}>{t('otp.copy')}</Text>
-              </Pressable>
-            </View>
-          ) : null}
           {m.remote_images > 0 && !m.images_shown ? (
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, backgroundColor: c.surface2, borderRadius: 12, padding: 10 }}>
               <Icon name="eyeOff" size={16} color={c.text2} />
@@ -176,5 +176,28 @@ function MessageCard({ m, me, open, phone, toggle, onReply, notify, showImages, 
         </View>
       ) : null}
     </View>
+  );
+}
+
+/** Doğrulama kodu: konuşmanın en üstünde büyük kart (en yeni postadaki kod; motor yerelde, AI'sız bulur). Tek dokunuşla kopyalar. */
+function OtpCard({ messages, phone, notify }: { messages: Message[]; phone: boolean; notify: (s: string) => void }) {
+  const { c } = useTheme();
+  const [done, setDone] = useState(false);
+  const m = [...messages].reverse().find((x) => x.otp);
+  useEffect(() => { if (!done) return; const h = setTimeout(() => setDone(false), 2000); return () => clearTimeout(h); }, [done]);
+  if (!m?.otp) return null;
+  const copy = () => copyText(m.otp!).then((ok) => { if (ok) setDone(true); notify(t(ok ? 'otp.copied' : 'otp.failed')); });
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={`${t('otp.label')}: ${m.otp}. ${t('otp.copy')}`} onPress={copy}
+      style={({ pressed }) => ({ flexDirection: phone ? 'column' : 'row', alignItems: phone ? 'stretch' : 'center', gap: 12, backgroundColor: c.accentSoft, borderRadius: 16, padding: 16, marginBottom: 16, opacity: pressed ? 0.8 : 1 })}>
+      <View style={{ flex: phone ? undefined : 1 }}>
+        <Text style={{ fontSize: 14, color: c.text2 }}>{t('otp.label')}</Text>
+        <Text selectable style={{ fontSize: 36, fontWeight: '700', letterSpacing: 6, color: c.text, fontFamily: 'monospace', fontVariant: ['tabular-nums'] }}>{m.otp}</Text>
+      </View>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 16, minHeight: 44, borderRadius: 99, backgroundColor: c.accentFill }}>
+        <Icon name={done ? 'check' : 'copy'} size={18} color={c.onAccent} />
+        <Text style={{ color: c.onAccent, fontWeight: '600', fontSize: 16 }}>{t(done ? 'otp.copied' : 'otp.copy')}</Text>
+      </View>
+    </Pressable>
   );
 }

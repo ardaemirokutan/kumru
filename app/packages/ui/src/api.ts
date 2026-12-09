@@ -31,6 +31,9 @@ export type ComposeBody = {
   subject: string; text: string; reply_to_message_id?: number; forward_attachment_ids?: number[]; attachments?: number[];
 };
 export type Prefill = ComposeBody & { signature?: string; forward_attachments?: { id: number; filename: string; size: number }[] };
+export type AiToday = { empty: boolean; items: { text: string; kind: 'waiting' | 'date' | 'important'; thread_id: number; message_id?: number; subject?: string; from?: Addr; date?: number }[] };
+export type AiSummary = { points: string[]; asked_of_you: string | null; truncated: boolean };
+export type AiAnswer = { answer: string | null; no_results: boolean; sources: { message_id: number; thread_id: number; subject: string; from: Addr; date: number }[] };
 export type ListParams = { box?: string; folder_id?: number; account_id?: number; tab?: string; q?: string; limit?: number; cursor?: string | null };
 
 export class ApiError extends Error {
@@ -108,6 +111,12 @@ export class KumruClient {
   snooze(threadIds: number[], until: number | null) { return this.request<{ ok: true; undo_token: string }>('POST', '/api/snooze', { thread_ids: threadIds, until }); }
   // Yalnız öneri: dönen metin kutuya yazılır, hiçbir şey gönderilmez (API.md §13).
   aiDraft(messageId: number, intent: 'accept' | 'decline' | 'later') { return this.request<{ text: string }>('POST', '/api/ai/draft', { message_id: messageId, intent }); }
+  // AI uçları (API.md §13). Hepsi yalnız okur/öneri döner; çıktı düz metin basılır, hiçbir şey kendiliğinden uygulanmaz.
+  aiToday() { return this.request<AiToday>('POST', '/api/ai/today', { tz: new Date().getTimezoneOffset() }); }
+  aiSummary(threadId: number) { return this.request<AiSummary>('POST', '/api/ai/summary', { thread_id: threadId }); }
+  aiTranslate(messageId: number) { return this.request<{ text: string; language: string; truncated: boolean }>('POST', '/api/ai/translate', { message_id: messageId }); }
+  aiAsk(question: string) { return this.request<AiAnswer>('POST', '/api/ai/ask', { question }); }
+  aiRewrite(text: string, mode: 'fix' | 'shorten' | 'formal' | 'friendly') { return this.request<{ text: string }>('POST', '/api/ai/rewrite', { text, mode }); }
   undo(token: string) { return this.request('POST', '/api/undo', { token }); }
   allowImages(email: string) { return this.request('POST', '/api/senders/images', { email, show_images: true }); }
   settings() { return this.request<{ language?: string; theme?: string; undo_send_seconds?: number }>('GET', '/api/settings'); }

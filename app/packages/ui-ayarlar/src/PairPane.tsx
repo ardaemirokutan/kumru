@@ -42,7 +42,7 @@ export function PairPane({ back, kit, name }: { back: () => void; kit: Kit; name
   if (cur) {
     return (
       <View style={{ flex: 1 }}>
-        <Screen title={t('pair.t')} onBack={back} backLabel={t('set.notify')}>
+        <Screen title={t('pair.t')} onBack={back} backLabel={t('set.advanced')}>
           <Note title={t('pair.on')}>{t('pair.on.d', { server: cur.server })}</Note>
           {privSeg(async (v) => {
             const old = privacy; setPrivacy(v);
@@ -86,7 +86,7 @@ export function PairPane({ back, kit, name }: { back: () => void; kit: Kit; name
     setBusy(false);
   };
   return (
-    <Screen title={t('pair.t')} onBack={back} backLabel={t('set.notify')}>
+    <Screen title={t('pair.t')} onBack={back} backLabel={t('set.advanced')}>
       <P dim size={14}>{t('pair.intro')}</P>
       {!qr ? (
         <>

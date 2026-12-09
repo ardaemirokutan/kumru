@@ -4,7 +4,8 @@ import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput,
 import { t, errText } from '../i18n';
 import { useTheme, hair } from '../theme';
 import { addrText } from '../format';
-import { IconButton } from '../ui';
+import { Icon, IconButton } from '../ui';
+import { AiError, AiSetup, Skeleton, type AiState } from './Ai';
 import { ApiError, type Account, type Addr, type ComposeBody, type Draft, type KumruClient } from '../api';
 
 export type ComposeReq = { mode: 'new' | 'reply' | 'reply_all' | 'forward'; messageId?: number; draft?: Draft };
@@ -13,9 +14,20 @@ const list = (v?: (string | Addr)[]) => (v || []).map((x) => (typeof x === 'stri
 type Props = {
   client: KumruClient; req: ComposeReq; accounts: Account[]; onClose: () => void;
   onSent: (outboxId: number) => void; notify: (s: string) => void;
+  /** "Yapay zekâ ile düzelt": sonuç önizlenir, yalnız "Uygula" ile taslağa yazılır (hiçbir şey gönderilmez). */
+  ai?: AiState;
 };
+type RwMode = 'fix' | 'shorten' | 'formal' | 'friendly';
+// Dönüştürülecek bölüm: alıntıdan (">" satırları ve üstündeki "... yazdı:" satırı) önceki kısım (web/js/compose.js rewriteRange).
+export function ownPart(v: string): string {
+  const q = v.search(/^>/m);
+  let end = q < 0 ? v.length : q;
+  const head = v.slice(0, end).replace(/\s+$/, '');
+  if (q >= 0 && head.endsWith(':')) end = head.lastIndexOf('\n') + 1;
+  return v.slice(0, end).replace(/\s+$/, '');
+}
 
-export function Compose({ client, req, accounts, onClose, onSent, notify }: Props) {
+export function Compose({ client, req, accounts, onClose, onSent, notify, ai }: Props) {
   const { c } = useTheme();
   const d = req.draft;
   const [f, setF] = useState({ to: list(d?.to), cc: list(d?.cc), subject: d?.subject || '', text: d?.text || '' });
@@ -26,6 +38,7 @@ export function Compose({ client, req, accounts, onClose, onSent, notify }: Prop
   const draftId = useRef<number | null>(d?.id ?? null);
   const dirty = useRef(false);
   const saving = useRef<Promise<unknown> | null>(null);
+  const [rw, setRw] = useState<null | { mode?: RwMode; src?: string; out?: string; err?: Error; busy?: boolean }>(null);
 
   useEffect(() => {
     if (req.mode === 'new' || d || !req.messageId) return;
@@ -71,6 +84,61 @@ export function Compose({ client, req, accounts, onClose, onSent, notify }: Prop
     } catch (e) { notify(e instanceof ApiError ? errText(e) : t('send.failed')); } finally { setBusy(false); }
   };
 
+  const rewrite = async (mode: RwMode) => {
+    const src = ownPart(f.text);
+    if (!src.trim()) { setRw({ err: Object.assign(new Error(t('rw.empty')), { code: 'rw_empty' }) }); return; }
+    setRw({ mode, src, busy: true });
+    try { const r = await client.aiRewrite(src, mode); setRw((o) => (o?.src === src && o.mode === mode ? { mode, src, out: r.text } : o)); }
+    catch (e) { setRw((o) => (o?.src === src && o.mode === mode ? { mode, src, err: e as Error } : o)); }
+  };
+  const apply = () => {
+    if (!rw?.out || rw.src == null) return;
+    // Önizleme sırasında metin değiştiyse yanlış yere yazılmaz.
+    const at = f.text.startsWith(rw.src) ? 0 : f.text.indexOf(rw.src);
+    if (at < 0) { notify(t('rw.moved')); setRw(null); return; }
+    set('text')(f.text.slice(0, at) + rw.out + f.text.slice(at + rw.src.length));
+    setRw(null);
+  };
+  const aiPanel = rw && ai ? (
+    <View style={{ marginTop: 12, padding: 14, gap: 10, borderRadius: 16, backgroundColor: c.surface2 }}>
+      {ai.on !== true || !ai.f.rewrite ? <AiSetup text={t('ai.setup.compose')} setup={async () => { await close(); ai.setup(); }} onDismiss={() => setRw(null)} /> : (
+        <>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Icon name="sparkles" size={16} color={c.accent} />
+            <Text accessibilityRole="header" style={{ flex: 1, fontSize: 16, fontWeight: '700', color: c.text }}>{t('rw.ai')}</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel={t('close')} onPress={() => setRw(null)} hitSlop={12} style={{ minWidth: 32, minHeight: 32, alignItems: 'center', justifyContent: 'center' }}>
+              <Icon name="close" size={16} color={c.text3} />
+            </Pressable>
+          </View>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {(['fix', 'shorten', 'formal', 'friendly'] as RwMode[]).map((m) => (
+              <Pressable key={m} accessibilityRole="button" accessibilityState={{ selected: rw.mode === m }} onPress={() => rewrite(m)} disabled={rw.busy}
+                style={({ pressed }) => ({ minHeight: 36, paddingHorizontal: 14, borderRadius: 99, justifyContent: 'center', backgroundColor: rw.mode === m ? c.accentFill : c.accentSoft, opacity: pressed ? 0.7 : 1 })}>
+                <Text style={{ fontSize: 15, fontWeight: '600', color: rw.mode === m ? c.onAccent : c.accent }}>{t(`rw.${m}`)}</Text>
+              </Pressable>
+            ))}
+          </View>
+          {rw.busy ? <Skeleton lines={3} /> : rw.err ? (rw.err as { code?: string }).code === 'rw_empty' ? <Text style={{ fontSize: 15, color: c.text2 }}>{rw.err.message}</Text>
+            : <AiError error={rw.err} retry={rw.mode ? () => rewrite(rw.mode!) : undefined} setup={async () => { await close(); ai.setup(); }} /> : rw.out != null ? (
+            <View style={{ gap: 8 }}>
+              <Text style={{ fontSize: 13, fontWeight: '600', color: c.text3 }}>{t('rw.after')}</Text>
+              <Text selectable style={{ fontSize: 16, lineHeight: 22, color: c.text }}>{rw.out}</Text>
+              <Text style={{ fontSize: 13, color: c.text3 }}>{t('rw.note')}</Text>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <Pressable accessibilityRole="button" onPress={apply} style={({ pressed }) => ({ minHeight: 44, paddingHorizontal: 20, borderRadius: 99, justifyContent: 'center', backgroundColor: c.accentFill, opacity: pressed ? 0.8 : 1 })}>
+                  <Text style={{ color: c.onAccent, fontWeight: '600', fontSize: 16 }}>{t('rw.apply')}</Text>
+                </Pressable>
+                <Pressable accessibilityRole="button" onPress={() => setRw(null)} style={{ minHeight: 44, paddingHorizontal: 16, justifyContent: 'center' }}>
+                  <Text style={{ color: c.accent, fontSize: 16 }}>{t('cancel')}</Text>
+                </Pressable>
+              </View>
+            </View>
+          ) : <Text style={{ fontSize: 15, color: c.text2 }}>{t('rw.title')}</Text>}
+        </>
+      )}
+    </View>
+  ) : null;
+
   const field = (label: string, k: 'to' | 'cc' | 'subject', props: object = {}) => (
     <View style={{ flexDirection: 'row', alignItems: 'center', borderBottomWidth: hair, borderBottomColor: c.line, minHeight: 46, gap: 8 }}>
       <Text style={{ color: c.text3, fontSize: 15.5, width: 64 }}>{label}</Text>
@@ -85,6 +153,7 @@ export function Compose({ client, req, accounts, onClose, onSent, notify }: Prop
       <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 52, paddingHorizontal: 6, borderBottomWidth: hair, borderBottomColor: c.line }}>
         <IconButton name="close" label={t('compose.close')} onPress={close} />
         <Text accessibilityRole="header" numberOfLines={1} style={{ flex: 1, textAlign: 'center', fontSize: 17, fontWeight: '600', color: c.text }}>{title}</Text>
+        {ai && ai.on !== null ? <IconButton name="sparkles" label={t('rw.ai')} onPress={() => setRw((o) => (o ? null : {}))} /> : null}
         <IconButton name="trash" label={t('compose.discard')} onPress={discard} />
         <Pressable accessibilityRole="button" accessibilityLabel={t('send')} onPress={send} disabled={busy || !ready}
           style={({ pressed }) => ({ marginLeft: 4, marginRight: 6, paddingHorizontal: 16, minHeight: 36, borderRadius: 99, justifyContent: 'center', backgroundColor: c.accentFill, opacity: busy || !ready ? 0.5 : pressed ? 0.8 : 1 })}>
@@ -101,6 +170,7 @@ export function Compose({ client, req, accounts, onClose, onSent, notify }: Prop
         {field(t('compose.to'), 'to', { keyboardType: 'email-address', autoCapitalize: 'none', autoCorrect: false, autoFocus: req.mode === 'new' || req.mode === 'forward' })}
         {showCc ? field(t('compose.cc'), 'cc', { keyboardType: 'email-address', autoCapitalize: 'none', autoCorrect: false }) : null}
         {field(t('compose.subject'), 'subject')}
+        {aiPanel}
         <TextInput value={f.text} onChangeText={set('text')} multiline editable={ready} accessibilityLabel={t('compose.body')} placeholder={t('compose.body.ph')} placeholderTextColor={c.text3}
           textAlignVertical="top" autoFocus={req.mode === 'reply' || req.mode === 'reply_all'}
           style={{ minHeight: 320, fontSize: 16, lineHeight: 23, color: c.text, paddingTop: 14, outlineStyle: 'none' } as never} />

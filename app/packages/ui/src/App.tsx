@@ -16,6 +16,7 @@ import { ThreadView } from './screens/Thread';
 import { Compose, type ComposeReq } from './screens/Compose';
 import { LockCover, OptionSheet, Peek, PhoneSettings, TabBar, snoozeTimes, type DeviceKit, type Option, type Tab } from './screens/Mobile';
 import { fmtFull, fmtShort } from './format';
+import type { AiAct, AiState } from './screens/Ai';
 
 export type Platform = 'ios' | 'android' | 'windows' | 'macos';
 export type KumruAppProps = { engine: { baseUrl: string; token?: string }; platform: Platform; device?: DeviceKit };
@@ -45,10 +46,12 @@ export function KumruApp({ engine, platform, device }: KumruAppProps) {
   const [compose, setCompose] = useState<ComposeReq | null>(null);
   const [panel, setPanel] = useState<null | 'settings' | 'ai'>(null);
   const [aiTab, setAiTab] = useState<'today' | 'ask'>('today');
-  const [ai, setAi] = useState<{ today?: boolean; ask?: boolean; draft?: boolean }>({});
+  const [ai, setAi] = useState<Record<string, boolean | undefined>>({});
+  const [aiOn, setAiOn] = useState<boolean | null>(null);   // null: AI durumu okunamadı (AI öğeleri gizli kalır)
+  const [setPage, setSetPage] = useState({ page: 'root', n: 0 });   // Ayarlar'ı belirli sayfada açmak için (AI'yı aç)
   const [tab, setTab] = useState<Tab>('inbox');
   const [peek, setPeek] = useState<Thread | null>(null);
-  const [sheet, setSheet] = useState<null | { kind: 'snooze' | 'move' | 'more'; th: Thread }>(null);
+  const [sheet, setSheet] = useState<null | { kind: 'snooze' | 'move' | 'more' | 'ai'; th: Thread; acts?: AiAct[] }>(null);
   const listIds = useRef<number[]>([]);
   const [firstRun, setFirstRun] = useState(false);
   const [styleName, setStyleName] = useState<StyleName>('sade');   // yalnız bellekte: cihazda saklama sonraki iş
@@ -85,9 +88,9 @@ export function KumruApp({ engine, platform, device }: KumruAppProps) {
   const notify = useCallback((s: string) => show(s), [show]);
 
   const refreshMeta = useCallback(async () => {
-    const [f, a, st] = await Promise.all([client.folders(), client.accounts(), client.request<{ configured?: boolean; features?: { today?: boolean; ask?: boolean; draft?: boolean } }>('GET', '/api/ai/status').catch(() => null)]);
+    const [f, a, st] = await Promise.all([client.folders(), client.accounts(), client.request<{ configured?: boolean; features?: Record<string, boolean> }>('GET', '/api/ai/status').catch(() => null)]);
     setFolders(f.folders); setCounts(f.counts); setAccounts(a.accounts);
-    setAi(st?.configured ? st.features || {} : {});
+    setAi(st?.configured ? st.features || {} : {}); setAiOn(st ? !!st.configured : null);
     return a.accounts;
   }, [client]);
 
@@ -138,6 +141,18 @@ export function KumruApp({ engine, platform, device }: KumruAppProps) {
       show(done, { label: t('undo'), run: () => { client.undo(r.undo_token).then(() => { show(t('undo.done')); setReloadKey((k) => k + 1); }).catch(() => show(t('undo.expired'))); } });
     } catch (e) { haptic.error(); show(errText(e as Error)); setReloadKey((k) => k + 1); }
   }, [client, openId, phone, popReader, refreshMeta, show]);
+  // "AI'yı aç": Ayarlar > Yapay zekâ (telefonda Ayarlar sekmesinin yığınına itilir).
+  const aiSetup = useCallback(() => {
+    setCompose(null); setOpenId(null); setPeek(null); setSheet(null); setNavOpen(false);
+    setSetPage((o) => ({ page: 'ai', n: o.n + 1 }));
+    if (tabMode) { setPanel(null); setTab('settings'); } else setPanel('settings');
+  }, [tabMode]);
+  const aiState = useMemo<AiState>(() => ({ on: aiOn, f: ai, setup: aiSetup }), [aiOn, ai, aiSetup]);
+  const openToday = useCallback(() => { setOpenId(null); if (tabMode && ai.today) { setTab('today'); return; } setAiTab('today'); setPanel('ai'); }, [tabMode, ai.today]);
+  const openAsk = useCallback(() => {
+    setOpenId(null); setPanel(null);
+    if (tabMode) { setTab('search'); go({ box: 'all', q: '', folderId: undefined, accountId: undefined }); } else { setAiTab('ask'); setPanel('ai'); }
+  }, [tabMode, go]);
   const unread = counts.inbox?.important || 0;   // sekme ve simge rozeti: Önemli'deki okunmamışlar
   useEffect(() => { device?.setBadge(unread); }, [device, unread]);
 
@@ -192,24 +207,25 @@ export function KumruApp({ engine, platform, device }: KumruAppProps) {
     const list = (
       <MailList client={client} route={route} go={go} counts={counts} accounts={accounts} openId={openId} onOpen={(id) => { setPanel(null); setOpenId(id); }}
         onOpenDraft={(d) => setCompose({ mode: 'new', draft: d })} onMenu={layout === 'wide' || tabMode ? undefined : () => setNavOpen(true)}
-        act={act} reloadKey={reloadKey} touch={touch} phone={phone} notify={notify}
+        act={act} reloadKey={reloadKey} touch={touch} phone={phone} notify={notify} ai={{ state: aiState, onToday: openToday }}
         tabs={tabMode ? { search: tab === 'search', onBoxes: tab === 'search' || nativeChrome ? undefined : () => setNavOpen(true), onPeek: setPeek, onCompose: () => setCompose({ mode: 'new' }),
           onSnooze: (id) => setSheet({ kind: 'snooze', th: { id } as Thread }), onThreads: (ids) => { listIds.current = ids; } } : undefined} />
     );
     const close = layout === 'wide' ? undefined : phone ? popReader : () => setPanel(null);
-    const onSettingsChange = (st: { language?: string; theme?: string; undo_send_seconds?: number }) => { setLang(st.language); setThemePref(st.theme || 'auto'); setUndoSec(st.undo_send_seconds ?? 10); setLangTick((x) => x + 1); };
+    // Ayar kaydedilince AI durumu da yeniden okunur: anahtar eklenince AI öğeleri yeniden açılışı beklemeden görünür.
+    const onSettingsChange = (st: { language?: string; theme?: string; undo_send_seconds?: number }) => { setLang(st.language); setThemePref(st.theme || 'auto'); setUndoSec(st.undo_send_seconds ?? 10); setLangTick((x) => x + 1); refreshMeta().catch(() => {}); };
     const common = { api, theme: ayarTheme, t: (k: string, v?: Record<string, string | number>) => t(k, v), lang: curLang(), onClose: close };
     const reader = settings ? (
-      <SettingsScreen {...common} style={styleName} onStyleChange={setStyleName} phone={device?.phone}
+      <SettingsScreen key={setPage.n} initialPage={setPage.page} {...common} style={styleName} onStyleChange={setStyleName} phone={device?.phone}
         onSettingsChange={onSettingsChange} />
     ) : panel === 'ai' ? <AiToolsScreen key={aiTab} {...common} initialTab={aiTab} onOpenThread={(id) => { setPanel(null); setOpenId(id); }} />
       : openId != null ? (
         <ThreadView key={openId} client={client} id={openId} phone={phone} accounts={accounts} backLabel={tabMode && tab === 'today' ? t('m.today') : title(route, folderName)} onBack={phone ? popReader : undefined}
-          act={act} notify={notify} reloadKey={reloadKey}
+          act={act} notify={notify} reloadKey={reloadKey} ai={aiState} onAsk={ai.ask ? openAsk : undefined}
           mobile={tabMode ? (() => {
             // Önceki/sonraki: açık listenin sırası (Bugün sekmesinden açılınca liste sırası yok).
             const ids = tab === 'today' ? [] : listIds.current, i = ids.indexOf(openId);
-            return { aiDraft: !!ai.draft, onMore: (th: Thread) => setSheet({ kind: 'more', th }), options: moreOptions, onSent,
+            return { aiDraft: !!ai.draft, onMore: (th: Thread) => setSheet({ kind: 'more', th }), onAiMenu: (acts: AiAct[]) => setSheet({ kind: 'ai', th: { id: openId } as Thread, acts }), options: moreOptions, onSent,
               onPrev: i > 0 ? () => setOpenId(ids[i - 1]) : undefined, onNext: i >= 0 && i < ids.length - 1 ? () => setOpenId(ids[i + 1]) : undefined };
           })() : undefined}
           onReply={(mode, m: Message) => setCompose({ mode, messageId: m.id })} />
@@ -224,7 +240,7 @@ export function KumruApp({ engine, platform, device }: KumruAppProps) {
     ) : null;
     const composer = compose ? (
       <Compose client={client} req={compose} accounts={accounts} onClose={() => { setCompose(null); setReloadKey((k) => k + 1); refreshMeta().catch(() => {}); }}
-        onSent={onSent} notify={notify} />
+        onSent={onSent} notify={notify} ai={aiState} />
     ) : null;
     let phoneBody: React.ReactNode = null;
     if (tabMode) {
@@ -253,7 +269,9 @@ export function KumruApp({ engine, platform, device }: KumruAppProps) {
           : sheet.kind === 'move'
             ? <OptionSheet title={t('act.move')} onClose={close} options={folders.filter((f) => f.account_id === th.account_id && f.role !== 'inbox').map((f) => ({ icon: 'folder', label: f.name,
                 run: () => undoable(() => client.move([th.id], f.id), t('done.move'), th.id) }))} />
-            : <OptionSheet title={th.subject || t('nosubject')} onClose={close} options={moreOptions(th)} />;
+            : sheet.kind === 'ai'
+              ? <OptionSheet title={t('ai.mark')} onClose={close} options={(sheet.acts || []).map((a) => ({ icon: 'sparkles', label: a.label, run: a.run }))} />
+              : <OptionSheet title={th.subject || t('nosubject')} onClose={close} options={moreOptions(th)} />;
         return { id: `sheet-${sheet.kind}`, present: 'sheet', node };
       })();
       const onPop = (id: string) => {
@@ -276,13 +294,24 @@ export function KumruApp({ engine, platform, device }: KumruAppProps) {
         ] : [listScreen(k)])
           : k === 'search' ? [listScreen(k)]
           : k === 'today' ? [{ id: 'today', bg: c.bg, header: { hidden: true }, node: <AiToolsScreen key="today" {...common} onClose={undefined} initialTab="today" onOpenThread={(id) => { setPanel(null); setOpenId(id); }} /> }]
-          : [{ id: 'settings', bg: c.bg, header: { hidden: true }, node: <SettingsScreen {...common} onClose={undefined} style={styleName} onStyleChange={setStyleName} onSettingsChange={onSettingsChange} phone={device?.phone}
-              extra={device ? <PhoneSettings device={device} /> : undefined} /> }];
-        if (k !== tab) return <NavStack screens={roots} onPop={onPop} />;
+          : [];
         const top: NavScreen[] = [];
-        if (reader) top.push({ id: 'reader', bg: panel === 'ai' ? c.bg : c.bg, node: reader, header: { hidden: panel === 'ai' } });
-        if (sheetScreen) top.push(sheetScreen);
-        if (composer) top.push({ id: 'compose', present: 'modal', dismissable: false, bg: c.raised, node: composer });
+        if (k === tab) {
+          if (reader) top.push({ id: 'reader', bg: c.bg, node: reader, header: { hidden: panel === 'ai' } });
+          if (sheetScreen) top.push(sheetScreen);
+          if (composer) top.push({ id: 'compose', present: 'modal', dismissable: false, bg: c.raised, node: composer });
+        }
+        // Ayarlar: her alt ayar yığına itilen ayrı ekran (iOS'ta sistem başlığı, geri adı ve kenardan geri jesti).
+        if (k === 'settings') {
+          return (
+            <SettingsScreen key={setPage.n} initialPage={setPage.page} {...common} onClose={undefined} style={styleName} onStyleChange={setStyleName} onSettingsChange={onSettingsChange} phone={device?.phone}
+              extra={device ? <PhoneSettings device={device} /> : undefined} native={nativeChrome}
+              renderStack={(pages, pop) => (
+                <NavStack onPop={(id) => (id.startsWith('set-') ? pop(id) : onPop(id))}
+                  screens={[...pages.map((pg): NavScreen => ({ id: pg.id, bg: c.bg, node: pg.node, scroll: !pg.own, header: pg.own ? { hidden: true } : undefined })), ...top]} />
+              )} />
+          );
+        }
         return <NavStack screens={[...roots, ...top]} onPop={onPop} />;
       };
       const onTab = (key: string) => {

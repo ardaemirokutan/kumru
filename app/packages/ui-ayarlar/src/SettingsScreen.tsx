@@ -7,26 +7,34 @@ import { PairPane } from './PairPane';
 import type { PhoneKit } from './phone';
 import { RulesPane } from './RulesPane';
 import { GooglePhone, WizardScreen } from './WizardScreen';
-import { Btn, Field, Loading, Note, P, Provider, Row, Screen, Section, Seg, Toggle, errText, useConfirm, useK, useLoad, type ScreenProps } from './kit';
+import { Btn, Field, Loading, Note, P, Provider, Row, Screen, Section, Toggle, errText, useConfirm, useK, useLoad, type ScreenProps } from './kit';
 import { makeTheme, type StyleName } from './theme';
+import { Avatar } from '@kumru/ui/src/ui';
 
 export interface SettingsProps extends ScreenProps {
   style?: StyleName;                                 // geçerli stil (bu cihazda saklanır, sunucuda değil)
   onStyleChange?: (s: StyleName) => void;
   onSettingsChange?: (settings: any) => void;        // tema / dil kaydedilince ana uygulama yeniden boyasın
-  initialPage?: string;                              // geliştirme / test: doğrudan bir sayfada aç
+  initialPage?: string;                              // doğrudan bir alt sayfada aç (kökün üstüne itilir; ör. 'ai')
   extra?: React.ReactNode;                           // kök sayfanın altına (telefon: "Bu telefon" bölümü); kit bileşenleriyle kurulur
   phone?: PhoneKit;                                  // yalnız telefon: Google girişi, ev sunucusu eşleştirme, OpenRouter
+  /** Telefon: her sayfa yığında ayrı ekran olarak çizilir (id 'set-<sayfa>'; own: ekran kendi başlığını çizer). pop(id): o
+   *  ekran kullanıcı tarafından kapatıldı (geri / kenardan kaydırma). Verilmezse yalnız en üstteki sayfa çizilir. */
+  renderStack?: (pages: { id: string; node: React.ReactNode; own?: boolean }[], pop: (id: string) => void) => React.ReactNode;
 }
-type Page = string;   // 'root' | 'accounts' | 'account:<id>' | 'reauth:<id>' | 'wizard' | 'look' | 'notify' | 'templates' | 'rules' | 'blocked' | 'ai' | 'lang'
+type Page = string;   // 'root' | 'account:<id>' | 'reauth:<id>' | 'wizard' | 'look' | 'notify' | 'templates' | 'rules' | 'blocked' | 'ai' | 'lang' | 'advanced' | 'pair'
 
 export function SettingsScreen(props: SettingsProps) {
-  return <Provider {...props}><Settings {...props} /></Provider>;
+  return <Provider {...props} native={!!props.renderStack && props.native}><Settings {...props} /></Provider>;
 }
 
-function Settings({ onClose, style = 'sade', onStyleChange, onSettingsChange, initialPage = 'root', extra, phone }: SettingsProps) {
+const PROVIDER: Record<string, string> = { openrouter: 'OpenRouter', anthropic: 'Anthropic', openai: 'OpenAI', ollama: 'Ollama', mock: 'Demo' };
+
+function Settings({ onClose, style = 'sade', onStyleChange, onSettingsChange, initialPage = 'root', extra, phone, renderStack }: SettingsProps) {
   const { api, t, theme, lang } = useK();
-  const [page, setPage] = useState<Page>(initialPage);
+  const [stack, setStack] = useState<Page[]>(initialPage === 'root' ? ['root'] : ['root', initialPage]);
+  const push = (p: Page) => setStack((s) => [...s, p]);
+  const pop = () => setStack((s) => (s.length > 1 ? s.slice(0, -1) : s));
   const [curStyle, setCurStyle] = useState<StyleName>(style);
   const st = useLoad(() => api.get('/api/settings'));
   const acc = useLoad(() => api.get('/api/accounts'));
@@ -37,79 +45,105 @@ function Settings({ onClose, style = 'sade', onStyleChange, onSettingsChange, in
     try { const s = await api.patch('/api/settings', p); setSaveErr(null); st.reload(); onSettingsChange?.(s); return true; }
     catch (e) { setSaveErr(e); st.reload(); return false; }
   };
-  const root = () => setPage('root');
-  if (st.error) return <Screen title={t('settings')} onBack={onClose} backLabel={t('back')}><Note kind="bad">{errText(t, st.error)}</Note></Screen>;
-  if (!settings || !acc.data) return <Screen title={t('settings')} onBack={onClose} backLabel={t('back')}><Loading /></Screen>;
+  const back = () => { acc.reload(); pop(); };
+  const wrap = (node: React.ReactNode) => renderStack ? renderStack([{ id: 'set-0-root', node }], () => {}) : node;
+  if (st.error) return wrap(<Screen title={t('settings')} large onBack={onClose} backLabel={t('back')}><Note kind="bad">{errText(t, st.error)}</Note></Screen>);
+  if (!settings || !acc.data) return wrap(<Screen title={t('settings')} large onBack={onClose} backLabel={t('back')}><Loading /></Screen>);
   const accounts: any[] = acc.data.accounts;
-  const [kind, id] = page.split(':');
+  const sub = (title: string, children: React.ReactNode, backLabel = t('settings')) => <Screen title={title} onBack={pop} backLabel={backLabel}>{saveErr ? <Note kind="bad">{errText(t, saveErr)}</Note> : null}{children}</Screen>;
 
-  if (kind === 'wizard') return <WizardScreen api={api} theme={theme} t={t} lang={lang} phone={phone} onClose={() => { acc.reload(); setPage('accounts'); }} onAdded={acc.reload} />;
-  if (kind === 'account' || kind === 'reauth') {
-    const a = accounts.find((x) => String(x.id) === id);
-    if (!a) { setTimeout(() => setPage('accounts')); return null; }
-    return kind === 'reauth'
-      ? <Screen title={`${t('oauth.reauth')}: ${a.email}`} onBack={() => setPage(`account:${a.id}`)} backLabel={t('back')}>
-          {a.provider === 'gmail' && phone?.googleSignIn
-            ? <GooglePhone signIn={phone.googleSignIn} accountId={a.id} onDone={() => { acc.reload(); setPage(`account:${a.id}`); }} />
-            : <OAuthFlow kind={a.provider === 'gmail' ? 'google' : 'microsoft'} payload={{ account_id: a.id }} onBack={() => setPage(`account:${a.id}`)} onDone={() => { acc.reload(); setPage(`account:${a.id}`); }} />}
-        </Screen>
-      : <AccountPage a={a} back={() => { acc.reload(); setPage('accounts'); }} reauth={() => setPage(`reauth:${a.id}`)} refresh={acc.reload} />;
-  }
-  if (page === 'rules') return <RulesPane back={root} aiRules={!!(settings.ai_provider && settings.ai_features?.rules)} />;
-  if (page === 'ai') return <AiPane back={root} settings={settings} save={save} phone={phone} />;
-  if (page === 'pair' && phone?.pair) return <PairPane back={() => setPage('notify')} kit={phone.pair} name={phone.name} />;
-  if (page === 'templates') return <TemplatesPane back={root} />;
-  if (page === 'blocked') return <BlockedPane back={root} settings={settings} save={save} />;
-
-  const sub = (title: string, children: React.ReactNode) => <Screen title={title} onBack={root} backLabel={t('settings')}>{saveErr ? <Note kind="bad">{errText(t, saveErr)}</Note> : null}{children}</Screen>;
-
-  if (page === 'accounts') return sub(t('set.accounts'), (
-    <>
+  const pageNode = (page: Page): React.ReactNode => {
+    const [kind, id] = page.split(':');
+    if (kind === 'wizard') return <WizardScreen api={api} theme={theme} t={t} lang={lang} phone={phone} onClose={back} onAdded={acc.reload} />;
+    if (kind === 'account' || kind === 'reauth') {
+      const a = accounts.find((x) => String(x.id) === id);
+      if (!a) { setTimeout(pop); return null; }
+      return kind === 'reauth'
+        ? <Screen title={`${t('oauth.reauth')}: ${a.email}`} onBack={pop} backLabel={t('back')}>
+            {a.provider === 'gmail' && phone?.googleSignIn
+              ? <GooglePhone signIn={phone.googleSignIn} accountId={a.id} onDone={back} />
+              : <OAuthFlow kind={a.provider === 'gmail' ? 'google' : 'microsoft'} payload={{ account_id: a.id }} onBack={pop} onDone={back} />}
+          </Screen>
+        : <AccountPage a={a} back={back} reauth={() => push(`reauth:${a.id}`)} refresh={acc.reload} />;
+    }
+    if (page === 'rules') return <RulesPane back={pop} aiRules={!!(settings.ai_provider && settings.ai_features?.rules)} />;
+    if (page === 'ai') return <AiPane back={pop} settings={settings} save={save} phone={phone} />;
+    if (page === 'pair') return phone?.pair ? <PairPane back={pop} kit={phone.pair} name={phone.name} /> : null;
+    if (page === 'templates') return <TemplatesPane back={pop} />;
+    if (page === 'blocked') return <BlockedPane back={pop} settings={settings} save={save} />;
+    if (page === 'look') return sub(t('set.look'), (
+      <>
+        {/* Seçim listesi (iOS Ayarlar düzeni): tek dokunuş, işaret seçilende. */}
+        <Section title={t('set.theme')}>
+          {([['auto', t('set.auto')], ['light', t('set.light')], ['dark', t('set.dark')]] as const).map(([v, l]) => <Row key={v} label={l} selected={(settings.theme || 'auto') === v} onPress={() => save({ theme: v })} />)}
+        </Section>
+        <Section title={t('set.style')} hint={t('set.style.h')}>
+          {(['sade', 'canli', 'keskin'] as StyleName[]).map((k) => <Row key={k} label={t(`style.${k}`)} sub={t(`style.${k}.h`)} selected={curStyle === k} left={<Swatch name={k} />} onPress={() => { setCurStyle(k); onStyleChange?.(k); }} />)}
+        </Section>
+        <Section title={t('set.avatars')} hint={t('set.avatars.h')}>
+          <Toggle label={t('set.avatar_contacts')} value={settings.avatar_contacts !== false} onChange={(v) => save({ avatar_contacts: v })} />
+          <Toggle label={t('set.avatar_logos')} value={settings.avatar_logos !== false} onChange={(v) => save({ avatar_logos: v })} />
+        </Section>
+        {/* Şirket logosu gönderenin sitesine istek atar: bir kez söylenir, "Anladım" ile avatar_logos_notice yazılır (API.md). */}
+        {settings.avatar_logos !== false && !settings.avatar_logos_notice ? (
+          <Section><Note>{t('set.avatar_logos.notice')}</Note><Btn label={t('set.avatar_logos.ok')} onPress={() => save({ avatar_logos_notice: true })} /></Section>
+        ) : null}
+      </>));
+    if (page === 'notify') return sub(t('set.notify'), (
+      <>
+        <Section hint={t('set.notify.h')}><Toggle label={t('set.notify')} value={!!settings.notify} onChange={(v) => save({ notify: v })} /></Section>
+        <Section title={t('set.undo')} hint={t('set.undo.h')}>
+          {[0, 5, 10, 20, 30, 60].map((n) => <Row key={n} label={n ? t('set.seconds', { n }) : t('set.off')} selected={settings.undo_send_seconds === n} onPress={() => save({ undo_send_seconds: n })} />)}
+        </Section>
+      </>));
+    if (page === 'lang') return sub(t('set.language'), (
       <Section>
-        {accounts.map((a) => { const s = accStatus(t, a); return <Row key={a.id} label={a.email} sub={`${s.text}${a.name ? ` · ${a.name}` : ''}`} chevron onPress={() => setPage(`account:${a.id}`)} right={<Dot level={s.level} />} />; })}
-      </Section>
-      <Btn kind="primary" label={t('acc.add')} onPress={() => setPage('wizard')} />
-    </>));
-  if (page === 'look') return sub(t('set.look'), (
-    <>
-      <Section title={t('set.theme')}>
-        <View style={{ padding: 12 }}><Seg label={t('set.theme')} value={settings.theme} options={[['auto', t('set.auto')], ['light', t('set.light')], ['dark', t('set.dark')]]} onChange={(v) => save({ theme: v })} /></View>
-      </Section>
-      <Section title={t('set.style')} hint={t('set.style.h')}>
-        {(['sade', 'canli', 'keskin'] as StyleName[]).map((k) => <Row key={k} label={t(`style.${k}`)} sub={t(`style.${k}.h`)} selected={curStyle === k} right={<Swatch name={k} />} onPress={() => { setCurStyle(k); onStyleChange?.(k); }} />)}
-      </Section>
-      <Section title={t('set.avatars')} hint={t('set.avatars.h')}>
-        <Toggle label={t('set.avatar_contacts')} value={settings.avatar_contacts !== false} onChange={(v) => save({ avatar_contacts: v })} />
-        <Toggle label={t('set.avatar_logos')} value={settings.avatar_logos !== false} onChange={(v) => save({ avatar_logos: v })} />
-      </Section>
-      {/* Şirket logosu gönderenin sitesine istek atar: bir kez söylenir, "Anladım" ile avatar_logos_notice yazılır (API.md). */}
-      {settings.avatar_logos !== false && !settings.avatar_logos_notice ? (
-        <Section><Note>{t('set.avatar_logos.notice')}</Note><Btn label={t('set.avatar_logos.ok')} onPress={() => save({ avatar_logos_notice: true })} /></Section>
-      ) : null}
-    </>));
-  if (page === 'notify') return sub(t('set.notify'), (
-    <>
-      <Section hint={t('set.notify.h')}><Toggle label={t('set.notify')} value={!!settings.notify} onChange={(v) => save({ notify: v })} /></Section>
-      {phone?.pair ? <Section hint={t('pair.row.h')}><Row label={t('pair.t')} sub={phone.pair.load() ? t('pair.on') : undefined} chevron onPress={() => setPage('pair')} /></Section> : null}
-      <Section title={t('set.undo')} hint={t('set.undo.h')}>
-        {[0, 5, 10, 20, 30, 60].map((n) => <Row key={n} label={n ? t('set.seconds', { n }) : t('set.off')} selected={settings.undo_send_seconds === n} onPress={() => save({ undo_send_seconds: n })} />)}
-      </Section>
-    </>));
-  if (page === 'lang') return sub(t('set.language'), (
-    <View style={{ padding: 0 }}><Seg label={t('set.language')} value={settings.language} options={[['auto', t('set.auto')], ['tr', 'Türkçe'], ['en', 'English']]} onChange={(v) => save({ language: v })} /></View>));
+        {([['auto', t('set.auto')], ['tr', 'Türkçe'], ['en', 'English']] as const).map(([v, l]) => <Row key={v} label={l} selected={(settings.language || 'auto') === v} onPress={() => save({ language: v })} />)}
+      </Section>));
+    if (page === 'advanced') return sub(t('set.advanced'), (
+      <>
+        <Section hint={t('set.rules.h')}>
+          <Row icon={['rule', 'purple']} label={t('set.rules')} chevron onPress={() => push('rules')} />
+          <Row icon={['block', 'gray']} label={t('set.blocked')} chevron onPress={() => push('blocked')} />
+        </Section>
+        {phone?.pair ? <Section hint={t('pair.row.h')}><Row icon={['all', 'teal']} label={t('pair.t')} value={phone.pair.load() ? t('pair.on') : undefined} chevron onPress={() => push('pair')} /></Section> : null}
+      </>));
 
-  const rows: [string, string, string?][] = [
-    ['accounts', t('set.accounts'), String(accounts.length)], ['look', t('set.look')], ['notify', t('set.notify')], ['templates', t('set.templates')],
-    ['rules', t('set.rules')], ['blocked', t('set.blocked')], ['ai', t('set.ai'), settings.ai_provider ? undefined : t('ai.off')], ['lang', t('set.language')],
-  ];
-  return (
-    <Screen title={t('settings')} onBack={onClose} backLabel={t('back')}>
-      <Section>{rows.map(([k, l, r]) => <Row key={k} label={l} chevron onPress={() => setPage(k)} right={r ? <P dim>{r}</P> : undefined} />)}</Section>
-      {extra}
-    </Screen>
-  );
+    // Kök: hesaplar (resimli), yapay zekâ, genel ayarlar, bu telefon, gelişmiş. Her satır bir alt sayfa (yığına itilir).
+    const ai = settings.ai_provider ? PROVIDER[settings.ai_provider] || settings.ai_provider : t('ai.off');
+    return (
+      <Screen title={t('settings')} large onBack={onClose} backLabel={t('back')}>
+        <Section title={t('set.accounts')}>
+          {accounts.map((a) => { const s = accStatus(t, a); return (
+            <Row key={a.id} left={<View><Avatar who={{ name: a.name || '', email: a.email }} size={36} /><View style={{ position: 'absolute', right: -2, bottom: -2 }}><Dot level={s.level} /></View></View>}
+              label={a.name || a.email} sub={`${a.name ? `${a.email} · ` : ''}${providerName(a.provider)} · ${s.text}`} chevron onPress={() => push(`account:${a.id}`)} />); })}
+          <Row icon={['plus', 'blue']} label={t('acc.add')} chevron onPress={() => push('wizard')} />
+        </Section>
+        <Section hint={t('set.ai.h')}>
+          <Row icon={['sparkles', 'indigo']} label={t('set.ai')} value={ai} chevron onPress={() => push('ai')} />
+        </Section>
+        <Section>
+          <Row icon={['sun', 'blue']} label={t('set.look')} chevron onPress={() => push('look')} />
+          <Row icon={['bell', 'red']} label={t('set.notify')} chevron onPress={() => push('notify')} />
+          <Row icon={['draft', 'orange']} label={t('set.templates')} chevron onPress={() => push('templates')} />
+          <Row icon={['globe', 'blue']} label={t('set.language')} value={settings.language === 'tr' ? 'Türkçe' : settings.language === 'en' ? 'English' : t('set.auto')} chevron onPress={() => push('lang')} />
+        </Section>
+        {extra}
+        <Section hint={t('set.advanced.h')}>
+          <Row icon={['settings', 'gray']} label={t('set.advanced')} chevron onPress={() => push('advanced')} />
+        </Section>
+      </Screen>
+    );
+  };
 
+  if (!renderStack) return pageNode(stack[stack.length - 1]);
+  // Sistem geri / kenardan kaydırma: o ekran ve üstündekiler kapanır.
+  return renderStack(stack.map((p, i) => ({ id: `set-${i}-${p}`, own: p === 'wizard', node: pageNode(p) })),
+    (id) => { const i = stack.findIndex((p, j) => `set-${j}-${p}` === id); if (i > 0) { acc.reload(); setStack(stack.slice(0, i)); } });
 }
+
+// Sağlayıcı kimliği -> kısa görünen ad (src/providers.js kimlikleri; bilinmeyen kimlik olduğu gibi).
+const providerName = (p?: string) => ({ gmail: 'Gmail', outlook: 'Outlook.com', icloud: 'iCloud', fastmail: 'Fastmail', yahoo: 'Yahoo', other: 'IMAP' } as Record<string, string>)[p || ''] || p || '';
 
 export function accStatus(t: (k: string) => string, a: any) {
   const st = a?.status || {}, state = st.state || 'connected', code = st.error?.code;
@@ -216,7 +250,7 @@ function TemplatesPane({ back }: { back: () => void }) {
     const tp = edit === 'new' ? null : edit;
     return (
       <View style={{ flex: 1 }}>
-        <Screen title={t(tp ? 'tpl.edit' : 'tpl.new')} onBack={() => setEdit(null)} backLabel={t('set.templates')}>
+        <Screen sub title={t(tp ? 'tpl.edit' : 'tpl.new')} onBack={() => setEdit(null)} backLabel={t('set.templates')}>
           <Field label={t('tpl.name')} value={name} onChange={setName} />
           <Field label={t('tpl.subject')} hint={t('tpl.subject.h')} value={subject} onChange={setSubject} />
           <Field label={t('tpl.text')} value={text} onChange={setText} multiline />

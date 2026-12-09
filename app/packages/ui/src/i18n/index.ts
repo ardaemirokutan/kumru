@@ -6,6 +6,28 @@ const D: Record<string, [string, string]> = {
   ...WEB,
   // Telefonda adımlar şifre kutusunun yanında değil üstünde durur (web yan yana gösterir).
   'wiz.password.h': ['Normal şifreniz değil; yukarıdaki adımlarla aldığınız özel şifre.', 'Not your normal password; the special one from the steps above.'],
+  // AI'nın görünür yüzü (telefon/masaüstü uygulaması).
+  'ai.mark': ['Yapay zekâ', 'AI'],
+  'ai.setup.t': ['Yapay zekâyı aç', 'Turn on AI'],
+  'ai.setup.d': ['Günün özeti, uzun postalarda özet, yanıt önerileri ve "Gelen kutuna sor" için bir sağlayıcı seç.', 'Pick a provider for a daily summary, summaries of long mail, reply suggestions and "Ask your inbox".'],
+  'ai.setup.go': ['Ayarla', 'Set up'],
+  'ai.setup.thread': ['Özet, çeviri ve yanıt önerileri için yapay zekâyı aç', 'Turn on AI for summaries, translation and reply suggestions'],
+  'ai.setup.compose': ['Yazdığını düzeltmek, kısaltmak ya da tonunu değiştirmek için yapay zekâyı aç.', 'Turn on AI to fix, shorten or change the tone of what you write.'],
+  'ai.setup.ask': ['Postalarına düz cümleyle soru sormak için yapay zekâyı aç.', 'Turn on AI to ask your mail questions in plain words.'],
+  'ai.settings': ['Yapay zekâ ayarları', 'AI settings'],
+  'err.ai_budget_exceeded': ['Bu ayın yapay zekâ harcama sınırı doldu; AI özellikleri ay başında yeniden açılır.', "This month's AI spending limit is reached; AI features resume next month."],
+  'today.card.counts': ['{i} önemli · {w} yanıt bekliyor', '{i} important · {w} waiting on you'],
+  'today.card.more': ['ve {n} madde daha', 'and {n} more'],
+  'ask.q': ['Sor: "{q}"', 'Ask: "{q}"'],
+  'ask.empty': ['Yukarıdaki kutuya bir soru yaz; ör. "Elektrik faturası ne kadar?"', 'Type a question above, e.g. "How much is the electricity bill?"'],
+  'ai.suggest': ['Yanıt önerileri', 'Suggested replies'],
+  'rw.ai': ['Yapay zekâ ile düzelt', 'Improve with AI'],
+  'tr.show': ['Çevir', 'Translate'],
+  'ai.suggest.do': ['Yanıt öner', 'Suggest reply'],
+  'ask.go.short': ['Sor', 'Ask'],
+  'set.ai.h': ['Özet, yanıt önerisi, çeviri ve "Gelen kutuna sor".', 'Summaries, reply suggestions, translation and "Ask your inbox".'],
+  'set.advanced': ['Gelişmiş', 'Advanced'],
+  'set.advanced.h': ['Kurallar, reddedilen göndericiler ve cihaz eşleştirme.', 'Rules, blocked senders and device pairing.'],
 };
 
 export type Lang = 'tr' | 'en';

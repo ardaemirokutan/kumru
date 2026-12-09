@@ -9,6 +9,9 @@ import { fmtSize, initials, freshOtp } from '../src/format';
 import { copied } from './mocks/clipboard';
 import { last as webview } from './mocks/webview';
 import type { Thread } from '../src/api';
+import { ownPart } from '../src/screens/Compose';
+import { cached, forgetAll } from '../src/screens/Ai';
+import { SettingsScreen, makeTheme } from '@kumru/ui-ayarlar';
 
 beforeAll(() => { setLang('tr'); });
 
@@ -125,7 +128,8 @@ test('KumruApp telefon: sekme rozeti, Ara sekmesi, Diğer -> Ertele, AI önerisi
     if (u.endsWith('/api/accounts')) return { accounts: [{ id: 1, email: 'deniz@example.com' }] };
     if (u.endsWith('/api/ai/status')) return { configured: true, features: { today: true, draft: true } };
     if (u.includes('/api/threads?')) return { threads: [th({ id: 9, subject: 'Kahvaltı', unread: false, otp: null })], next_cursor: null };
-    if (u.endsWith('/api/threads/9')) return { thread: th({ id: 9, subject: 'Kahvaltı', unread: false }), messages: [msg] };
+    // Kişiden gelen posta (bildirim/kodlu postada hızlı yanıt gösterilmez).
+    if (u.endsWith('/api/threads/9')) return { thread: th({ id: 9, subject: 'Kahvaltı', unread: false, category: 'important', otp: null }), messages: [msg] };
     if (u.endsWith('/api/ai/draft')) return { text: 'Olur, gelirim.' };
     if (u.endsWith('/api/snooze')) return { ok: true, undo_token: 'u' };
     return {};
@@ -152,6 +156,91 @@ test('KumruApp telefon: sekme rozeti, Ara sekmesi, Diğer -> Ertele, AI önerisi
     fireEvent.click(await screen.findByText(t('time.tomorrow')));
     await waitFor(() => expect(reqs.find((r) => r.u.endsWith('/api/snooze'))?.b).toEqual({ thread_ids: [9], until: expect.any(Number) }));
   } finally { (window as any).innerWidth = w; }
+});
+
+// AI görünürlüğü (Arda, 2026-12-09: "AI kullanıldığı belli olmuyor"): kapalıyken yerinde çağrı, açıkken kendiliğinden Bugün kartı,
+// hata sessiz değil; konuşmada kod en üstte, AI çubuğundan tek dokunuşla özet.
+function phoneApp(reply: (u: string, m: string) => unknown) {
+  const reqs: { m: string; u: string }[] = [];
+  (globalThis as any).fetch = jest.fn(async (u: string, init: any) => {
+    reqs.push({ m: init.method, u });
+    const r = reply(u, init.method);
+    const err = r instanceof Error ? r as Error & { status: number; code: string } : null;
+    return { ok: !err, status: err ? err.status : 200, headers: { get: () => null }, json: async () => (err ? { error: { code: err.code, message: err.message } } : r) };
+  });
+  return reqs;
+}
+const base = (u: string): unknown => {
+  if (u.endsWith('/api/session')) return { authenticated: true, password_login: false, demo: false, version: '0.3.0' };
+  if (u.endsWith('/api/settings')) return { language: 'tr', theme: 'light' };
+  if (u.endsWith('/api/folders')) return { folders: [], counts: { inbox: { important: 1 } } };
+  if (u.endsWith('/api/accounts')) return { accounts: [{ id: 1, email: 'deniz@example.com' }] };
+  if (u.includes('/api/threads?')) return { threads: [th({ id: 9, subject: 'Kahvaltı', unread: false, otp: null })], next_cursor: null };
+  return undefined;
+};
+async function asPhone(run: () => Promise<void>) {
+  const w = window.innerWidth;
+  (window as any).innerWidth = 390; window.dispatchEvent(new Event('resize'));
+  forgetAll();
+  try { await run(); } finally { (window as any).innerWidth = w; }
+}
+
+test('AI kapalı: gelen kutusunda "Yapay zekâyı aç" kartı, dokununca Ayarlar > Yapay zekâ', () => asPhone(async () => {
+  phoneApp((u) => base(u) ?? (u.endsWith('/api/ai/status') ? { configured: false, features: {} } : {}));
+  render(<KumruApp engine={{ baseUrl: 'http://127.0.0.1:9', token: 'k' }} platform="ios" />);
+  await screen.findByText('Kahvaltı');
+  expect(screen.getByText(t('ai.setup.t'))).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: t('ai.setup.go') }));
+  expect(await screen.findByText(t('ai.provider'))).toBeTruthy();   // AI ayar sayfası açıldı
+}));
+
+test('AI açık: Bugün kartı kendiliğinden istenir; bütçe dolunca hata açıkça yazılır', () => asPhone(async () => {
+  const reqs = phoneApp((u) => base(u) ?? (u.endsWith('/api/ai/status') ? { configured: true, features: { today: true } }
+    : u.endsWith('/api/ai/today') ? Object.assign(new Error('limit'), { status: 409, code: 'ai_budget_exceeded' }) : {}));
+  render(<KumruApp engine={{ baseUrl: 'http://127.0.0.1:9', token: 'k' }} platform="ios" />);
+  expect(await screen.findByText(t('err.ai_budget_exceeded'))).toBeTruthy();
+  expect(reqs.filter((r) => r.u.endsWith('/api/ai/today'))).toHaveLength(1);
+  expect(screen.getByRole('button', { name: t('ai.settings') })).toBeTruthy();
+}));
+
+test('konuşma: doğrulama kodu en üstte kopyalanır; AI çubuğundan Özetle maddeleri düz metin basar', () => asPhone(async () => {
+  const msg = { id: 3, account_id: 1, folder_id: 1, folder_role: 'inbox', from: { name: 'Banka', email: 'b@banka.example.com' }, to: [{ name: 'Deniz', email: 'deniz@example.com' }], cc: [], reply_to: [], subject: 'Kod', date: Date.now(), seen: true, flagged: false, answered: false, text: 'Kodunuz 739201', html_view: null, remote_images: 0, trackers: 0, images_shown: false, attachments: [], otp: '739201', warning: null, category: 'notification' };
+  phoneApp((u) => base(u) ?? (u.endsWith('/api/ai/status') ? { configured: true, features: { summary: true } }
+    : u.endsWith('/api/threads/9') ? { thread: th({ id: 9, subject: 'Kahvaltı', unread: false }), messages: [msg] }
+    : u.endsWith('/api/ai/summary') ? { points: ['<b>Kod</b> geldi.'], asked_of_you: null, truncated: false } : {}));
+  render(<KumruApp engine={{ baseUrl: 'http://127.0.0.1:9', token: 'k' }} platform="ios" />);
+  fireEvent.click(await screen.findByText('Kahvaltı'));
+  fireEvent.click(await screen.findByRole('button', { name: /739201/ }));
+  await waitFor(() => expect(copied).toContain('739201'));
+  fireEvent.click(screen.getByRole('button', { name: t('ai.summarize') }));
+  expect(await screen.findByText('<b>Kod</b> geldi.')).toBeTruthy();   // HTML işlenmez, olduğu gibi metin
+  expect(screen.queryByLabelText(t('m.quick.ph'))).toBeNull();   // kodlu/bildirim postasında hızlı yanıt yok
+}));
+
+test('yazma: AI yalnız alıntıdan önceki kısmı dönüştürür', () => {
+  expect(ownPart('Merhaba\n\nDeniz\n\nElif yazdı:\n> Selam')).toBe('Merhaba\n\nDeniz');
+  expect(ownPart('yalnız metin  ')).toBe('yalnız metin');
+});
+
+test('AI önbelleği: başarı yeniden ücretlendirilmez, hata önbellekte kalmaz', async () => {
+  const ok = jest.fn(async () => 1);
+  await cached('t1', 1000, ok); await cached('t1', 1000, ok);
+  expect(ok).toHaveBeenCalledTimes(1);
+  const bad = jest.fn(async () => { throw new Error('x'); });
+  await cached('t2', 1000, bad).catch(() => {}); await new Promise((r) => setTimeout(r)); await cached('t2', 1000, bad).catch(() => {});
+  expect(bad).toHaveBeenCalledTimes(2);
+});
+
+test('Ayarlar yığını: alt ayar ayrı ekran olarak itilir, geri ile kapanır', async () => {
+  let pages: { id: string }[] = []; let pop: (id: string) => void = () => {};
+  const api = { get: async (p: string) => (p === '/api/settings' ? { theme: 'auto', language: 'tr' } : p === '/api/accounts' ? { accounts: [{ id: 1, email: 'deniz@example.com', provider: 'gmail', status: { state: 'connected' } }] } : {}), post: async () => ({}), patch: async () => ({}), del: async () => ({}) };
+  const { rerender } = render(<SettingsScreen api={api} theme={makeTheme('light')} t={(k, v) => t(k, v)} renderStack={(p, pp) => { pages = p; pop = pp; return <>{p.map((x) => <div key={x.id}>{x.node}</div>)}</>; }} />);
+  fireEvent.click(await screen.findByRole('button', { name: t('set.look') }));
+  await waitFor(() => expect(pages.map((p) => p.id)).toEqual(['set-0-root', 'set-1-look']));
+  expect(screen.getByText('Gmail · ' + t('acc.st.connected'))).toBeTruthy();
+  pop('set-1-look');
+  await waitFor(() => expect(pages).toHaveLength(1));
+  rerender(<></>);
 });
 
 // Güvenlik incelemesi (2026-12-09): kilitliyken posta ekran okuyucuya da görünmemeli; uygulama değiştirici görüntüsü
