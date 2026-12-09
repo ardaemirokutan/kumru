@@ -161,7 +161,7 @@ export function KumruApp({ engine, platform, device }: KumruAppProps) {
   else if (!session.authenticated) body = <Login client={client} session={session} onDone={boot} c={c} />;
   else if (firstRun) {
     const done = () => { setFirstRun(false); refreshMeta().catch(() => {}); };
-    body = <WizardScreen api={api} theme={ayarTheme} t={(k, v) => t(k, v)} lang={curLang()} first onAdded={() => { refreshMeta().catch(() => {}); }} onClose={done} />;
+    body = <WizardScreen api={api} theme={ayarTheme} t={(k, v) => t(k, v)} lang={curLang()} phone={device?.phone} first onAdded={() => { refreshMeta().catch(() => {}); }} onClose={done} />;
   } else {
     const folderName = folders.find((f) => f.id === route.folderId)?.name;
     const sidebar = (drawer: boolean) => (
@@ -181,7 +181,7 @@ export function KumruApp({ engine, platform, device }: KumruAppProps) {
     const onSettingsChange = (st: { language?: string; theme?: string; undo_send_seconds?: number }) => { setLang(st.language); setThemePref(st.theme || 'auto'); setUndoSec(st.undo_send_seconds ?? 10); setLangTick((x) => x + 1); };
     const common = { api, theme: ayarTheme, t: (k: string, v?: Record<string, string | number>) => t(k, v), lang: curLang(), onClose: close };
     const reader = settings ? (
-      <SettingsScreen {...common} style={styleName} onStyleChange={setStyleName}
+      <SettingsScreen {...common} style={styleName} onStyleChange={setStyleName} phone={device?.phone}
         onSettingsChange={onSettingsChange} />
     ) : panel === 'ai' ? <AiToolsScreen key={aiTab} {...common} initialTab={aiTab} onOpenThread={(id) => { setPanel(null); setOpenId(id); }} />
       : openId != null ? (
@@ -210,7 +210,7 @@ export function KumruApp({ engine, platform, device }: KumruAppProps) {
           <View style={{ flex: 1 }}>
             {!tabMode || tab === 'inbox' || tab === 'search' ? list
               : tab === 'today' ? <AiToolsScreen key="today" {...common} onClose={undefined} initialTab="today" onOpenThread={(id) => { setPanel(null); setOpenId(id); }} />
-              : <SettingsScreen {...common} onClose={undefined} style={styleName} onStyleChange={setStyleName} onSettingsChange={onSettingsChange}
+              : <SettingsScreen {...common} onClose={undefined} style={styleName} onStyleChange={setStyleName} onSettingsChange={onSettingsChange} phone={device?.phone}
                   extra={device ? <PhoneSettings device={device} /> : undefined} />}
             {tabMode ? <TabBar tab={tab} today={!!ai.today} badge={unread} onTab={(k) => {
               if (k === tab) return;

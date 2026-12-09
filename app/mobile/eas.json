@@ -16,6 +16,7 @@
     "preview": {
       "distribution": "internal",
       "channel": "preview",
+      "environment": "preview",
       "env": { "MOTOR_IOS": "ios" },
       "android": { "buildType": "apk" }
     },

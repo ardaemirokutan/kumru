@@ -3,8 +3,10 @@ import React, { useState } from 'react';
 import { Text, View } from 'react-native';
 import { AiPane } from './AiPane';
 import { OAuthFlow, tOr } from './OAuthFlow';
+import { PairPane } from './PairPane';
+import type { PhoneKit } from './phone';
 import { RulesPane } from './RulesPane';
-import { WizardScreen } from './WizardScreen';
+import { GooglePhone, WizardScreen } from './WizardScreen';
 import { Btn, Field, Loading, Note, P, Provider, Row, Screen, Section, Seg, Toggle, errText, useConfirm, useK, useLoad, type ScreenProps } from './kit';
 import { makeTheme, type StyleName } from './theme';
 
@@ -14,6 +16,7 @@ export interface SettingsProps extends ScreenProps {
   onSettingsChange?: (settings: any) => void;        // tema / dil kaydedilince ana uygulama yeniden boyasın
   initialPage?: string;                              // geliştirme / test: doğrudan bir sayfada aç
   extra?: React.ReactNode;                           // kök sayfanın altına (telefon: "Bu telefon" bölümü); kit bileşenleriyle kurulur
+  phone?: PhoneKit;                                  // yalnız telefon: Google girişi, ev sunucusu eşleştirme, OpenRouter
 }
 type Page = string;   // 'root' | 'accounts' | 'account:<id>' | 'reauth:<id>' | 'wizard' | 'look' | 'notify' | 'templates' | 'rules' | 'blocked' | 'ai' | 'lang'
 
@@ -21,7 +24,7 @@ export function SettingsScreen(props: SettingsProps) {
   return <Provider {...props}><Settings {...props} /></Provider>;
 }
 
-function Settings({ onClose, style = 'sade', onStyleChange, onSettingsChange, initialPage = 'root', extra }: SettingsProps) {
+function Settings({ onClose, style = 'sade', onStyleChange, onSettingsChange, initialPage = 'root', extra, phone }: SettingsProps) {
   const { api, t, theme, lang } = useK();
   const [page, setPage] = useState<Page>(initialPage);
   const [curStyle, setCurStyle] = useState<StyleName>(style);
@@ -40,18 +43,21 @@ function Settings({ onClose, style = 'sade', onStyleChange, onSettingsChange, in
   const accounts: any[] = acc.data.accounts;
   const [kind, id] = page.split(':');
 
-  if (kind === 'wizard') return <WizardScreen api={api} theme={theme} t={t} lang={lang} onClose={() => { acc.reload(); setPage('accounts'); }} onAdded={acc.reload} />;
+  if (kind === 'wizard') return <WizardScreen api={api} theme={theme} t={t} lang={lang} phone={phone} onClose={() => { acc.reload(); setPage('accounts'); }} onAdded={acc.reload} />;
   if (kind === 'account' || kind === 'reauth') {
     const a = accounts.find((x) => String(x.id) === id);
     if (!a) { setTimeout(() => setPage('accounts')); return null; }
     return kind === 'reauth'
       ? <Screen title={`${t('oauth.reauth')}: ${a.email}`} onBack={() => setPage(`account:${a.id}`)} backLabel={t('back')}>
-          <OAuthFlow kind={a.provider === 'gmail' ? 'google' : 'microsoft'} payload={{ account_id: a.id }} onBack={() => setPage(`account:${a.id}`)} onDone={() => { acc.reload(); setPage(`account:${a.id}`); }} />
+          {a.provider === 'gmail' && phone?.googleSignIn
+            ? <GooglePhone signIn={phone.googleSignIn} accountId={a.id} onDone={() => { acc.reload(); setPage(`account:${a.id}`); }} />
+            : <OAuthFlow kind={a.provider === 'gmail' ? 'google' : 'microsoft'} payload={{ account_id: a.id }} onBack={() => setPage(`account:${a.id}`)} onDone={() => { acc.reload(); setPage(`account:${a.id}`); }} />}
         </Screen>
       : <AccountPage a={a} back={() => { acc.reload(); setPage('accounts'); }} reauth={() => setPage(`reauth:${a.id}`)} refresh={acc.reload} />;
   }
   if (page === 'rules') return <RulesPane back={root} aiRules={!!(settings.ai_provider && settings.ai_features?.rules)} />;
-  if (page === 'ai') return <AiPane back={root} settings={settings} save={save} />;
+  if (page === 'ai') return <AiPane back={root} settings={settings} save={save} phone={phone} />;
+  if (page === 'pair' && phone?.pair) return <PairPane back={() => setPage('notify')} kit={phone.pair} name={phone.name} />;
   if (page === 'templates') return <TemplatesPane back={root} />;
   if (page === 'blocked') return <BlockedPane back={root} settings={settings} save={save} />;
 
@@ -84,6 +90,7 @@ function Settings({ onClose, style = 'sade', onStyleChange, onSettingsChange, in
   if (page === 'notify') return sub(t('set.notify'), (
     <>
       <Section hint={t('set.notify.h')}><Toggle label={t('set.notify')} value={!!settings.notify} onChange={(v) => save({ notify: v })} /></Section>
+      {phone?.pair ? <Section hint={t('pair.row.h')}><Row label={t('pair.t')} sub={phone.pair.load() ? t('pair.on') : undefined} chevron onPress={() => setPage('pair')} /></Section> : null}
       <Section title={t('set.undo')} hint={t('set.undo.h')}>
         {[0, 5, 10, 20, 30, 60].map((n) => <Row key={n} label={n ? t('set.seconds', { n }) : t('set.off')} selected={settings.undo_send_seconds === n} onPress={() => save({ undo_send_seconds: n })} />)}
       </Section>

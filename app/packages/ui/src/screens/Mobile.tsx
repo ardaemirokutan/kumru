@@ -2,7 +2,7 @@
 // "Bu telefon" ayarları. Masaüstü bunları kullanmaz.
 import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
-import { Section, Toggle, Note } from '@kumru/ui-ayarlar';
+import { Section, Toggle, Note, type PhoneKit } from '@kumru/ui-ayarlar';
 import { t, errText } from '../i18n';
 import { useTheme, hair } from '../theme';
 import { fmtShort, fmtFull, nameOf, people } from '../format';
@@ -20,6 +20,8 @@ export type DeviceKit = {
   /** Face ID kilidi açıkken uygulama arka plandan dönünce true; unlock() kimlik sorar. */
   locked: boolean;
   unlock: () => void;
+  /** Google girişi, ev sunucusu eşleştirme, OpenRouter (yerel modüller yoksa verilmez). */
+  phone?: PhoneKit;
 };
 
 /**

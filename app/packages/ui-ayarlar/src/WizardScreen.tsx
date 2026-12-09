@@ -3,6 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
 import { Appear } from '@kumru/ui/src/motion';
 import { OAuthFlow, tOr } from './OAuthFlow';
+import type { PhoneKit } from './phone';
 import { Btn, Field, Loading, Note, P, Provider, Row, Screen, Section, Seg, Steps, errText, openUrl, useK, type ScreenProps } from './kit';
 
 const AV: Record<string, string> = { gmail: '#c5221f', icloud: '#0064e6', fastmail: '#1e3a8a', yahoo: '#6d28d9', outlook: '#0f6cbd', microsoft365: '#c43e1c' };
@@ -10,8 +11,8 @@ const SEC: ['tls' | 'starttls' | 'none', string][] = [['tls', 'TLS'], ['starttls
 type Prov = { id: string; name: string; imap: any; smtp: any; help_url?: string | null; help?: { tr?: string[]; en?: string[] }; oauth?: 'microsoft' | 'google'; oauth_only?: boolean };
 type Step = { s: 'pick' } | { s: 'creds'; p: Prov } | { s: 'ms'; p: Prov } | { s: 'flow'; p: Prov; kind: 'microsoft' | 'google'; payload: any } | { s: 'screener' } | { s: 'done' };
 
-export function WizardScreen(props: ScreenProps & { first?: boolean; onAdded?: () => void }) {
-  return <Provider {...props}><Wizard first={props.first} onClose={props.onClose} onAdded={props.onAdded} /></Provider>;
+export function WizardScreen(props: ScreenProps & { first?: boolean; onAdded?: () => void; phone?: PhoneKit }) {
+  return <Provider {...props}><Wizard first={props.first} onClose={props.onClose} onAdded={props.onAdded} phone={props.phone} /></Provider>;
 }
 
 function Avatar({ p }: { p: Prov }) {
@@ -19,7 +20,7 @@ function Avatar({ p }: { p: Prov }) {
   return <View accessibilityElementsHidden style={{ width: 36, height: 36, borderRadius: th.style === 'sade' ? 18 : th.style === 'canli' ? 13 : 6, backgroundColor: AV[p.id] || '#5b5b63', alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#fff', fontWeight: '700', fontSize: 16 }}>{p.id === 'other' ? '@' : p.name[0]}</Text></View>;
 }
 
-function Wizard({ first, onClose, onAdded }: { first?: boolean; onClose?: () => void; onAdded?: () => void }) {
+function Wizard({ first, onClose, onAdded, phone }: { first?: boolean; onClose?: () => void; onAdded?: () => void; phone?: PhoneKit }) {
   const { api, t, lang } = useK();
   const [step, setStep] = useState<Step>({ s: 'pick' });
   const [data, setData] = useState<{ providers: Prov[]; oa: any; demo: boolean; screenerAsked: boolean } | null>(null);
@@ -63,7 +64,7 @@ function Wizard({ first, onClose, onAdded }: { first?: boolean; onClose?: () => 
       </Screen>
     );
   }
-  if (step.s === 'creds') return <Creds p={step.p} help={helpOf(step.p)} oa={oa} demo={demo} back={back} onAdded={added} startGoogle={(payload) => setStep({ s: 'flow', p: step.p, kind: 'google', payload })} />;
+  if (step.s === 'creds') return <Creds p={step.p} help={helpOf(step.p)} oa={oa} demo={demo} back={back} onAdded={added} phone={phone} startGoogle={(payload) => setStep({ s: 'flow', p: step.p, kind: 'google', payload })} />;
   if (step.s === 'screener') {
     const set = async (v: boolean) => { try { await api.patch('/api/settings', { screener: v, screener_asked: true }); } catch { /* sonraki ekran yine de açılır */ } setStep({ s: 'done' }); };
     return (
@@ -121,7 +122,7 @@ export function Unavailable({ kind, st }: { kind: 'microsoft' | 'google'; st: an
   );
 }
 
-function Creds({ p, help, oa, demo, back, onAdded, startGoogle }: { p: Prov; help: string[]; oa: any; demo: boolean; back: () => void; onAdded: () => void; startGoogle: (payload: any) => void }) {
+function Creds({ p, help, oa, demo, back, onAdded, startGoogle, phone }: { p: Prov; help: string[]; oa: any; demo: boolean; back: () => void; onAdded: () => void; startGoogle: (payload: any) => void; phone?: PhoneKit }) {
   const { api, t, theme: th } = useK();
   const other = p.id === 'other', gmail = p.id === 'gmail';
   const [f, setF] = useState({ email: '', password: '', name: '', username: '' });
@@ -160,6 +161,7 @@ function Creds({ p, help, oa, demo, back, onAdded, startGoogle }: { p: Prov; hel
     </Section>);
   return (
     <Screen title={other ? t('wiz.other') : p.name} onBack={back} backLabel={t('back')}>
+      {gmail && phone?.googleSignIn && !demo ? <GooglePhone signIn={phone.googleSignIn} onDone={onAdded} /> : null}
       <Section>
         <Row label={t(other ? 'wiz.help.other' : 'wiz.help', { name: p.name })} onPress={() => setShowHelp((v) => !v)} right={<Text style={{ color: th.colors.accent, fontSize: 18 }}>{showHelp ? '▴' : '▾'}</Text>} />
         {showHelp ? <View style={{ padding: 16, gap: 10 }}>
@@ -179,9 +181,35 @@ function Creds({ p, help, oa, demo, back, onAdded, startGoogle }: { p: Prov; hel
       {fail ? (fail.code === 'connection_failed' ? <View style={{ gap: 8 }}>{problem(t('wiz.incoming'), fail.body?.imap)}{problem(t('wiz.outgoing'), fail.body?.smtp)}</View> : <Note kind="bad">{errText(t, fail)}</Note>) : null}
       <Btn kind="primary" label={busy ? t('wiz.connecting') : t('wiz.connect')} busy={busy} disabled={!valid} onPress={submit} />
       {/* Google ile giriş ikincil seçenek: yalnız kullanılabilirken görünür; değilse nedeni kısaca yazılır. */}
-      {p.oauth === 'google' && g && g.reason !== 'demo' ? (g.available
+      {p.oauth === 'google' && !phone?.googleSignIn && g && g.reason !== 'demo' ? (g.available
         ? <View style={{ gap: 8 }}><Text style={{ color: th.colors.text3, fontSize: 14 }}>{t('oauth.g.or')}</Text><Btn label={t('oauth.g.go')} disabled={!/.+@.+/.test(f.email.trim())} onPress={() => startGoogle({ email: f.email.trim(), name: f.name.trim() || undefined })} /></View>
         : <Text style={{ color: th.colors.text3, fontSize: 13 }}>{t('oauth.g.off')} {tOr(t, `oauth.why.${['no_client_id', 'not_loopback'].includes(g.reason) ? g.reason : 'unknown'}`, '')}</Text>) : null}
     </Screen>
+  );
+}
+
+// Telefon: Google iOS istemcisiyle PKCE kodu sistem tarayıcısında alınır, motor değiştirir (docs/API.md OAuth §3b).
+// account_id verilirse yeniden giriş (hesap silinmez).
+export function GooglePhone({ signIn, onDone, accountId }: { signIn: NonNullable<PhoneKit['googleSignIn']>; onDone: () => void; accountId?: number }) {
+  const { api, t, theme: th } = useK();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const go = async () => {
+    setBusy(true); setErr(null);
+    try {
+      const c = await signIn();
+      if (!c) return setBusy(false);   // kullanıcı vazgeçti
+      const f = await api.post('/api/oauth/google/exchange', { ...c, ...(accountId ? { account_id: accountId } : {}) });
+      if (f.state === 'done') { setBusy(false); return onDone(); }
+      setErr(tOr(t, `oauth.err.${f.error?.code}`, f.error?.message || t('oauth.err.oauth_failed')));
+    } catch (e: any) { setErr(tOr(t, `oauth.err.${e?.code}`, errText(t, e))); }
+    setBusy(false);
+  };
+  return (
+    <View style={{ gap: 8 }}>
+      <Btn kind="primary" label={busy ? t('wiz.connecting') : t('oauth.g.go')} busy={busy} onPress={go} />
+      {accountId ? null : <Text style={{ color: th.colors.text3, fontSize: 14 }}>{t('oauth.g.phone.or')}</Text>}
+      {err ? <Note kind="bad">{err}</Note> : null}
+    </View>
   );
 }

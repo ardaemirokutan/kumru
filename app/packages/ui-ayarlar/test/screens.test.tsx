@@ -186,3 +186,76 @@ describe('AI araçları', () => {
     expect(screen.queryByText('İlk yanıt')).toBeNull();
   });
 });
+
+describe('telefon yetenekleri', () => {
+  const settings = { theme: 'auto', language: 'tr', notify: true, undo_send_seconds: 10, ai_provider: null, ai_model: '', ai_base_url: '', ai_mask: true, ai_has_key: false, ai_features: {} };
+  const accounts = { accounts: [
+    { id: 1, email: 'a@example.com', name: 'A', provider: 'gmail', auth: 'password', username: 'a@example.com', status: { state: 'connected' } },
+    { id: 2, email: 'g@example.com', provider: 'gmail', auth: 'oauth', status: { state: 'connected' } }] };
+
+  it('sihirbaz Gmail: Google ile giriş kodu motora verir (exchange)', async () => {
+    const code = { code: 'kod', code_verifier: 'v'.repeat(43), redirect_uri: 'com.googleusercontent.apps.1-a:/oauth2redirect', client_id: '1-a.apps.googleusercontent.com' };
+    const { api, calls } = mkApi({ 'GET /api/providers': PROVIDERS, 'GET /api/oauth/status': {}, 'GET /api/session': { demo: false }, 'GET /api/settings': { screener_asked: true },
+      'POST /api/oauth/google/exchange': { state: 'done', account: { id: 4 } } });
+    render(<WizardScreen api={api} theme={lightTheme} t={t} phone={{ name: 'iPhone', googleSignIn: async () => code }} />);
+    fireEvent.click(await screen.findByText('Gmail'));
+    click('oauth.g.go');
+    await screen.findByText(T('wiz.done.t'));
+    expect(calls.find((c) => c[1] === '/api/oauth/google/exchange')![2]).toEqual(code);
+  });
+
+  it('AI: Gemini seçilip listeden model alınır; önerilen üstte, OpenAI uyumlu adresle kaydedilir', async () => {
+    const { api, calls } = mkApi({ 'GET /api/settings': settings, 'GET /api/accounts': accounts, 'GET /api/ai/status': { configured: false }, 'GET /api/ai/budget': null,
+      'GET /api/ai/models': { provider: 'gemini', models: [{ id: 'gemini-a', context: 1000000, price_in: 0.1, price_out: 0.4 }, { id: 'gemini-b', name: 'Gemini B' }], manual: true, recommended: ['gemini-b'] },
+      'PATCH /api/settings': settings });
+    render(<SettingsScreen api={api} theme={lightTheme} t={t} initialPage="ai" />);
+    fireEvent.click(await screen.findByText('Google Gemini'));
+    fireEvent.click(screen.getByText(T('ai.model.default')));
+    await screen.findByText('Gemini B');
+    const rows = screen.getAllByRole('button').map((b) => b.textContent || '');
+    expect(rows.findIndex((x) => x.includes('Gemini B'))).toBeLessThan(rows.findIndex((x) => x.includes('gemini-a')));
+    expect(screen.getByText(T('ai.model.other'))).toBeTruthy();
+    expect(calls.find((c) => c[1].startsWith('/api/ai/models'))![1]).toBe('/api/ai/models?provider=gemini');
+    fireEvent.click(screen.getByText('Gemini B'));
+    fireEvent.change(screen.getByLabelText(T('ai.key')), { target: { value: 'g-key' } });
+    click('save');
+    await waitFor(() => expect(calls.find((c) => c[0] === 'PATCH')?.[2]).toEqual({ ai_provider: 'openai', ai_model: 'gemini-b', ai_base_url: 'https://generativelanguage.googleapis.com/v1beta/openai', ai_api_key: 'g-key' }));
+  });
+
+  it('eşleştirme: QR okut, hesap + şifre + onay, zarflı istek, kayıt', async () => {
+    const util = require('util'); Object.assign(globalThis, { TextEncoder: util.TextEncoder, TextDecoder: util.TextDecoder });
+    const nc = require('node:crypto');
+    const { b64u, open, seal } = require('../src/phone');
+    const crypto = {
+      sha256: async (b: Uint8Array) => new Uint8Array(nc.createHash('sha256').update(b).digest()),
+      random: (n: number) => new Uint8Array(nc.randomBytes(n)),
+      gcmSeal: async (k: any, n: any, p: any, a: any) => { const c = nc.createCipheriv('aes-256-gcm', k, n); c.setAAD(a); return new Uint8Array(Buffer.concat([c.update(p), c.final(), c.getAuthTag()])); },
+      gcmOpen: async (k: any, n: any, d: any, a: any) => { const c = nc.createDecipheriv('aes-256-gcm', k, n); c.setAAD(a); c.setAuthTag(d.subarray(d.length - 16)); return new Uint8Array(Buffer.concat([c.update(d.subarray(0, d.length - 16)), c.final()])); },
+    };
+    const key = new Uint8Array(32).fill(5), hk = (i: string) => new Uint8Array(nc.hkdfSync('sha256', key, 'kumru-pair-v1', i, 32));
+    let inner: any;
+    (globalThis as any).fetch = async (_u: string, init: any) => {
+      inner = await open(crypto, hk('request'), 'K7MZ2QXA', JSON.parse(init.body).sealed);
+      return { ok: true, status: 200, json: async () => ({ device_id: 'd1', sealed: await seal(crypto, hk('response'), 'K7MZ2QXA', { device_secret: 's1', accounts: [{ ok: true, account_id: 9 }] }) }) };
+    };
+    const saved: any[] = [];
+    const qr = JSON.stringify({ kumru_pair: 1, server: 'http://192.168.1.20:8094', code: 'K7MZ2QXA', key: b64u(key) });
+    const pair = { Scanner: ({ onScan }: any) => <button onClick={() => onScan(qr)}>sahte-tarayici</button>, camera: async () => true, pushToken: async () => 'ExponentPushToken[x]',
+      load: () => null, save: (p: any) => saved.push(p), crypto };
+    const { api } = mkApi({ 'GET /api/settings': settings, 'GET /api/accounts': accounts });
+    render(<SettingsScreen api={api} theme={lightTheme} t={t} initialPage="pair" phone={{ name: 'iPhone', pair }} />);
+    fireEvent.click(await screen.findByRole('button', { name: T('pair.scan') }));
+    fireEvent.click(await screen.findByText('sahte-tarayici'));
+    await screen.findByText(T('pair.found'));
+    expect(screen.getByText(T('pair.acc.oauth'))).toBeTruthy();   // OAuth hesabı seçilemez
+    fireEvent.click(screen.getByLabelText('a@example.com'));
+    const go = screen.getByRole('button', { name: T('pair.go') });
+    expect(go.getAttribute('aria-disabled')).toBe('true');   // şifre ve onay yokken kapalı
+    fireEvent.change(screen.getByLabelText(T('pair.pw', { email: 'a@example.com' })), { target: { value: 'uyg-sifre' } });
+    fireEvent.click(screen.getByLabelText(T('pair.consent')));
+    click('pair.go');
+    await screen.findByText(T('pair.on'));
+    expect(inner).toEqual({ credentials_consent: true, accounts: [{ provider: 'gmail', email: 'a@example.com', password: 'uyg-sifre', name: 'A' }] });
+    expect(saved[0]).toEqual({ server: 'http://192.168.1.20:8094', device_id: 'd1', device_secret: 's1', privacy: 'sender_subject' });
+  });
+});
