@@ -24,6 +24,20 @@ xcrun simctl spawn "$UDID" defaults write -g AppleLocale -string tr_TR
 xcrun simctl shutdown "$UDID"; xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
 xcrun simctl status_bar "$UDID" override --time 9:41 --batteryLevel 100 --batteryState charged 2>/dev/null || true
 xcrun simctl install "$UDID" "$APP"
+
+# Açılış teşhisi (Maestro'dan önce): 25 sn konsol, süreç yaşıyor mu, ekran, log show, çökme raporları -> acilis/
+BID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist")
+EXE=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$APP/Info.plist")
+mkdir -p "$OUT/acilis"
+xcrun simctl launch --console-pty "$UDID" "$BID" > "$OUT/acilis/konsol.txt" 2>&1 &
+KONSOL=$!; sleep 25; kill "$KONSOL" 2>/dev/null
+xcrun simctl spawn "$UDID" launchctl list > "$OUT/acilis/launchctl.txt" 2>&1
+grep -q "$BID" "$OUT/acilis/launchctl.txt" && echo "acilis: süreç 25 sn sonra yaşıyor" >> "$OUT/durum.txt" || echo "acilis: SÜREÇ YOK (çöktü)" >> "$OUT/durum.txt"
+xcrun simctl io "$UDID" screenshot "$OUT/acilis/ekran.png"
+xcrun simctl spawn "$UDID" log show --last 2m --style compact --predicate "process == \"$EXE\" OR subsystem CONTAINS \"com.facebook.react\"" > "$OUT/acilis/log-show.txt" 2>&1
+find ~/Library/Logs/DiagnosticReports -name "*.ips" -newer "$APP/Info.plist" -exec cp {} "$OUT/acilis/" \; 2>/dev/null
+ls ~/Library/Logs/DiagnosticReports > "$OUT/acilis/raporlar.txt" 2>&1
+xcrun simctl terminate "$UDID" "$BID" 2>/dev/null
 xcrun simctl spawn "$UDID" log stream --level error --predicate 'process == "Kumru"' > "$OUT/log.txt" 2>&1 &
 
 cd "$OUT"   # takeScreenshot göreli yolları buraya yazar
