@@ -1,0 +1,223 @@
+# iOS kabuğu: Rust motorunu (kumru-core) derler, uygulamayı simülatörde açar, arayüzü sınar, ekran görüntülerini yükler.
+# TestFlight yüklemesi yalnız elle, istenirse ve gizli değerler varsa çalışır. Ayrıntı: ios/README.md
+name: iOS
+on:
+  push:
+    branches: [ios-kabuk]
+  workflow_dispatch:
+    inputs:
+      testflight:
+        description: "TestFlight'a yükle (ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8, APPLE_TEAM_ID gizli değerleri gerekir)"
+        type: boolean
+        default: false
+      demo:
+        description: "Yüklenen derlemede demo kipi (uydurma posta kutusu) açık olsun"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  simulator:
+    runs-on: macos-26 # arm64; Xcode ve Rust koşucu imajında hazır (actions/runner-images)
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Ortam
+        run: |
+          sw_vers
+          uname -m
+          xcodebuild -version
+          rustc --version
+          cargo --version
+          test "$(uname -m)" = arm64 || { echo "Bu hat arm64 koşucu ister (simülatör kitaplığı aarch64-apple-ios-sim)"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/cikti/ekran"
+          echo "CIKTI=$RUNNER_TEMP/cikti" >> "$GITHUB_ENV"
+
+      - name: Rust hedefleri
+        run: rustup target add aarch64-apple-ios-sim aarch64-apple-ios
+
+      - name: Motor sınamaları (koşucunun kendi mimarisinde; FTS5 dahil)
+        working-directory: ios/kumru-ffi
+        run: cargo test --locked
+
+      - name: Rust kitaplığı, web kopyası, simge
+        run: |
+          ios/hazirla.sh aarch64-apple-ios-sim aarch64-apple-ios
+          ls -l ios/kumru-ffi/target/*/release/libkumru_ffi.a
+
+      - name: Xcode projesini üret (XcodeGen)
+        run: ios/proje-uret.sh
+
+      - name: Simülatörü başlat
+        run: |
+          # En yeni iOS çalışma zamanındaki ilk iPhone.
+          xcrun simctl list devices available -j > "$RUNNER_TEMP/aygitlar.json"
+          SECIM=$(jq -r '[.devices | to_entries[] | select(.key | contains("SimRuntime.iOS"))] | sort_by(.key) | last | .key as $k | [.value[] | select(.name | startswith("iPhone"))][0] | "\(.udid)|\(.name)|\($k)"' "$RUNNER_TEMP/aygitlar.json")
+          echo "Seçilen simülatör: $SECIM"
+          UDID=${SECIM%%|*}
+          test -n "$UDID" && test "$UDID" != null
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+
+      - name: Simülatör için derle
+        id: derle
+        run: |
+          xcodebuild build-for-testing -project ios/Kumru.xcodeproj -scheme Kumru -sdk iphonesimulator \
+            -destination "id=$UDID" -derivedDataPath "$RUNNER_TEMP/dd" > "$CIKTI/derleme.log" 2>&1 \
+            || { grep -E "error:|Undefined symbols|ld: " "$CIKTI/derleme.log" | head -n 40; tail -n 80 "$CIKTI/derleme.log"; exit 1; }
+          tail -n 5 "$CIKTI/derleme.log"
+
+      - name: Simülatörde aç ve arayüzü sına (XCUITest)
+        env:
+          TEST_RUNNER_EKRAN_KLASORU: ${{ runner.temp }}/cikti/ekran
+        run: |
+          xcodebuild test-without-building -project ios/Kumru.xcodeproj -scheme Kumru -sdk iphonesimulator \
+            -destination "id=$UDID" -derivedDataPath "$RUNNER_TEMP/dd" -resultBundlePath "$CIKTI/sonuc.xcresult" \
+            -skip-testing:KumruUITests/KumruGercekKipUITests > "$CIKTI/sinama.log" 2>&1 \
+            && SONUC=0 || SONUC=$?
+          grep -E "KUMRU-SINAMA|Test Case .*(passed|failed)|error: |Executed [0-9]+ tests" "$CIKTI/sinama.log" | cut -c1-600 || true
+          ls -l "$CIKTI/ekran"
+          exit "$SONUC"
+
+      - name: Bağımsız doğrulama (simctl ile aç, ekran görüntüsü al)
+        run: |
+          xcrun simctl terminate "$UDID" dev.ardaemiro.kumru || true
+          xcrun simctl launch "$UDID" dev.ardaemiro.kumru
+          sleep 10
+          xcrun simctl io "$UDID" screenshot "$CIKTI/ekran/12-simctl-gelen-kutusu.png"
+          test -s "$CIKTI/ekran/1-gelen-kutusu.png"
+
+      - name: "Gerçek kip (Release, demo yok) simülatörde: ilk açılışta hesap sihirbazı"
+        # Demo sınamaları düşse de ölçülsün (iş yine kırmızı kalır): tek denemede daha çok bilgi.
+        if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+        env:
+          TEST_RUNNER_EKRAN_KLASORU: ${{ runner.temp }}/cikti/ekran
+        run: |
+          # Demo çalışmasının veri klasörü kalmasın: gerçek kip boş kutuyla açılmalı.
+          xcrun simctl uninstall "$UDID" dev.ardaemiro.kumru || true
+          xcodebuild build-for-testing -project ios/Kumru.xcodeproj -scheme Kumru -configuration Release -sdk iphonesimulator \
+            -destination "id=$UDID" -derivedDataPath "$RUNNER_TEMP/dd-rel" > "$CIKTI/derleme-release.log" 2>&1 \
+            || { grep -E "error:|Undefined symbols|ld: " "$CIKTI/derleme-release.log" | head -n 40; tail -n 80 "$CIKTI/derleme-release.log"; exit 1; }
+          xcodebuild test-without-building -project ios/Kumru.xcodeproj -scheme Kumru -configuration Release -sdk iphonesimulator \
+            -destination "id=$UDID" -derivedDataPath "$RUNNER_TEMP/dd-rel" -only-testing:KumruUITests/KumruGercekKipUITests \
+            > "$CIKTI/sinama-release.log" 2>&1 && SONUC=0 || SONUC=$?
+          grep -E "Test Case .*(passed|failed)|error: |Executed [0-9]+ tests" "$CIKTI/sinama-release.log" | cut -c1-600 || true
+          # Veri klasörü dosya tabanlı mı: Application Support/Kumru içinde veritabanı.
+          VERI=$(xcrun simctl get_app_container "$UDID" dev.ardaemiro.kumru data)
+          ls -l "$VERI/Library/Application Support/Kumru" || true
+          ls "$VERI/Library/Application Support/Kumru" | grep -q '\.db' || { echo "Gerçek kipte veritabanı dosyası yok"; SONUC=1; }
+          exit "$SONUC"
+
+      - name: Gerçek cihaz hedefi için derleme denetimi (imzasız, Release)
+        if: ${{ !cancelled() && steps.derle.outcome == 'success' }}
+        run: |
+          xcodebuild build -project ios/Kumru.xcodeproj -scheme Kumru -configuration Release -sdk iphoneos -destination "generic/platform=iOS" \
+            -derivedDataPath "$RUNNER_TEMP/dd-cihaz" CODE_SIGNING_ALLOWED=NO > "$CIKTI/cihaz-derleme.log" 2>&1 \
+            || { grep -E "error:|Undefined symbols|ld: " "$CIKTI/cihaz-derleme.log" | head -n 40; tail -n 80 "$CIKTI/cihaz-derleme.log"; exit 1; }
+          tail -n 5 "$CIKTI/cihaz-derleme.log"
+
+      - name: Çökme raporlarını topla
+        if: always()
+        run: |
+          mkdir -p "$CIKTI/cokme"
+          cp ~/Library/Logs/DiagnosticReports/*Kumru* "$CIKTI/cokme/" 2>/dev/null || echo "Kumru çökme raporu yok"
+          ls -l "$CIKTI/cokme"
+
+      - name: Çıktıları yükle
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: kumru-ios
+          path: |
+            ${{ runner.temp }}/cikti/ekran
+            ${{ runner.temp }}/cikti/cokme
+            ${{ runner.temp }}/cikti/*.log
+          if-no-files-found: warn
+
+  # TestFlight kapısı: yükleme istenmiş mi, dört gizli değer var mı. Yalnız adları yazar, değerleri değil.
+  testflight-kapisi:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      hazir: ${{ steps.bak.outputs.hazir }}
+    steps:
+      - id: bak
+        env:
+          ISTENDI: ${{ github.event_name == 'workflow_dispatch' && inputs.testflight }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          eksik=""
+          for ad in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8 APPLE_TEAM_ID; do
+            [ -n "${!ad}" ] || eksik="$eksik $ad"
+          done
+          if [ "$ISTENDI" != true ]; then
+            echo "TestFlight yüklemesi istenmedi (yalnız elle çalıştırmada, 'testflight' seçeneğiyle): iş atlanıyor."
+            echo "hazir=false" >> "$GITHUB_OUTPUT"
+          elif [ -n "$eksik" ]; then
+            echo "Eksik gizli değerler:$eksik. TestFlight işi atlanıyor (ios/README.md, TestFlight bölümü)."
+            echo "hazir=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "hazir=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "Gizli değer durumu: eksik=[${eksik# }]"
+
+  # HİÇ ÇALIŞTIRILMADI (gizli değerler yok). Simülatör sınamaları geçmeden yükleme yapılmaz.
+  testflight:
+    needs: [simulator, testflight-kapisi]
+    if: needs.testflight-kapisi.outputs.hazir == 'true'
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Rust kitaplığı (cihaz), web kopyası, simge, Xcode projesi
+        run: |
+          rustup target add aarch64-apple-ios
+          ios/hazirla.sh aarch64-apple-ios
+          ios/proje-uret.sh
+
+      - name: Arşivle, App Store Connect anahtarıyla imzala, TestFlight'a yükle
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          DEMO: ${{ inputs.demo }}
+        run: |
+          set -euo pipefail
+          # Anahtar yalnız bu adım boyunca, yalnız sahibinin okuyabildiği geçici dosyada durur.
+          umask 077
+          ANAHTAR="$RUNNER_TEMP/asc-anahtar.p8"
+          trap 'rm -f "$ANAHTAR"' EXIT
+          printf '%s\n' "$ASC_KEY_P8" > "$ANAHTAR"
+          chmod 600 "$ANAHTAR"
+          KIMLIK=(-allowProvisioningUpdates -authenticationKeyPath "$ANAHTAR" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+          AYAR=(DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER")
+          if [ "$DEMO" = true ]; then AYAR+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) KUMRU_DEMO'); fi
+
+          xcodebuild archive -project ios/Kumru.xcodeproj -scheme Kumru -configuration Release -destination "generic/platform=iOS" \
+            -archivePath "$RUNNER_TEMP/Kumru.xcarchive" "${AYAR[@]}" "${KIMLIK[@]}" > "$RUNNER_TEMP/arsiv.log" 2>&1 \
+            || { tail -n 120 "$RUNNER_TEMP/arsiv.log"; exit 1; }
+
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>teamID</key><string>$APPLE_TEAM_ID</string>
+          </dict></plist>
+          EOF
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Kumru.xcarchive" -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath "$RUNNER_TEMP/disa-aktarim" "${KIMLIK[@]}" > "$RUNNER_TEMP/yukleme.log" 2>&1 \
+            || { tail -n 120 "$RUNNER_TEMP/yukleme.log"; exit 1; }
+          tail -n 15 "$RUNNER_TEMP/yukleme.log"
