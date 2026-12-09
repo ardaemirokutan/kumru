@@ -23,6 +23,8 @@ module.exports = ({ config }) => ({
   // uygulama açılışta kapandı). Derlemede üretilen Rust çıktıları .fingerprintignore ile parmak izi dışında.
   runtimeVersion: { policy: 'fingerprint' },
   updates: { url: `https://u.expo.dev/${APP.easProjectId}` },
+  // Yalnız telefon: yerelde react-native-web kurulu olduğu için 'web' eklenip parmak izini EAS'takinden ayırıyordu.
+  platforms: ['ios', 'android'],
   orientation: 'default',
   userInterfaceStyle: 'automatic',
   icon: '../../web/icons/kumru-maskable-512.png',
