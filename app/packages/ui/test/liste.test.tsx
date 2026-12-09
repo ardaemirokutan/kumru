@@ -52,10 +52,10 @@ test('hata: "Liste yüklenemedi"; boş kutu: kutuya özel boş metin; boş arama
   await screen.findByText(t('list.error'));
   a.unmount();
   const b = setup({ threads: { threads: [], next_cursor: null } });
-  await screen.findByText(t('empty.inbox.t'));
+  await screen.findByText(t('empty.inbox.done.t'));
   b.unmount();
   setup({ threads: { threads: [], next_cursor: null } }, { route: route({ box: 'all', q: 'yokyok' }) });
-  await screen.findByText(t('empty.search.t'));
+  await screen.findByText(t('empty.search.q', { q: 'yokyok' }));
 });
 
 test('taslaklar kutusu yerel taslakları listeler; dokununca onOpenDraft', async () => {
@@ -98,7 +98,7 @@ test('yarış: yavaş eski yanıt, yeni rotanın listesini ezmez', async () => {
 
 test('telefon "Seç": seçim kipi, toplu arşiv çağrısı seçilen kimliklerle gider', async () => {
   const onThreads = jest.fn();
-  const { props } = setup({}, { phone: true, tabs: { search: false, onPeek: jest.fn(), onSnooze: jest.fn(), onThreads, onBoxes: jest.fn() } });
+  const { props } = setup({}, { phone: true, onThreads, tabs: { search: false, onPeek: jest.fn(), onSnooze: jest.fn(), onBoxes: jest.fn() } });
   await screen.findByText('Konu 1');
   await waitFor(() => expect(onThreads).toHaveBeenLastCalledWith([1, 2]));
   fireEvent.click(screen.getByRole('button', { name: t('m.select') }));
@@ -110,7 +110,7 @@ test('telefon "Seç": seçim kipi, toplu arşiv çağrısı seçilen kimliklerle
 });
 
 test('Çöp kutusunda toplu çöp eylemi yok; gelen kutusu dışında arşiv yok', async () => {
-  setup({}, { phone: true, route: route({ box: 'trash' }), tabs: { search: false, onPeek: jest.fn(), onSnooze: jest.fn(), onThreads: jest.fn() } });
+  setup({}, { phone: true, route: route({ box: 'trash' }), tabs: { search: false, onPeek: jest.fn(), onSnooze: jest.fn() } });
   await screen.findByText('Konu 1');
   fireEvent.click(screen.getByRole('button', { name: t('m.select') }));
   fireEvent.click(screen.getByText('Konu 1'));
