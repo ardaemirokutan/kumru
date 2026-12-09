@@ -2,7 +2,7 @@
 import React, { useEffect, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { t } from '../i18n';
-import { useTheme, hair } from '../theme';
+import { useTheme, hair, card } from '../theme';
 import { fmtFull, fmtShort, fmtSize, nameOf } from '../format';
 import { Avatar, Chip, Empty, Icon, IconButton } from '../ui';
 import { Pager } from '../motion';
@@ -84,7 +84,7 @@ export function ThreadView({ client, id, phone, accounts, backLabel, onBack, act
         <View style={{ flex: 1 }} />
         {!phone || mobile ? tools.map((x) => <IconButton key={x.icon} name={x.icon} label={x.label} onPress={x.run} />) : null}
       </View>}
-      {err ? <Empty title={err} /> : !data ? <Text style={{ color: c.text3, textAlign: 'center', padding: 32 }}>{t('loading')}</Text> : (
+      {err ? <Empty icon="alert" warn title={err} /> : !data ? <Text style={{ color: c.text3, textAlign: 'center', padding: 32 }}>{t('loading')}</Text> : (
         <Pager onPrev={mobile?.onPrev} onNext={mobile?.onNext}>
         <ScrollView keyboardDismissMode="interactive" contentContainerStyle={{ padding: phone ? 12 : 24, paddingBottom: mobile ? 24 : phone ? 110 : 72, maxWidth: 800, width: '100%', alignSelf: 'center' }}>
           <OtpCard messages={data.messages} phone={phone} notify={notify} />
@@ -128,7 +128,7 @@ function MessageCard({ m, me, open, phone, toggle, onReply, notify, showImages, 
   const files = m.attachments.filter((a) => !a.inline);
   const who = me ? t('me') : nameOf(m.from);
   return (
-    <View style={{ backgroundColor: c.surface, borderRadius: 18, paddingVertical: 10, paddingHorizontal: phone ? 12 : 14, marginTop: 8, paddingBottom: open ? 16 : 10 }}>
+    <View style={{ ...card(c, 18), paddingVertical: 10, paddingHorizontal: phone ? 12 : 14, marginTop: 8, paddingBottom: open ? 16 : 10 }}>
       {m.warning ? (
         <View accessibilityRole="alert" style={{ backgroundColor: m.warning.level === 'danger' ? c.dangerSoft : c.warnSoft, borderRadius: 12, padding: 12, marginBottom: 10, gap: 4 }}>
           <Text style={{ fontWeight: '700', color: m.warning.level === 'danger' ? c.danger : c.warn }}>{t(m.warning.level === 'danger' ? 'warn.title.danger' : 'warn.title')}</Text>

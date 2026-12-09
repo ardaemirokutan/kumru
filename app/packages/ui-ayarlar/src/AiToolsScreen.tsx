@@ -3,9 +3,9 @@
 import React, { useEffect, useState } from 'react';
 import { Platform, Pressable, Text, View } from 'react-native';
 import { Avatar, Icon, IconButton } from '@kumru/ui/src/ui';
-import { SwipeRow } from '@kumru/ui/src/motion';
+import { SwipeRow, haptic } from '@kumru/ui/src/motion';
 import { fmtShort, nameOf } from '@kumru/ui/src/format';
-import { hair } from '@kumru/ui/src/theme';
+import { card, hair } from '@kumru/ui/src/theme';
 import type { Addr } from '@kumru/ui/src/api';
 import { Btn, Field, Loading, Note, P, Provider, Row, Screen, Section, errText, useK, useLoad, type ScreenProps } from './kit';
 
@@ -88,7 +88,8 @@ function Today({ r, busy, retry, onOpenThread }: { r: any; busy: boolean; retry:
       {desk ? <IconButton name="undo" label={t('today.refresh')} onPress={retry} color={th.colors.text3} size={18} /> : null}
     </View>
   );
-  const toggle = (id: number) => setDone((d) => (d.includes(id) ? d.filter((x) => x !== id) : [...d, id]));
+  // Yapıldı işareti bir seçim değişimi: hafif tık (İzRota Chip selectionTick).
+  const toggle = (id: number) => { haptic.tick(); setDone((d) => (d.includes(id) ? d.filter((x) => x !== id) : [...d, id])); };
   const body = <Brief summary={r.summary} items={items.filter((x) => !hidden.includes(x.thread_id))} done={done} toggle={toggle} hide={(id) => setHidden((h) => [...h, id])} open={open} />;
   return <View style={{ gap: 24 }}>{body}{note}</View>;
 }
@@ -125,7 +126,7 @@ function Brief({ summary, items, done, toggle, hide, open }: { summary?: string;
         return (
           <View key={g} style={{ gap: 8 }}>
             <Text accessibilityRole="header" style={{ color: th.colors.text2, fontSize: 15, fontWeight: '600', paddingHorizontal: 16 }}>{t(`today.g.${g}`)}</Text>
-            <View style={{ backgroundColor: th.colors.surface, borderRadius: th.radius.row, overflow: 'hidden' }}>
+            <View style={{ ...card(th.colors, th.radius.row), overflow: 'hidden' }}>
               {list.map((it, i) => {
                 const ok = done.includes(it.thread_id);
                 return (
@@ -138,8 +139,8 @@ function Brief({ summary, items, done, toggle, hide, open }: { summary?: string;
                         {act ? (
                           <Pressable accessibilityRole="checkbox" accessibilityLabel={t('today.done')} accessibilityState={{ checked: ok }} onPress={() => toggle(it.thread_id)} hitSlop={8}
                             style={{ width: 32, height: 40, alignItems: 'center', justifyContent: 'center', marginRight: -4 }}>
-                            <View style={{ width: 20, height: 20, borderRadius: 10, borderWidth: ok ? 0 : 1.5, borderColor: th.colors.lineStrong, backgroundColor: ok ? th.colors.text3 : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
-                              {ok ? <Icon name="check" size={13} color={th.colors.surface} /> : null}
+                            <View style={{ width: 20, height: 20, borderRadius: 10, borderWidth: ok ? 0 : 1.5, borderColor: th.colors.text3, backgroundColor: ok ? th.colors.accentFill : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
+                              {ok ? <Icon name="check" size={13} color={th.colors.onAccent} /> : null}
                             </View>
                           </Pressable>
                         ) : null}
@@ -148,7 +149,7 @@ function Brief({ summary, items, done, toggle, hide, open }: { summary?: string;
                           <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                             <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
                               <Text numberOfLines={1} style={{ flex: 1, color: th.colors.text, fontSize: 16, fontWeight: '600' }}>{nameOf(it.from)}</Text>
-                              <Text style={{ color: th.colors.text3, fontSize: 14 }}>{time(it)}</Text>
+                              <Text style={{ color: th.colors.text3, fontSize: 14, fontVariant: ['tabular-nums'] }}>{time(it)}</Text>
                             </View>
                             <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
                               <Text numberOfLines={2} style={{ flex: 1, color: th.colors.text2, fontSize: 15, lineHeight: 20 }}>{it.text}</Text>
@@ -193,7 +194,7 @@ function Ask({ onOpenThread, focus }: { onOpenThread?: (id: number) => void; foc
       {r && !r.error && r.no_results ? <Note>{t('ask.none')}</Note> : null}
       {r && !r.error && !r.no_results ? (
         <View accessibilityLiveRegion="polite" style={{ gap: 12 }}>
-          <View style={{ backgroundColor: th.colors.surface, borderRadius: th.radius.row, padding: 16 }}><P>{r.answer}</P></View>
+          <View style={{ ...card(th.colors, th.radius.row), padding: 16 }}><P>{r.answer}</P></View>
           {r.sources?.length ? (
             <Section title={t('ask.sources')}>
               {r.sources.map((s: any, i: number) => <Row key={i} label={s.subject} sub={`${s.from?.name || s.from?.email || ''} · ${day(s.date, lang)}`} chevron={!!onOpenThread} onPress={onOpenThread ? () => onOpenThread(s.thread_id) : undefined} />)}

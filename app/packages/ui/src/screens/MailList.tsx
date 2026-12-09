@@ -6,11 +6,12 @@ import { useTheme, accDot, hair, rowShape } from '../theme';
 import { fmtShort, freshOtp, nameOf, people } from '../format';
 import { Avatar, Chip, Empty, Icon, IconButton } from '../ui';
 import { copyText } from '../clipboard';
-import { Blur, Dot, List, SwipeRow, type SwipeAct } from '../motion';
+import { Blur, Dot, List, SwipeRow, haptic, type SwipeAct } from '../motion';
 import { nativeChrome, useNavHeader } from '../nav';
 import type { Account, Counts, Draft, KumruClient, Thread } from '../api';
 import { CATS, type Route } from '../App';
 import { AskBox, TodayCard, type AiState } from './Ai';
+import { BOXES } from './Sidebar';
 
 type Props = {
   client: KumruClient; route: Route; go: (r: Partial<Route>) => void; counts: Counts; accounts: Account[];
@@ -25,6 +26,8 @@ type Props = {
   /** Çevrimdışı şeridinin metni (posta sunucusuna ya da motora ulaşılamıyor); null: şerit yok. */
   offline?: string | null;
 };
+// Boş kutunun simgesi: kenar çubuğundaki simgesi.
+const EMPTY_ICON: Record<string, string> = { ...Object.fromEntries(BOXES), outbox: 'outbox', folder: 'folder' };
 export type SwipeKind = 'read' | 'unread' | 'snooze' | 'archive' | 'trash';
 
 export function title(r: Route, folderName?: string) {
@@ -141,11 +144,11 @@ export function MailList({ client, route, go, counts, accounts, openId, onOpen, 
           {CATS.map((cat) => {
             const on = route.tab === cat, n = counts.inbox?.[cat];
             return (
-              <Pressable key={cat} accessibilityRole="tab" accessibilityState={{ selected: on }} onPress={() => go({ tab: cat })}
+              <Pressable key={cat} accessibilityRole="tab" accessibilityState={{ selected: on }} onPress={() => { if (!on) haptic.tick(); go({ tab: cat }); }}
                 style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: phone ? 36 : 32, paddingHorizontal: 14, borderRadius: sh.chip,
                   backgroundColor: on ? c.accentFill : pressed ? c.fill2 : c.surface2, transform: [{ scale: pressed ? 0.94 : 1 }] })}>
-                <Text style={{ fontSize: phone ? 15 : 14, fontWeight: '600', color: on ? c.onAccent : c.text }}>{t(`cat.${cat}`)}</Text>
-                {n ? <Text style={{ fontSize: 12.5, fontWeight: '600', color: on ? c.onAccent : c.text3 }}>{n}</Text> : null}
+                <Text style={{ fontSize: phone ? 15 : 14, fontWeight: '600', color: on ? c.onAccent : c.text2 }}>{t(`cat.${cat}`)}</Text>
+                {n ? <Text style={{ fontSize: 12.5, fontWeight: '600', fontVariant: ['tabular-nums'], color: on ? c.onAccent : c.text3 }}>{n}</Text> : null}
               </Pressable>
             );
           })}
@@ -176,13 +179,14 @@ export function MailList({ client, route, go, counts, accounts, openId, onOpen, 
   // Gelen kutusu boşken: ilk eşitleme sürüyorsa "postaların geliyor", değilse "her şey okundu".
   const firstSync = accounts.length > 0 && accounts.every((a) => !a.status?.last_sync && (a.status?.state === 'syncing' || a.status?.state === 'connecting'));
   const emptyKey = route.box === 'inbox' ? (firstSync ? 'empty.first' : 'empty.inbox.done') : `empty.${route.box}`;
+  const emptyIcon = route.box === 'inbox' ? (firstSync ? 'download' : 'check') : EMPTY_ICON[route.box] || 'inbox';
   const footer = loading ? <ListSkeleton phone={phone} />
-    : error ? <Empty title={t(error === 'offline' ? 'list.offline' : 'list.error')} detail={error === 'offline' ? t('err.offline') : undefined} action={{ label: t('retry'), run: retry }} />
-    : drafts ? (drafts.length ? null : <Empty title={t('empty.drafts.t')} detail={t('empty.drafts.d')} />)
+    : error ? <Empty icon="alert" warn title={t(error === 'offline' ? 'list.offline' : 'list.error')} detail={error === 'offline' ? t('err.offline') : undefined} action={{ label: t('retry'), run: retry }} />
+    : drafts ? (drafts.length ? null : <Empty icon="draft" title={t('empty.drafts.t')} detail={t('empty.drafts.d')} />)
     : !threads.length ? (route.q
-      ? <Empty title={t('empty.search.q', { q: route.q })} detail={t('empty.search.d')}
+      ? <Empty icon="search" title={t('empty.search.q', { q: route.q })} detail={t('empty.search.d')}
           action={{ label: t('search.clear'), run: () => { setQ(''); go(tabs?.search ? { box: 'all', q: '' } : { box: 'inbox', q: '' }); } }} />
-      : <Empty title={t(`${emptyKey}.t`)} detail={t(`${emptyKey}.d`)} />)
+      : <Empty icon={emptyIcon} title={t(`${emptyKey}.t`)} detail={t(`${emptyKey}.d`)} />)
     : !cursor ? <Text style={{ textAlign: 'center', color: c.text3, paddingTop: 18, paddingBottom: 110 }}>{t('list.end')}</Text> : null;
 
   if (drafts) {
@@ -335,7 +339,7 @@ export function Row({ th, route, mine, accounts, phone, open, picked, selMode, s
                 {accounts.length > 1 && !route.accountId ? <View style={{ width: 7, height: 7, borderRadius: 2.5, backgroundColor: accDot(c, accIdx) }} /> : null}
                 {th.has_attachments ? <Icon name="attach" size={14} color={ink3} /> : null}
                 {th.flagged ? <Icon name="star" size={14} color={hl ? c.selInk : c.warn} filled /> : null}
-                <Text style={{ fontSize: phone ? 15 : 13.5, color: th.unread && !hl ? c.accent : ink3, fontWeight: th.unread ? '600' : '400' }}>{fmtShort(th.date)}</Text>
+                <Text style={{ fontSize: phone ? 15 : 13.5, fontVariant: ['tabular-nums'], color: th.unread && !hl ? c.accent : ink3, fontWeight: th.unread ? '600' : '400' }}>{fmtShort(th.date)}</Text>
               </View>
             </View>
             <Text numberOfLines={1} style={{ fontSize: phone ? 15 : 14.5, lineHeight: 20, fontWeight: th.unread ? '600' : '400', color: ink }}>{th.subject || t('nosubject')}</Text>

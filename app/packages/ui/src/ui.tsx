@@ -3,7 +3,7 @@ import React, { createContext, useContext, useState } from 'react';
 import { Image, Pressable, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { SvgXml } from 'react-native-svg';
 import { P } from './iconPaths';
-import { rowShape, useTheme } from './theme';
+import { font, rowShape, space, useTheme } from './theme';
 import { avatarColor, initials } from './format';
 import type { Addr } from './api';
 import { Appear } from './motion';
@@ -71,17 +71,25 @@ export function Toast({ msg, bottom = 24 }: { msg: ToastMsg | null; bottom?: num
   );
 }
 
-/** Boş/hata durumu: başlık, açıklama ve en çok bir eylem (ör. "Yeniden dene", "Aramayı temizle"). */
-export function Empty({ title, detail, action }: { title: string; detail?: string; action?: { label: string; run: () => void } }) {
+/** Boş/hata durumu: simge (yumuşak dairede; İzRota ScreenError), başlık, açıklama ve en çok bir eylem (ör. "Yeniden dene", "Aramayı temizle").
+ *  warn: hata/çevrimdışı (turuncu), yoksa vurgu rengi. Simge süs değil, durumun türünü bir bakışta söyler. */
+export function Empty({ title, detail, action, icon, warn }: { title: string; detail?: string; action?: { label: string; run: () => void }; icon?: string; warn?: boolean }) {
   const { c } = useTheme();
+  const D = space.xxxl;
   return (
-    <View style={{ alignItems: 'center', paddingVertical: 56, paddingHorizontal: 24, gap: 6 }}>
-      <Text style={{ fontSize: 19, fontWeight: '700', color: c.text, textAlign: 'center' }}>{title}</Text>
-      {detail ? <Text style={{ fontSize: 15, color: c.text3, textAlign: 'center' }}>{detail}</Text> : null}
+    <View style={{ alignItems: 'center', paddingVertical: space.xxxl, paddingHorizontal: space.xl, gap: space.s }}>
+      {icon ? (
+        <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+          style={{ width: D, height: D, borderRadius: D / 2, marginBottom: space.xs, backgroundColor: warn ? c.warnSoft : c.accentSoft, alignItems: 'center', justifyContent: 'center' }}>
+          <Icon name={icon} size={D / 2} color={warn ? c.warn : c.accent} />
+        </View>
+      ) : null}
+      <Text style={{ fontSize: font.body, fontWeight: '700', color: c.text, textAlign: 'center' }}>{title}</Text>
+      {detail ? <Text style={{ fontSize: font.sub, color: c.text3, textAlign: 'center' }}>{detail}</Text> : null}
       {action ? (
-        <Pressable accessibilityRole="button" onPress={action.run} hitSlop={8}
-          style={({ pressed }) => ({ marginTop: 12, minHeight: 44, paddingHorizontal: 20, borderRadius: 99, justifyContent: 'center', backgroundColor: c.accentSoft, opacity: pressed ? 0.7 : 1 })}>
-          <Text style={{ fontSize: 16, fontWeight: '600', color: c.accent }}>{action.label}</Text>
+        <Pressable accessibilityRole="button" onPress={action.run} hitSlop={space.s}
+          style={({ pressed }) => ({ marginTop: space.m, minHeight: 44, paddingHorizontal: space.xl, borderRadius: 99, justifyContent: 'center', backgroundColor: c.accentSoft, opacity: pressed ? 0.7 : 1 })}>
+          <Text style={{ fontSize: font.body, fontWeight: '600', color: c.accent }}>{action.label}</Text>
         </Pressable>
       ) : null}
     </View>
