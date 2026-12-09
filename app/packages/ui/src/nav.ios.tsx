@@ -52,10 +52,12 @@ function Item({ s, onPop }: { s: NavScreen; onPop: (id: string) => void }) {
         // formSheet: zemin saydam olmalı, yoksa iOS 26 sayfa camı görünmez (tasarim.md §5).
         contentStyle={sheet ? { backgroundColor: 'transparent' } : undefined}
         unstable_safeAreaEdges={s.scroll ? { top: false } : undefined}
+        style={s.bg && !sheet ? { backgroundColor: s.bg } : undefined}
         headerConfig={{
           hidden: h.hidden ?? (sheet || modal),
           title: h.title ?? '',
           largeTitle: h.large,
+          hideShadow: true,   // ayırıcı çizgi yok: iOS 26'da kaydırma kenarı efekti ayırır
           backTitle: h.backTitle,
           color: PlatformColor('link'),
           headerRightBarButtonItems: barItems(h.right),

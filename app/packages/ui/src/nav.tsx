@@ -2,7 +2,7 @@
 // yığını + UITabBarController). Burada başlıklar ekranların kendi içinde çizilir (nativeChrome=false), geçiş animasyonu yok.
 // İki sürümün dışa aktarımları aynı olmalı (nav.ios.tsx sonunda tür denetimi var).
 import React from 'react';
-import { Pressable, View } from 'react-native';
+import { Pressable, View, type ColorValue } from 'react-native';
 import { useTheme } from './theme';
 
 /** true ise başlık, geri düğmesi, arama ve sekme çubuğu sistemin; ekranlar kendi üst çubuğunu çizmez. */
@@ -24,6 +24,8 @@ export type NavScreen = {
   /** Kök çocuğu contentInsetAdjustmentBehavior="automatic" kaydırma görünümü: içerik çubukların altından akar (büyük başlık
    *  küçülür, sekme çubuğu boşluğu kaydırmada). Değilse içerik güvenli alana sığdırılır. */
   scroll?: boolean;
+  /** Ekran zemini: üst çubuğun ve durum çubuğunun arkası da bu renk olur (içerikle aynı; şerit kalmaz). */
+  bg?: ColorValue;
 };
 
 /** Her şeyin (sistem sayfaları dahil) üstünde çizilen katman: kilit perdesi. Düz sürümde olduğu yerde. */

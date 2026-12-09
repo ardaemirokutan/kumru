@@ -263,11 +263,11 @@ export function KumruApp({ engine, platform, device }: KumruAppProps) {
         else if (id === 'compose') setCompose(null);
         else if (id.startsWith('sheet-')) setSheet((cur) => (cur && `sheet-${cur.kind}` === id ? null : cur));
       };
-      const listScreen = (k: Tab): NavScreen => ({ id: 'list', scroll: true, node: k === tab ? list : <View /> });
+      const listScreen = (k: Tab): NavScreen => ({ id: 'list', scroll: true, bg: c.base, node: k === tab ? list : <View /> });
       const stack = (key: string) => {
         const k = key as Tab;
         const roots: NavScreen[] = k === 'inbox' ? (nativeChrome ? [
-          { id: 'boxes', header: { title: t('m.boxes'), large: true, right: [{ key: 'compose', label: t('compose'), sf: 'square.and.pencil', onPress: () => setCompose({ mode: 'new' }) }] },
+          { id: 'boxes', bg: c.side, header: { title: t('m.boxes'), large: true, right: [{ key: 'compose', label: t('compose'), sf: 'square.and.pencil', onPress: () => setCompose({ mode: 'new' }) }] },
             node: <Sidebar route={route} counts={counts} folders={folders} accounts={accounts} demo={session.demo} drawer stack
               go={(r) => { go(r); setBoxesTop(false); }} onCompose={() => setCompose({ mode: 'new' })} onSettings={() => setTab('settings')}
               ai={ai} onAi={(tb) => { if (tb === 'today') { setTab('today'); return; } setAiTab(tb); setPanel('ai'); setBoxesTop(false); }}
@@ -275,14 +275,14 @@ export function KumruApp({ engine, platform, device }: KumruAppProps) {
           ...(boxesTop ? [] : [listScreen(k)]),
         ] : [listScreen(k)])
           : k === 'search' ? [listScreen(k)]
-          : k === 'today' ? [{ id: 'today', header: { hidden: true }, node: <AiToolsScreen key="today" {...common} onClose={undefined} initialTab="today" onOpenThread={(id) => { setPanel(null); setOpenId(id); }} /> }]
-          : [{ id: 'settings', header: { hidden: true }, node: <SettingsScreen {...common} onClose={undefined} style={styleName} onStyleChange={setStyleName} onSettingsChange={onSettingsChange} phone={device?.phone}
+          : k === 'today' ? [{ id: 'today', bg: c.bg, header: { hidden: true }, node: <AiToolsScreen key="today" {...common} onClose={undefined} initialTab="today" onOpenThread={(id) => { setPanel(null); setOpenId(id); }} /> }]
+          : [{ id: 'settings', bg: c.bg, header: { hidden: true }, node: <SettingsScreen {...common} onClose={undefined} style={styleName} onStyleChange={setStyleName} onSettingsChange={onSettingsChange} phone={device?.phone}
               extra={device ? <PhoneSettings device={device} /> : undefined} /> }];
         if (k !== tab) return <NavStack screens={roots} onPop={onPop} />;
         const top: NavScreen[] = [];
-        if (reader) top.push({ id: 'reader', node: reader, header: { hidden: panel === 'ai' } });
+        if (reader) top.push({ id: 'reader', bg: panel === 'ai' ? c.bg : c.bg, node: reader, header: { hidden: panel === 'ai' } });
         if (sheetScreen) top.push(sheetScreen);
-        if (composer) top.push({ id: 'compose', present: 'modal', dismissable: false, node: composer });
+        if (composer) top.push({ id: 'compose', present: 'modal', dismissable: false, bg: c.raised, node: composer });
         return <NavStack screens={[...roots, ...top]} onPop={onPop} />;
       };
       const onTab = (key: string) => {
