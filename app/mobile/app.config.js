@@ -18,10 +18,10 @@ module.exports = ({ config }) => ({
   scheme: APP.scheme,
   owner: APP.owner,
   version: '0.0.1',
-  // EAS Update (OTA): JS değişiklikleri yeniden derlemesiz gelir. runtimeVersion = version: yerel kod (motor, yerel modül,
-  // yerel bağımlılık) değişince version'ı artırın ve yeni derleme alın; aksi halde OTA eski ikiliye uyumsuz JS gönderebilir.
-  // ("fingerprint" seçilmedi: derlemede üretilen Rust kitaplığı yerel parmak izini değiştirip OTA'yı eşleşmez yapardı.)
-  runtimeVersion: { policy: 'appVersion' },
+  // EAS Update (OTA): runtimeVersion = yerel parmak izi. Yerel modül/bağımlılık değişince runtime kendiliğinden değişir;
+  // eski kurulu derlemeye uyumsuz JS gitmez (2026-12-09: appVersion ile yeni yerel modüllü OTA 0.0.1 derlemesine gitti,
+  // uygulama açılışta kapandı). Derlemede üretilen Rust çıktıları .fingerprintignore ile parmak izi dışında.
+  runtimeVersion: { policy: 'fingerprint' },
   updates: { url: `https://u.expo.dev/${APP.easProjectId}` },
   orientation: 'default',
   userInterfaceStyle: 'automatic',

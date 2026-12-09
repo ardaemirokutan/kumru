@@ -56,12 +56,17 @@ Android Rust çapraz derlemesi (NDK r27b) ve JNI köprüsü + motor Linux'ta uç
 
 ## Hızlı güncelleme (EAS Update, OTA)
 `expo-updates` kurulu; derlemeler kanal taşır (eas.json: development / preview / production), `runtimeVersion` =
-`version` (app.config.js). JS/arayüz değişikliği (`@kumru/ui` dahil) yeniden derlemesiz telefona gider:
+yerel parmak izi (`policy: 'fingerprint'`, app.config.js). JS/arayüz değişikliği (`@kumru/ui` dahil) yeniden derlemesiz
+telefona gider:
 ```
 cd app/mobile && eas update --channel preview --message "<ne değişti>"
 ```
-Uygulama bir sonraki açılışta indirir, ondan sonraki açılışta uygular. Yerel kod (motor, yerel modül, yerel bağımlılık:
-reanimated, gesture-handler gibi) değişince `version` artırılır ve yeni derleme alınır; aksi halde OTA uygulanmaz.
+Uygulama bir sonraki açılışta indirir, ondan sonraki açılışta uygular. Yerel modül ya da yerel bağımlılık (expo-blur,
+reanimated gibi) değişince parmak izi, dolayısıyla runtime değişir: OTA yalnız aynı parmak izli derlemelere gider, yeni
+derleme alınır. Kural (2026-12-09 olayı: yeni yerel modüllü JS eski derlemeye OTA ile gitti, uygulama açılışta kapandı):
+yeni yerel modül eklenen bir turda o kanala, yeni derleme kurulup doğrulanana kadar OTA gönderilmez.
+`npx expo-updates fingerprint:generate` ile yerel parmak izi görülebilir; Rust motor çıktıları (`.fingerprintignore`)
+sayılmaz, bu yüzden yalnız `core/` değişince runtime değişmez: motor değişikliği için yine yeni derleme gerekir.
 
 **Mağaza sürümünden önce açılmalı:** EAS Update uçtan uca kod imzalaması yalnız EAS Production/Enterprise (ücretli)
 planlarında var ("Expo Update Code Signing is only available to accounts subscribed to the Production or Enterprise

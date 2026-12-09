@@ -1,0 +1,5 @@
+# scripts/motor.sh'in derlemede ürettiği Rust çıktıları: parmak izini değiştirip OTA'yı eşleşmez yapmasın.
+modules/kumru-engine/ios/libkumru_ffi.a
+modules/kumru-engine/ios/kumru.h
+modules/kumru-engine/ios/rust-libs.txt
+modules/kumru-engine/android/rust/**/*
