@@ -102,6 +102,12 @@ export class KumruClient {
   act(action: string, ids: { thread_ids?: number[]; message_ids?: number[] }) {
     return this.request<{ ok: true; affected: number; undo_token: string }>('POST', '/api/actions', { action, ...ids });
   }
+  move(threadIds: number[], folderId: number) {
+    return this.request<{ ok: true; undo_token: string }>('POST', '/api/actions', { action: 'move', thread_ids: threadIds, folder_id: folderId });
+  }
+  snooze(threadIds: number[], until: number | null) { return this.request<{ ok: true; undo_token: string }>('POST', '/api/snooze', { thread_ids: threadIds, until }); }
+  // Yalnız öneri: dönen metin kutuya yazılır, hiçbir şey gönderilmez (API.md §13).
+  aiDraft(messageId: number, intent: 'accept' | 'decline' | 'later') { return this.request<{ text: string }>('POST', '/api/ai/draft', { message_id: messageId, intent }); }
   undo(token: string) { return this.request('POST', '/api/undo', { token }); }
   allowImages(email: string) { return this.request('POST', '/api/senders/images', { email, show_images: true }); }
   settings() { return this.request<{ language?: string; theme?: string; undo_send_seconds?: number }>('GET', '/api/settings'); }

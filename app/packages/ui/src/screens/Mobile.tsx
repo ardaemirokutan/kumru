@@ -1,0 +1,191 @@
+// Yalnız telefon düzeninin parçaları: alt sekme çubuğu, alt sayfa seçenekleri, basılı tutma önizlemesi, hızlı yanıt,
+// "Bu telefon" ayarları. Masaüstü bunları kullanmaz.
+import React, { useEffect, useRef, useState } from 'react';
+import { Pressable, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { Section, Toggle, Note } from '@kumru/ui-ayarlar';
+import { t, errText } from '../i18n';
+import { useTheme, hair } from '../theme';
+import { fmtShort, fmtFull, nameOf, people } from '../format';
+import { Appear, Blur, Press, Sheet, haptic, type PushHandle } from '../motion';
+import { Avatar, Icon } from '../ui';
+import type { KumruClient, Message, Thread } from '../api';
+
+
+/** Telefon kabuğunun verdiği cihaz yetenekleri (app/mobile). Yoksa ilgili ayarlar gizlenir. */
+export type DeviceKit = {
+  prefs: { lock: boolean; badge: boolean };
+  /** İzin/biyometri sorar; 'ok' değilse ayar açılmaz. */
+  setPref: (k: 'lock' | 'badge', v: boolean) => Promise<'ok' | 'denied' | 'unavailable'>;
+  setBadge: (n: number) => void;
+};
+
+export type Tab = 'inbox' | 'search' | 'today' | 'settings';
+export function TabBar({ tab, onTab, today, badge }: { tab: Tab; onTab: (t: Tab) => void; today: boolean; badge: number }) {
+  const { c, dark } = useTheme();
+  const items: [Tab, string, string][] = [['inbox', 'inbox', t('box.inbox')], ['search', 'search', t('search')], ...(today ? [['today', 'today', t('m.today')] as [Tab, string, string]] : []), ['settings', 'settings', t('settings')]];
+  return (
+    <Blur dark={dark} fallback={c.barBg} style={{ flexDirection: 'row', borderTopWidth: hair, borderTopColor: c.line }}>
+      {items.map(([k, ic, label]) => {
+        const on = tab === k;
+        return (
+          // Sekme geçişi bilerek hareketsiz (eşler arasında derinlik yok; günde onlarca kez).
+          <Pressable key={k} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={k === 'inbox' && badge ? `${label}, ${t('n.unread', { n: badge })}` : label}
+            onPress={() => onTab(k)} style={{ flex: 1, alignItems: 'center', paddingTop: 7, paddingBottom: 4, minHeight: 50 }}>
+            <View>
+              <Icon name={ic} size={25} color={on ? c.accent : c.text3} />
+              {k === 'inbox' && badge ? (
+                <View style={{ position: 'absolute', top: -5, left: 15, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 5, backgroundColor: c.dangerFill, alignItems: 'center', justifyContent: 'center' }}>
+                  <Text style={{ color: '#ffffff', fontSize: 11.5, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{badge > 99 ? '99+' : badge}</Text>
+                </View>
+              ) : null}
+            </View>
+            <Text style={{ fontSize: 10.5, fontWeight: '500', marginTop: 2, color: on ? c.accent : c.text3 }}>{label}</Text>
+          </Pressable>
+        );
+      })}
+    </Blur>
+  );
+}
+
+export type Option = { icon: string; label: string; hint?: string; danger?: boolean; on?: boolean; run: () => void };
+/** Alt sayfa seçenek listesi (ertele, taşı). Seçince sayfa kapanır, eylem hemen çalışır. */
+export function OptionSheet({ title, options, onClosed, children }: { title: string; options: Option[]; onClosed: () => void; children?: React.ReactNode }) {
+  const { c } = useTheme();
+  const ref = useRef<PushHandle>(null);
+  const { height } = useWindowDimensions();
+  return (
+    <Sheet ref={ref} onClosed={onClosed} scrim={c.scrim} style={{ backgroundColor: c.raised, borderTopLeftRadius: 16, borderTopRightRadius: 16, borderCurve: 'continuous', maxHeight: height * 0.8, paddingBottom: 28 }}>
+      <View style={{ alignItems: 'center', paddingVertical: 8 }}><View style={{ width: 36, height: 5, borderRadius: 3, backgroundColor: c.line }} /></View>
+      <Text accessibilityRole="header" style={{ fontSize: 17, fontWeight: '600', color: c.text, textAlign: 'center', paddingBottom: 8 }}>{title}</Text>
+      <ScrollView>
+        {children}
+        {options.map((o, i) => (
+          <Pressable key={i} accessibilityRole="button" onPress={() => { haptic.tick(); ref.current?.close(); o.run(); }}
+            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 52, paddingHorizontal: 20, backgroundColor: pressed ? c.surface2 : 'transparent' })}>
+            <Icon name={o.icon} size={22} color={o.danger ? c.danger : c.accent} />
+            <Text style={{ flex: 1, fontSize: 17, color: o.danger ? c.danger : c.text }}>{o.label}</Text>
+            {o.hint ? <Text style={{ fontSize: 15, color: c.text3 }}>{o.hint}</Text> : null}
+            {o.on ? <Icon name="check" size={20} color={c.accent} /> : null}
+          </Pressable>
+        ))}
+      </ScrollView>
+    </Sheet>
+  );
+}
+
+/** Erteleme seçenekleri (web/js/store.js timeOptions ile aynı kurallar). */
+export function snoozeTimes(now = new Date()) {
+  const at = (days: number, hh: number) => { const d = new Date(now); d.setDate(d.getDate() + days); d.setHours(hh, 0, 0, 0); return d.getTime(); };
+  const out: { label: string; at: number }[] = [];
+  if (now.getHours() < 17) out.push({ label: t('time.tonight'), at: at(0, 18) }); else out.push({ label: t('time.in3h'), at: now.getTime() + 3 * 3600e3 });
+  out.push({ label: t('time.tomorrow'), at: at(1, 8) });
+  const dow = now.getDay();
+  if (dow >= 1 && dow <= 4) out.push({ label: t('time.weekend'), at: at(6 - dow, 9) });
+  out.push({ label: t('time.nextweek'), at: at(((8 - dow) % 7) || 7, 8) });
+  return out;
+}
+
+/** Basılı tutunca: bulanık arka plan, postanın önizlemesi ve eylemler (iOS bağlam menüsü gibi). */
+export function Peek({ client, th, mine, actions, onClose }: { client: KumruClient; th: Thread; mine: Set<string>; actions: Option[]; onClose: () => void }) {
+  const { c, dark } = useTheme();
+  const [last, setLast] = useState<Message | null>(null);
+  useEffect(() => { haptic.medium(); client.thread(th.id).then((d) => setLast(d.messages[d.messages.length - 1] ?? null)).catch(() => {}); }, [th.id]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const p = people(th, mine);
+  return (
+    <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 80 }}>
+      <Appear from="fade" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}>
+        <Blur dark={dark} fallback={c.scrim} style={{ flex: 1 }}><Pressable accessibilityRole="button" accessibilityLabel={t('close')} onPress={onClose} style={{ flex: 1 }} /></Blur>
+      </Appear>
+      <View pointerEvents="box-none" style={{ flex: 1, justifyContent: 'center', padding: 16, gap: 12 }}>
+        <Appear from="pop" style={{ backgroundColor: c.raised, borderRadius: 16, borderCurve: 'continuous', padding: 16, gap: 6, maxHeight: '55%', boxShadow: '0 12px 40px rgba(0,0,0,0.25)' } as never}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <Avatar who={p.first} size={36} />
+            <View style={{ flex: 1 }}>
+              <Text numberOfLines={1} style={{ fontSize: 16, fontWeight: '600', color: c.text }}>{p.text}</Text>
+              <Text style={{ fontSize: 13, color: c.text3 }}>{last ? fmtFull(last.date) : fmtShort(th.date)}</Text>
+            </View>
+          </View>
+          <Text numberOfLines={2} style={{ fontSize: 17, fontWeight: '700', color: c.text }}>{th.subject || t('nosubject')}</Text>
+          <Text numberOfLines={9} style={{ fontSize: 15, lineHeight: 21, color: c.text2 }}>{(last?.text || th.snippet || '').trim()}</Text>
+        </Appear>
+        <Appear from="pop" style={{ backgroundColor: c.raised, borderRadius: 14, borderCurve: 'continuous', overflow: 'hidden', alignSelf: 'flex-end', minWidth: 230 }}>
+          {actions.map((a, i) => (
+            <Pressable key={i} accessibilityRole="button" onPress={() => { onClose(); a.run(); }}
+              style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 16, minHeight: 46, paddingHorizontal: 16,
+                borderTopWidth: i ? hair : 0, borderTopColor: c.line, backgroundColor: pressed ? c.surface2 : 'transparent' })}>
+              <Text style={{ fontSize: 17, color: a.danger ? c.danger : c.text }}>{a.label}</Text>
+              <Icon name={a.icon} size={20} color={a.danger ? c.danger : c.text} />
+            </Pressable>
+          ))}
+        </Appear>
+      </View>
+    </View>
+  );
+}
+
+/** Konuşmanın altında mesajlaşma gibi yanıt kutusu. AI açıksa üç öneri: dokununca KUTUYA yazılır, gönderilmez. */
+export function QuickReply({ client, last, aiDraft, onSent, notify }: {
+  client: KumruClient; last: Message; aiDraft: boolean; onSent: (id: number) => void; notify: (s: string) => void;
+}) {
+  const { c, dark } = useTheme();
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState<null | 'send' | string>(null);
+  const input = useRef<TextInput>(null);
+  const suggest = async (intent: 'accept' | 'decline' | 'later') => {
+    setBusy(intent);
+    try { const r = await client.aiDraft(last.id, intent); setText(r.text.trim()); input.current?.focus(); } catch (e) { notify(errText(e as Error)); } finally { setBusy(null); }
+  };
+  const send = async () => {
+    if (!text.trim() || busy) return;
+    setBusy('send');
+    try {
+      // Yazma penceresiyle aynı kurallar: alıcı, konu, alıntı ve imza sunucunun yanıt hazırlığından (prefill) gelir.
+      const p = await client.prefill('reply', last.id);
+      const r = await client.send({ account_id: p.account_id, reply_to_message_id: p.reply_to_message_id, to: p.to, cc: p.cc, subject: p.subject,
+        text: text.trim() + (p.signature ? `\n\n${p.signature}` : '') + (p.text || '') });
+      setText(''); input.current?.blur(); onSent(r.id);
+    } catch (e) { notify(errText(e as Error)); } finally { setBusy(null); }
+  };
+  return (
+    <Blur dark={dark} fallback={c.barBg} style={{ borderTopWidth: hair, borderTopColor: c.line, paddingHorizontal: 10, paddingTop: 8, paddingBottom: 8, gap: 8 }}>
+      {aiDraft && !text ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }} keyboardShouldPersistTaps="handled">
+          {(['accept', 'decline', 'later'] as const).map((k) => (
+            <Press key={k} accessibilityRole="button" accessibilityHint={t('ai.note')} onPress={() => suggest(k)} disabled={!!busy}
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, minHeight: 32, borderRadius: 99, backgroundColor: c.accentSoft }}>
+              <Icon name="wand" size={15} color={c.accent} />
+              <Text style={{ fontSize: 14, fontWeight: '600', color: c.accent }}>{busy === k ? t('ai.drafting') : t(`ai.intent.${k}`)}</Text>
+            </Press>
+          ))}
+        </ScrollView>
+      ) : null}
+      <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
+        <TextInput ref={input} value={text} onChangeText={setText} multiline placeholder={`${t('m.quick.ph')}: ${nameOf(last.from)}`} placeholderTextColor={c.text3}
+          accessibilityLabel={t('m.quick.ph')}
+          style={{ flex: 1, maxHeight: 140, minHeight: 38, borderRadius: 19, borderWidth: hair, borderColor: c.line, backgroundColor: c.surface2, color: c.text, fontSize: 16, paddingHorizontal: 14, paddingTop: 9, paddingBottom: 9 }} />
+        <Press accessibilityRole="button" accessibilityLabel={t('send')} onPress={send} disabled={!text.trim() || !!busy}
+          style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: text.trim() && !busy ? c.accentFill : c.fill2 }}>
+          <Icon name="up" size={20} color={text.trim() && !busy ? c.onAccent : c.text3} />
+        </Press>
+      </View>
+    </Blur>
+  );
+}
+
+/** Ayarlar > Bu telefon: Face ID kilidi ve simge rozeti (kit Toggle ile; ayarlar sağlayıcısının içinde çizilir). */
+export function PhoneSettings({ device }: { device: DeviceKit }) {
+  const [prefs, setPrefs] = useState(device.prefs);
+  const [note, setNote] = useState<string | null>(null);
+  const set = async (k: 'lock' | 'badge', v: boolean) => {
+    const r = await device.setPref(k, v);
+    if (r === 'ok') { setPrefs((p) => ({ ...p, [k]: v })); setNote(null); }
+    else setNote(t(k === 'lock' ? 'm.lock.none' : 'm.badge.denied'));
+  };
+  return (
+    <Section title={t('m.phone')}>
+      <Toggle label={t('m.lock')} sub={t('m.lock.h')} value={prefs.lock} onChange={(v) => set('lock', v)} />
+      <Toggle label={t('m.badge')} sub={t('m.badge.h')} value={prefs.badge} onChange={(v) => set('badge', v)} />
+      {note ? <Note kind="warn">{note}</Note> : null}
+    </Section>
+  );
+}

@@ -13,6 +13,7 @@ export interface SettingsProps extends ScreenProps {
   onStyleChange?: (s: StyleName) => void;
   onSettingsChange?: (settings: any) => void;        // tema / dil kaydedilince ana uygulama yeniden boyasın
   initialPage?: string;                              // geliştirme / test: doğrudan bir sayfada aç
+  extra?: React.ReactNode;                           // kök sayfanın altına (telefon: "Bu telefon" bölümü); kit bileşenleriyle kurulur
 }
 type Page = string;   // 'root' | 'accounts' | 'account:<id>' | 'reauth:<id>' | 'wizard' | 'look' | 'notify' | 'templates' | 'rules' | 'blocked' | 'ai' | 'lang'
 
@@ -20,7 +21,7 @@ export function SettingsScreen(props: SettingsProps) {
   return <Provider {...props}><Settings {...props} /></Provider>;
 }
 
-function Settings({ onClose, style = 'sade', onStyleChange, onSettingsChange, initialPage = 'root' }: SettingsProps) {
+function Settings({ onClose, style = 'sade', onStyleChange, onSettingsChange, initialPage = 'root', extra }: SettingsProps) {
   const { api, t, theme, lang } = useK();
   const [page, setPage] = useState<Page>(initialPage);
   const [curStyle, setCurStyle] = useState<StyleName>(style);
@@ -89,6 +90,7 @@ function Settings({ onClose, style = 'sade', onStyleChange, onSettingsChange, in
   return (
     <Screen title={t('settings')} onBack={onClose} backLabel={t('back')}>
       <Section>{rows.map(([k, l, r]) => <Row key={k} label={l} chevron onPress={() => setPage(k)} right={r ? <P dim>{r}</P> : undefined} />)}</Section>
+      {extra}
     </Screen>
   );
 

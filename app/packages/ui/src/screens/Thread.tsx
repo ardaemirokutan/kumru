@@ -5,6 +5,7 @@ import { t } from '../i18n';
 import { useTheme, hair } from '../theme';
 import { fmtFull, fmtShort, fmtSize, nameOf } from '../format';
 import { Avatar, Chip, Empty, Icon, IconButton } from '../ui';
+import { haptic } from '../motion';
 import { MailBody } from './MailBody';
 import { copyText } from '../clipboard';
 import { ApiError, type Account, type KumruClient, type Message, type Thread as Th } from '../api';
@@ -39,8 +40,8 @@ export function ThreadView({ client, id, phone, accounts, backLabel, onBack, act
   const th = data?.thread;
   const last = data?.messages[data.messages.length - 1];
   const tools = th ? [
-    th.folder_roles.includes('inbox') ? { icon: 'archive', label: t('act.archive'), run: () => act('archive', [id]) } : null,
-    { icon: 'trash', label: t('act.trash'), run: () => act('trash', [id]) },
+    th.folder_roles.includes('inbox') ? { icon: 'archive', label: t('act.archive'), run: () => { haptic.light(); act('archive', [id]); } } : null,
+    { icon: 'trash', label: t('act.trash'), run: () => { haptic.medium(); act('trash', [id]); } },
     { icon: 'mail', label: t('act.unread'), run: () => act('unread', [id]) },
     last ? { icon: 'reply', label: t('act.reply'), run: () => onReply('reply', last) } : null,
   ].filter(Boolean) as { icon: string; label: string; run: () => void }[] : [];

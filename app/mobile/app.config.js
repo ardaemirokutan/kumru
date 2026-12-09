@@ -34,8 +34,10 @@ module.exports = ({ config }) => ({
     },
   },
   android: { package: APP.bundleId },
+  // expo-notifications yalnız simge rozeti için (yerel); eklentisi bilerek yok: push yetkisi (aps-environment) gerekmez.
   plugins: [
     'expo-status-bar',
+    ['expo-local-authentication', { faceIDPermission: 'Uygulama kilidini açmak için Face ID kullanılır.' }],
     ['expo-build-properties', {
       // Motorun Rust kitaplığı yalnız bu iki mimari için derlenir (scripts/motor.sh): gerçek telefon + öykünücü.
       // shortcut: usesCleartextTraffic tüm adreslere düz http açar; motor yalnız 127.0.0.1'dir, uygulama başka

@@ -1,6 +1,7 @@
 // Hesap ekleme sihirbazı: sağlayıcı seç -> uygulama şifresi / OAuth / elle IMAP+SMTP -> bitti.
 import React, { useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
+import { Appear } from '@kumru/ui/src/motion';
 import { OAuthFlow, tOr } from './OAuthFlow';
 import { Btn, Field, Loading, Note, P, Provider, Row, Screen, Section, Seg, Steps, errText, openUrl, useK, type ScreenProps } from './kit';
 
@@ -37,6 +38,8 @@ function Wizard({ first, onClose, onAdded }: { first?: boolean; onClose?: () => 
   const { providers, oa, demo } = data;
   const L = lang;
   const helpOf = (p: Prov) => p.help?.[L] || p.help?.tr || [];
+  // Adım değişince yeni adım sağdan girer (telefonda; masaüstünde düz). key: adım + sağlayıcı.
+  const body = (() => {
 
   if (step.s === 'pick') {
     return (
@@ -78,6 +81,8 @@ function Wizard({ first, onClose, onAdded }: { first?: boolean; onClose?: () => 
       <Btn kind="primary" label={t('wiz.done.go')} onPress={() => onClose?.()} />
     </Screen>
   );
+  })();
+  return <Appear key={`${step.s}-${'p' in step ? step.p.id : ''}`} from="right" style={{ flex: 1 }}>{body}</Appear>;
 }
 
 function MsEmail({ p, oa, help, back, go }: { p: Prov; oa: any; help: string[]; back: () => void; go: (payload: any) => void }) {
