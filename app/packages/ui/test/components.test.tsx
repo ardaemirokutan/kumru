@@ -6,6 +6,7 @@ import { KumruApp } from '../src/App';
 import { setLang, t } from '../src/i18n';
 import { fmtSize, initials, freshOtp } from '../src/format';
 import { copied } from './mocks/clipboard';
+import { last as webview } from './mocks/webview';
 import type { Thread } from '../src/api';
 
 beforeAll(() => { setLang('tr'); });
@@ -63,6 +64,18 @@ test('WebView gezinmesi: yalnız ilk belge; data:/alt çerçeve/otomatik yönlen
   expect(allowLoad({ url: 'javascript:alert(1)', navigationType: 'click' }, open, st)).toBe(false);
   expect(allowLoad({ url: 'file:///etc/passwd', navigationType: 'click' }, open, st)).toBe(false);
   expect(open.mock.calls).toEqual([['https://example.com/android-tap'], ['https://example.com/x'], ['mailto:a@example.com']]);
+});
+
+// Arda (iPhone, 2026-12-09): "Görselleri göster" basınca görseller gelmiyordu. Görselli yeni belge aynı WebView'a
+// verilince "yalnız ilk belge" kuralı onu da reddediyordu: kural belge başına olmalı.
+test('posta gövdesi: görselli yeni HTML gelince WebView yeni belgeyi yükler', () => {
+  const nav = (url: string) => webview.props.onShouldStartLoadWithRequest({ url, isTopFrame: true, navigationType: 'other' });
+  const { rerender } = render(<MailBody html="<p>Gizli</p>" text="Gizli" />);
+  expect(nav('about:blank')).toBe(true);
+  expect(nav('about:blank')).toBe(false);   // aynı belgede ikinci yükleme yok
+  rerender(<MailBody html={'<img src="http://127.0.0.1:7878/img?u=x">'} text="Gizli" />);
+  expect(nav('about:blank')).toBe(true);
+  expect(nav('data:text/html,x')).toBe(false);
 });
 
 test('çeviri ve biçim yardımcıları', () => {

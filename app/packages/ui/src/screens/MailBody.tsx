@@ -27,6 +27,9 @@ export function MailBody({ html, text }: { html: string | null; text: string }) 
   const { c } = useTheme();
   const [tall, setTall] = useState(false);
   const nav = useRef<NavState>({ loaded: false, touchAt: -1e9 });
+  // "Yalnız ilk belge" belge başınadır: görseller açılınca gelen yeni HTML de bir kez yüklenebilmeli.
+  const shown = useRef(html);
+  if (shown.current !== html) { shown.current = html; nav.current.loaded = false; }
   const touch = () => { nav.current.touchAt = Date.now(); };
   if (!html) return <Text selectable style={{ fontSize: 15.5, lineHeight: 24, color: c.text }}>{text}</Text>;
   return (
