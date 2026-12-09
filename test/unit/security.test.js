@@ -86,6 +86,9 @@ test('HTML: uzak kaynaklar engellenir, betikler ayıklanır, cid gömülür, CSP
   assert.ok(!/kotu\.example\.net\/(a\.css|b\.css|bg|f)/.test(out), 'uzak stil/arka plan/iframe kalmamalı');
   assert.ok(!/img\.example\.com|izleme\.example\.com/.test(out), 'uzak görsel adresi kalmamalı');
   assert.ok(!/<script|onload=|onbegin=|<iframe|<svg|javascript:|http-equiv="refresh"/i.test(out));
+  // tırnak içinde '>' olan etiket temizleyiciyi atlatamaz (yerel WebView'da meta refresh üst çerçeveyi yönlendirirdi)
+  const sly = renderHtml(`<meta content="0;url=https://kotu.example.net/>" http-equiv="refresh"><iframe title="a>b" src="https://kotu.example.net/f"></iframe>`, { cid: () => null });
+  assert.ok(!/http-equiv="refresh"|<iframe|kotu\.example\.net/i.test(sly));
   assert.ok(out.includes('src="data:image/png;base64,AAAA"'));
   assert.ok(out.includes('href="https://example.com/ok"')); // sıradan bağlantı kalır
   assert.match(out, /Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'/);
