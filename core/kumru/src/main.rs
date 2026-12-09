@@ -17,6 +17,10 @@ Kullanım: kumru [seçenekler]
   --data <klasör>      Veri klasörü (varsayılan ~/.kumru)
   --web <klasör>       Arayüz dosyaları (varsayılan: ikilinin yanındaki ya da üst klasörlerindeki web/)
   --no-open            Tarayıcıyı kendiliğinden açma
+  --exit-on-stdin-close  Standart girdi kapanınca düzgün kapan (masaüstü kabuğu için;
+                       Windows'ta sinyal yok, kabuk çökerse de motor sahipsiz kalmaz)
+  --print-ready        Hazır olunca stdout'a yalnız tek satır JSON yaz: {origin, port, key}
+                       (key: tek kullanımlık açılış anahtarı, yalnız 127.0.0.1'de; değilse null). Kabuklar için
   --set-password       Ağdan giriş parolasını belirle ve çık
                        (demo bellekte çalışır; ağdan açılan demoda parola KUMRU_DEMO_PASSWORD ortam değişkeninden okunur)
   --help               Bu yardım";
@@ -34,7 +38,7 @@ fn find_web() -> PathBuf {
 
 #[tokio::main]
 async fn main() {
-    let (mut demo, mut no_open, mut set_pw) = (false, false, false);
+    let (mut demo, mut no_open, mut set_pw, mut stdin_exit, mut ready_json) = (false, false, false, false, false);
     let (mut port, mut host, mut allowed, mut web) = ("7878".to_string(), "127.0.0.1".to_string(), Vec::new(), None);
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_default();
     let mut data = home.join(".kumru");
@@ -49,6 +53,8 @@ async fn main() {
             "--demo" => demo = true,
             "--no-open" => no_open = true,
             "--set-password" => set_pw = true,
+            "--exit-on-stdin-close" => stdin_exit = true,
+            "--print-ready" => ready_json = true,
             "--help" => {
                 println!("{HELP}");
                 return;
@@ -100,11 +106,17 @@ async fn main() {
 
     // Açılış anahtarı yalnız yerel kipte ve yalnız URL parçasında (#key=) verilir: sunucuya gitmez, günlüklere düşmez.
     let url = if local { format!("{}/#key={}", srv.origin(), srv.launch_key) } else { format!("{}/", srv.origin()) };
-    println!("Kumru {}çalışıyor: {url}", if demo { "(demo) " } else { "" });
-    if local {
-        println!("Bu giriş bağlantısı tek kullanımlıktır ve 5 dakika geçerlidir. Süresi dolarsa Kumru'yu yeniden başlatın ya da \"kumru --set-password\" ile parola belirleyin.");
+    if ready_json {
+        let q = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""));
+        let key = if local { q(&srv.launch_key) } else { "null".into() };
+        println!("{{\"origin\":{},\"port\":{},\"key\":{}}}", q(&srv.origin()), srv.addr.port(), key);
     } else {
-        println!("Ağdan erişim açık: giriş parola ile yapılır.");
+        println!("Kumru {}çalışıyor: {url}", if demo { "(demo) " } else { "" });
+        if local {
+            println!("Bu giriş bağlantısı tek kullanımlıktır ve 5 dakika geçerlidir. Süresi dolarsa Kumru'yu yeniden başlatın ya da \"kumru --set-password\" ile parola belirleyin.");
+        } else {
+            println!("Ağdan erişim açık: giriş parola ile yapılır.");
+        }
     }
     if !no_open && local {
         let mut cmd = if cfg!(target_os = "macos") {
@@ -119,13 +131,23 @@ async fn main() {
         let _ = cmd.arg(&url).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn(); // açılamazsa bağlantı yukarıda yazılı
     }
 
+    // Girdi ayrı, beklenmeyen bir iş parçacığında okunur: tokio'nun stdin'i iptal edilemez, sinyalle kapanışta süreci bekletirdi.
+    let (eof_tx, eof_rx) = tokio::sync::oneshot::channel::<()>();
+    if stdin_exit {
+        std::thread::spawn(move || {
+            let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+            let _ = eof_tx.send(());
+        });
+    } else {
+        std::mem::forget(eof_tx); // hiç tamamlanmaz
+    }
     #[cfg(unix)]
     {
         let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("SIGTERM dinlenemedi");
-        tokio::select! { _ = tokio::signal::ctrl_c() => {}, _ = term.recv() => {} }
+        tokio::select! { _ = tokio::signal::ctrl_c() => {}, _ = term.recv() => {}, _ = eof_rx => {} }
     }
     #[cfg(not(unix))]
-    let _ = tokio::signal::ctrl_c().await;
+    tokio::select! { _ = tokio::signal::ctrl_c() => {}, _ = eof_rx => {} }
     srv.close();
     app.shutdown().await;
 }
