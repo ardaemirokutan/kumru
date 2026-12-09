@@ -274,3 +274,83 @@ async fn gmail_tum_postalar_eski_sayfa_kopya_eklemez() {
     assert_eq!(count("5003"), 1, "kopya eklenmemeli");
     assert_eq!(n, 4, "yalnız gerçekten eklenenler sayılır");
 }
+
+// Kendine gönderilen Gmail postası: aynı gm_msgid'li Gelen + Gönderilenler satırı.
+async fn kendine_posta() -> (Shared, Fake, Arc<App>, Arc<Backend>) {
+    let msg = |gm| vec![Msg { uid: 1, gm: Some(gm), seen: true }];
+    let m = Arc::new(Mutex::new(Mbox {
+        boxes: vec![
+            ("INBOX".into(), "\\HasNoChildren", msg(9)),
+            ("[Gmail]/Sent Mail".into(), "\\Sent \\HasNoChildren", msg(9)),
+            ("[Gmail]/Trash".into(), "\\Trash \\HasNoChildren", vec![]),
+        ],
+        gmail: true,
+        login_ok: true,
+        ..Default::default()
+    }));
+    let srv = server(m.clone()).await;
+    let app = plain_app();
+    let id = add_account(&app, srv.port, "password", "gmail");
+    let b = backend(&app, id);
+    b.sync_all(&app).await.unwrap();
+    (m, srv, app, b)
+}
+fn roles(app: &App) -> Vec<String> {
+    rows(&app.db(), "SELECT f.role, m.uid FROM messages m JOIN folders f ON f.id = m.folder_id ORDER BY m.id", []).unwrap().iter().map(|r| format!("{}:{}", gs(r, "role"), r["uid"].is_null())).collect()
+}
+
+#[tokio::test]
+async fn gmail_kendine_posta_cop_hayalet_birakmaz() {
+    let (m, _srv, app, b) = kendine_posta().await;
+    assert_eq!(roles(&app), ["inbox:false", "sent:false"]);
+    let tid = kumru_core::db::int(&app.db(), "SELECT thread_id n FROM messages LIMIT 1", []).unwrap();
+    let body = json!({ "action": "trash", "thread_ids": [tid] });
+    let r = kumru_core::mail::apply_action(&app, body.as_object().unwrap(), &kumru_core::mail::LOUD).await.unwrap();
+    assert_eq!(r["affected"], 1, "etiket kopyaları tek posta sayılır");
+    // Gmail postayı Çöp'e koyar: Gelen ve Gönderilenler'den kalkar, Çöp tek bir uid gösterir.
+    {
+        let mut st = m.lock().unwrap();
+        st.boxes[0].2.clear();
+        st.boxes[1].2.clear();
+        st.boxes[2].2.push(Msg { uid: 3, gm: Some(9), seen: true });
+    }
+    b.sync_all(&app).await.unwrap();
+    assert_eq!(roles(&app), ["trash:false"], "Çöp'te uid'siz hayalet kalmamalı");
+}
+
+#[tokio::test]
+async fn gmail_kendine_posta_roller_ve_gelen_kutusu() {
+    let (_m, _srv, app, _b) = kendine_posta().await;
+    let q: std::collections::HashMap<String, String> = [("box".to_string(), "inbox".to_string())].into();
+    let l = kumru_core::store::list_threads(&app, &app.db(), &q).unwrap();
+    let t = &l["threads"][0];
+    let mut fr: Vec<&str> = t["folder_roles"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+    fr.sort();
+    assert_eq!(fr, ["inbox", "sent"]);
+    let d = kumru_core::store::get_thread(&app, &app.db(), t["id"].as_i64().unwrap(), false, "").unwrap().unwrap();
+    assert_eq!(d["messages"][0]["folder_role"], "inbox");
+}
+
+// Gönderilenler'e dışarıdan (başka istemciyle) inen posta elle eşitlemeden görünmeli: düzenli yoklama tüm klasörleri gezer.
+#[tokio::test]
+async fn gmail_gonderilenler_duzenli_yoklamayla_gorunur() {
+    let m = Arc::new(Mutex::new(Mbox {
+        boxes: vec![("INBOX".into(), "\\HasNoChildren", vec![]), ("[Gmail]/Sent Mail".into(), "\\Sent \\HasNoChildren", vec![])],
+        gmail: true,
+        login_ok: true,
+        ..Default::default()
+    }));
+    let srv = server(m.clone()).await;
+    let app = looping_app(150, 100, None);
+    let id = add_account(&app, srv.port, "password", "gmail");
+    let b = app.backend(id).unwrap();
+    b.start(&app);
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    m.lock().unwrap().boxes[1].2.push(Msg { uid: 1, gm: Some(77), seen: true });
+    let end = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+    while tokio::time::Instant::now() < end && roles(&app).is_empty() {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    b.stop().await;
+    assert_eq!(roles(&app), ["sent:false"]);
+}

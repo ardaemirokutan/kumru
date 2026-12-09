@@ -296,3 +296,36 @@ test('tembel ek: büyük ek ilk eşitlemede indirilmez; istenince çekilir, iler
   assert.equal(events[events.length - 1], 'failed');
   await s.close();
 });
+
+// Kendine gönderilen posta: aynı gm_msgid'li iki yerel satır (Gelen Kutusu + Gönderilenler).
+async function selfMail() {
+  const server = new FakeImapServer();
+  await server.deliver({ subject: 'Kendime', from: 'ben@example.com', to: 'ben@example.com' }, { labels: ['\\Inbox', '\\Sent'], flags: ['\\Seen'] });
+  const ctx = await setup(server);
+  await ctx.sync();
+  return { server, ...ctx };
+}
+
+test('Gmail: kendine gönderilen postayı çöpe atınca yerel Çöp\'te uid\'siz hayalet kalmaz', async () => {
+  const { app, sync, rows, tid } = await selfMail();
+  assert.deepEqual(rows().map((r) => r.role).sort(), ['inbox', 'sent'], 'iki yerel satır');
+  await applyAction(app, { action: 'trash', thread_ids: [tid('Kendime')] });
+  await sync();
+  assert.deepEqual(rows().map((r) => [r.role, r.uid != null]), [['trash', true]], 'Çöp\'te tek satır, uid\'li');
+  await app.close();
+});
+
+test('Gmail: kendine gönderilen konuşmada folder_roles ve gelen kutusu listesi iki satırı da yansıtır', async () => {
+  const { app } = await selfMail();
+  const [t] = listThreads(app, { box: 'inbox' }).threads;
+  assert.deepEqual([...t.folder_roles].sort(), ['inbox', 'sent']);
+  assert.equal(getThread(app, t.id).messages[0].folder_role, 'inbox');
+  await app.close();
+});
+
+test('eylem yanıtında affected postaları sayar (aynı postanın etiket kopyaları tek)', async () => {
+  const { app, tid } = await selfMail();
+  const r = await applyAction(app, { action: 'read', thread_ids: [tid('Kendime')] });
+  assert.equal(r.affected, 1);
+  await app.close();
+});
