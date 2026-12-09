@@ -7,9 +7,15 @@ mkdir -p "$OUT"
 curl -fsSL "https://get.maestro.mobile.dev" | bash
 export PATH="$PATH:$HOME/.maestro/bin" MAESTRO_CLI_NO_ANALYTICS=true MAESTRO_DRIVER_STARTUP_TIMEOUT=240000
 
-RUNTIME=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; r=[x for x in json.load(sys.stdin)['runtimes'] if x['platform']=='iOS' and x['isAvailable']]; print(sorted(r,key=lambda x:[int(p) for p in x['version'].split('.')])[-1]['identifier'])")
-# iPhone 17 Pro yoksa en yeni iPhone Pro (ad listesi Xcode sürümüne göre değişir).
-CIHAZ=$(xcrun simctl list devicetypes -j | python3 -c "import json,sys; d=[x['name'] for x in json.load(sys.stdin)['devicetypes'] if x['name'].startswith('iPhone') and x['name'].endswith(' Pro')]; print('iPhone 17 Pro' if 'iPhone 17 Pro' in d else d[-1])")
+# Cihazı destekleyen en yeni iOS çalışma zamanı; iPhone 17 Pro yoksa en yeni iPhone Pro. (Bazı Mac'lerde cihaza özel
+# "iOS-27-2-iPhone19-4" gibi çalışma zamanları da var; yalnız sürüme bakınca simctl create "Invalid device" verir.)
+read -r RUNTIME CIHAZ < <(xcrun simctl list runtimes -j | python3 -c "
+import json,sys
+r=[x for x in json.load(sys.stdin)['runtimes'] if x['platform']=='iOS' and x['isAvailable']]
+r.sort(key=lambda x:([int(p) for p in x['version'].split('.')], any(t['name']=='iPhone 17 Pro' for t in x.get('supportedDeviceTypes',[]))))
+for x in reversed(r):
+  d=[t['name'] for t in x.get('supportedDeviceTypes',[]) if t['name'].startswith('iPhone') and t['name'].endswith(' Pro')]
+  if d: print(x['identifier'], 'iPhone 17 Pro' if 'iPhone 17 Pro' in d else d[-1]); break")
 echo "cihaz: $CIHAZ $RUNTIME" | tee "$OUT/durum.txt"
 UDID=$(xcrun simctl create Test "$CIHAZ" "$RUNTIME")
 xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
