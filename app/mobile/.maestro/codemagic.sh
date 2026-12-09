@@ -34,6 +34,8 @@ for s in b.get('buildActions',[]): print(s.get('status'), s.get('name'))
 for a in b.get('artefacts',[]): print('ARTEFAKT', a['url'])" | tee "$HEDEF/adimlar.txt"
 URL=$(sed -n 's/^ARTEFAKT //p' "$HEDEF/adimlar.txt" | grep test.zip | head -1 || true)
 if [ -n "$URL" ]; then
-  cm -L "$URL" -o "$HEDEF/test.zip" && unzip -qo "$HEDEF/test.zip" -d "$HEDEF" && cat "$HEDEF/durum.txt"
+  # Yönlendirilen depolama adresi yetki başlığıyla 403 verir: adresi al, başlıksız indir.
+  IMZALI=$(curl -sS -o /dev/null -w "%{redirect_url}" -H "x-auth-token: $CODEMAGIC_TOKEN" "$URL")
+  curl -fsS -o "$HEDEF/test.zip" "$IMZALI" && unzip -qo "$HEDEF/test.zip" -d "$HEDEF" && cat "$HEDEF/durum.txt"
 fi
 echo "$DURUM $HEDEF"
