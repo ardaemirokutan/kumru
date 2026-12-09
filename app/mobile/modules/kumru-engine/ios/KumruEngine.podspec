@@ -14,8 +14,11 @@ Pod::Spec.new do |s|
   s.source         = { git: '' }
   s.static_framework = true
   s.dependency 'ExpoModulesCore'
-  s.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES' }
-  s.source_files   = '*.{h,swift}'
+  # C arayüzü Swift'e module.modulemap ile (import KumruFFI) açılır; başlık pod'un kendi modülüne konunca Swift
+  # onu görmedi (EAS derlemesi 4d94d7e5: "cannot find 'kumru_start' in scope").
+  s.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES', 'SWIFT_INCLUDE_PATHS' => '$(PODS_TARGET_SRCROOT)' }
+  s.source_files   = '*.swift'
+  s.preserve_paths = ['kumru.h', 'module.modulemap']
   s.vendored_libraries = 'libkumru_ffi.a'
   # Rust'ın bağlanırken istediği sistem kitaplıkları (rustc native-static-libs notu; tahmin edilmez).
   s.frameworks     = frameworks

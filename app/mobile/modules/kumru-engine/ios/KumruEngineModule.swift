@@ -1,4 +1,6 @@
 import ExpoModulesCore
+// Yalnız bu modülün içinde: uygulama hedefi KumruFFI modül haritasını görmeden KumruEngine'i içe aktarabilsin.
+@_implementationOnly import KumruFFI
 
 // Gömülü Rust motoru (ios/kumru-ffi, C arayüzü kumru.h). Eski Swift kabuğundaki (ios/Kumru/Shell.swift) düzenin aynısı:
 // motor 127.0.0.1'de başlar, arayüz HTTP API'ye bağlanır; açılış anahtarı token olarak verilir (POST /api/login {key}).

@@ -1,9 +1,7 @@
 {
   "extends": "expo/tsconfig.base",
-  "compilerOptions": {
-    "strict": true,
-    // Tür denetimi @kumru/ui'nin kaynağını derlemez; sözleşme (KumruApp props) App.tsx'te yazılı.
-    "paths": { "@kumru/ui": ["./ui-yok"] }
-  },
+  "compilerOptions": { "strict": true },
+  // @kumru/ui türü ui.d.ts'te (sözleşme); tsconfig "paths" kullanılmaz: Expo'nun Metro'su onu da okur ve
+  // metro.config.js'teki bağlama noktasını ezer.
   "exclude": ["node_modules", "modules/kumru-engine/build"]
 }

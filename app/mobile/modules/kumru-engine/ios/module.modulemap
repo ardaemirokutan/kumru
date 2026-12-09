@@ -1,0 +1,5 @@
+// Swift'in Rust motorunun C arayüzünü görmesi için (import KumruFFI). kumru.h'yi scripts/motor.sh kopyalar.
+module KumruFFI {
+  header "kumru.h"
+  export *
+}

@@ -1,15 +1,12 @@
 // Mobil uygulama kökü: gömülü motoru başlatır, arayüzü @kumru/ui'den (KumruApp) alır. Paket henüz yoksa (metro.config.js
 // ui-yok/'a düşer) motorun sağlık ve hesap bilgisini gösteren yer tutucu ekran açılır.
-import { type ComponentType, useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, AppState, Platform, ScrollView, StyleSheet, Text, View, useColorScheme } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import Constants from 'expo-constants';
-import * as UI from '@kumru/ui';
+import { KumruApp } from '@kumru/ui';
 import { start, type Engine } from './modules/kumru-engine';
 
-// Ortak plan (kumru-tasarim/yerel-plan.md) sözleşmesi: KumruApp({ engine, platform }).
-type KumruAppProps = { engine: Engine; platform: 'ios' | 'android' };
-const KumruApp = (UI as { KumruApp?: ComponentType<KumruAppProps> | null }).KumruApp ?? null;
 const demo = Constants.expoConfig?.extra?.demo === true;
 
 // Motor yanıt veriyor mu (2 sn).

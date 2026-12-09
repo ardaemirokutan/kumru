@@ -25,8 +25,10 @@ kaydedilince değişmez: ad kesinleşmeden App Store Connect / Developer hesabı
 ## `@kumru/ui` bağlama noktası
 `metro.config.js`: `app/packages/ui/package.json` varsa `@kumru/ui` oraya, yoksa `ui-yok/` (`KumruApp = null`) çözülür;
 `App.tsx` o zaman motorun sağlık + hesap listesini gösteren yer tutucu ekranı açar. `react` ve `react-native` her zaman
-bu uygulamanın kopyasından gelir. Paketin YEREL (native) bağımlılıkları (ör. gezinme, güvenli alan) autolinking için
-`app/mobile/package.json`'a da eklenmelidir (`npx expo install <paket>`), aksi halde derlemeye girmez.
+bu uygulamanın kopyasından gelir; paketin içinden yapılan bütün dış paket istekleri de (EAS yalnız app/mobile'ı kurar).
+Paketin YEREL (native) peer bağımlılıkları autolinking için `app/mobile/package.json`'da olmalı (`npx expo install
+<paket>`): bugün react-native-webview, react-native-svg, @react-native-clipboard/clipboard. Tür sözleşmesi `ui.d.ts`;
+tsconfig `paths` kullanılmaz (Expo'nun Metro'su onu da okuyup bağlama noktasını eziyordu).
 
 ## Komutlar
 ```
@@ -41,5 +43,11 @@ Geliştirme döngüsü: geliştirme derlemesi bir kez kurulur; JS/arayüz (`@kum
 yeniden derlemesiz gelir. Yalnız yerel kod (motor, yerel modül, yerel bağımlılık) değişince yeni EAS derlemesi gerekir.
 
 ## Doğrulananlar / doğrulanmayanlar
+- EAS Android development APK (55ba9fd7 Rust kaynağı eksikti; 67d9b45b GEÇTİ): APK'da arm64-v8a ve x86_64
+  `libkumru_engine.so` var, JNI sembolleri tanımlı. Telefonda/öykünücüde açılmadı.
+- EAS iOS simülatör: fc072e55 (Rust kaynağı eksikti) ve 4d94d7e5 (Swift `kumru.h`'yi görmedi) DÜŞTÜ. Düzeltme
+  (module.modulemap + `@_implementationOnly import KumruFFI`) Swift derleyicisinde (Linux, Docker) tür denetiminden geçti;
+  EAS'ta yeniden derlenmedi.
+- `@kumru/ui` ile Metro paketi iOS + Android için oluşuyor (`npx expo export`), tek React kopyası.
 Android Rust çapraz derlemesi (NDK r27b) ve JNI köprüsü + motor Linux'ta uçtan uca
 (başlat, anahtarla giriş, oturum, hesaplar, yeniden başlat, durdur) sınandı. Gerçek iPhone/Android cihazda çalıştırılmadı.
