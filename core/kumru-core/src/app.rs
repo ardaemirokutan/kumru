@@ -60,6 +60,8 @@ pub struct App {
     pub cookie_key: Vec<u8>,
     db: Mutex<Connection>,
     pub settings_cache: Mutex<Option<Obj>>,
+    /// OpenRouter model listesi: (alındığı an ms, liste); 1 saat geçerli.
+    pub models_cache: Mutex<Option<(i64, J)>>,
     /// jeton -> (an, önceki durum); ekleme sırasıyla.
     pub undo: Mutex<Vec<(String, i64, Vec<Prior>)>>,
     /// Süren uzak ek indirmeleri (aynı ek için tek indirme): ek kimliği -> sonucu bekleyenler.
@@ -99,7 +101,7 @@ impl App {
         let sub = |label: &str| crate::secret::hmac_sha256(&key, label.as_bytes());
         let google_default = opts.google_default.clone().or_else(|| crate::oauth::load_google_default(dir.as_deref(), |k| std::env::var(k).ok()));
         let app = Arc::new_cyclic(|me| App {
-            demo: opts.demo, key, proxy_key: sub("img-proxy"), cookie_key: sub("cookie"), db: Mutex::new(db), settings_cache: Mutex::new(None),
+            demo: opts.demo, key, proxy_key: sub("img-proxy"), cookie_key: sub("cookie"), db: Mutex::new(db), settings_cache: Mutex::new(None), models_cache: Mutex::new(None),
             undo: Mutex::new(Vec::new()), loading: Mutex::new(HashMap::new()), bus: broadcast::channel(256).0, last_unread: Mutex::new(None),
             classify_gen: AtomicU64::new(0), classify_running: AtomicBool::new(false), demo_seq: AtomicU64::new(0), closed: AtomicBool::new(false), opts, me: me.clone(),
             backends: Mutex::new(HashMap::new()), sending: tokio::sync::Mutex::new(()), oauth: Default::default(), push: Default::default(),

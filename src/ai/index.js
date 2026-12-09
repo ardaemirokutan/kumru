@@ -3,7 +3,7 @@
 // Model hiçbir şeyi göndermez/silmez/taşımaz: bu dosyadaki tek yazma, yerel kategori etiketidir.
 import crypto from 'node:crypto';
 import { HttpError } from '../http-error.js';
-import { makeProvider, DEFAULT_MODEL } from './providers.js';
+import { makeProvider, listModels, DEFAULT_MODEL, OPENROUTER } from './providers.js';
 import { mask, maskReversible } from '../mask.js';
 import { htmlToText } from '../html.js';
 import { questionToFts } from '../search.js';
@@ -297,7 +297,42 @@ export function attachAutoClassify(app) {
   });
 }
 
+const MODELS = new WeakMap(); // app -> {at, models}: OpenRouter listesi 1 saat önbellekte
+const HOUR = 3600e3;
+
+/** GET /api/ai/models?provider=: ağ isteğini motor yapar (telefon çekmez). Anahtar yoksa ya da liste desteklenmiyorsa boş + manual. */
+export async function modelList(app, provider) {
+  if (!['openrouter', 'anthropic', 'openai', 'gemini'].includes(provider)) throw new HttpError(400, 'bad_request', 'provider: openrouter, anthropic, openai ya da gemini olmalı');
+  const none = { provider, models: [], manual: true, recommended: [] };
+  if (app.demo) return none;
+  const s = app.settings.get();
+  const saved = provider === s.ai_provider ? { api_key: app.settings.aiKey(), base_url: s.ai_base_url } : {}; // kayıtlı anahtar yalnız kendi sağlayıcısına gider
+  const hit = MODELS.get(app);
+  if (provider === 'openrouter' && hit && Date.now() - hit.at < HOUR) return { provider, models: hit.models, manual: false, recommended: [] };
+  const models = await listModels({ provider, ...saved }, app.fetch);
+  if (!models) return none;
+  if (provider === 'openrouter') MODELS.set(app, { at: Date.now(), models });
+  return { provider, models, manual: false, recommended: [] };
+}
+
+/** OpenRouter PKCE: code + code_verifier -> kullanıcı anahtarı. Anahtar şifreli kaydedilir, yanıtta DÖNMEZ. */
+export async function openrouterExchange(app, { code, code_verifier }) {
+  if (![code, code_verifier].every((v) => typeof v === 'string' && v.length > 0 && v.length <= 512)) throw new HttpError(400, 'bad_request', 'code ve code_verifier gerekli');
+  if (app.demo) return { ok: true, demo: true };
+  let res;
+  try {
+    res = await app.fetch(`${OPENROUTER}/auth/keys`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, code_verifier, code_challenge_method: 'S256' }), signal: AbortSignal.timeout(30000) });
+  } catch (e) { throw new HttpError(502, 'ai_unreachable', `AI sunucusuna ulaşılamadı (${e.cause?.code || e.name})`); }
+  const body = await res.json().catch(() => null);
+  if (!res.ok) throw new HttpError(502, res.status === 401 || res.status === 403 ? 'ai_auth' : 'ai_provider_error', String(body?.error?.message || body?.error || `HTTP ${res.status}`).slice(0, 300));
+  if (typeof body?.key !== 'string' || !body.key) throw new HttpError(502, 'ai_provider_error', 'Yanıtta anahtar yok');
+  app.settings.patch({ ai_provider: 'openrouter', ai_api_key: body.key });
+  return { ok: true, provider: 'openrouter' };
+}
+
 export const aiRoutes = [
+  ['GET', '/api/ai/models', ({ app, query }) => modelList(app, query.get('provider'))],
+  ['POST', '/api/ai/openrouter/exchange', async ({ app, json }) => openrouterExchange(app, await json())],
   ['GET', '/api/ai/status', ({ app }) => {
     const s = app.settings.get(), c = aiConfig(app);
     return { configured: !!s.ai_provider, provider: s.ai_provider, model: c.model || null, local: s.ai_provider === 'ollama', mask: s.ai_mask, features: s.ai_provider ? s.ai_features : Object.fromEntries(Object.keys(s.ai_features).map((k) => [k, false])) };

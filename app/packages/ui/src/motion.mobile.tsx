@@ -14,7 +14,9 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { GestureDetector, GestureHandlerRootView, usePanGesture } from 'react-native-gesture-handler';
 import * as Haptics from 'expo-haptics';
 import type * as Flat from './motion';
-import { SWIPE, swipePick, type AppearFrom, type SwipeAct, type SwipeProps } from './motion';
+// Değerler './swipe'tan: telefonda './motion' bu dosyanın kendisine döner (motion.ios → motion.mobile), oradan yalnız tür alınır.
+import type { AppearFrom } from './motion';
+import { SWIPE, swipePick, type SwipeAct, type SwipeProps } from './swipe';
 export { SWIPE, swipePick, type AppearFrom, type SwipeAct, type SwipeProps };
 
 type Kids = { children?: React.ReactNode };

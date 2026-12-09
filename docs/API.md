@@ -592,8 +592,8 @@ Hatalar: `400 no_unsubscribe`, `no_one_click`, `no_mailto`; `502 blocked_address
 | `sync_limit` | 10-5000 (klasör başına ilk eşitlemede indirilen posta) |
 | `attachment_lazy_bytes` (v0.2) | 0-104857600. Bundan büyük ekler istenince indirilir (§7); `0` = bütün ekler hemen indirilir |
 | `notify` (v0.2) | `false` ise sunucu `new_mail` olayı yaymaz (yeni Önemli posta bildirimi kapalı). Tarayıcı bildirim iznini arayüz ayrıca ister |
-| `ai_provider` | `null` (AI kapalı), `anthropic`, `openai` (OpenAI uyumlu uç), `ollama`, `mock` (demo) |
-| `ai_model` | Boşsa Anthropic'te `claude-haiku-5-5`; `openai` ve `ollama` için zorunlu |
+| `ai_provider` | `null` (AI kapalı), `anthropic`, `openai` (OpenAI uyumlu uç), `openrouter` (adres sabit `https://openrouter.ai/api/v1`, `ai_base_url` yok sayılır), `ollama`, `mock` (demo) |
+| `ai_model` | Boşsa Anthropic'te `claude-haiku-5-5`; `openai`, `openrouter` ve `ollama` için zorunlu |
 | `ai_base_url` | `openai` için zorunlu (ör. `https://sunucu/v1`); `ollama` için isteğe bağlı (varsayılan `http://127.0.0.1:11434`) |
 | `ai_mask` | Bulut modele gitmeden önce kod/kart/IBAN/telefon/TC kimlik maskeleme (Ollama'da uygulanmaz) |
 | `ai_features` | Her AI özelliği tek tek; `classify` = yeni postaların **kendiliğinden** sınıflandırılması (varsayılan kapalı). v0.2: `today` (Bugün özeti), `rewrite` (metin dönüştürme), `translate` (posta çevirisi) |
@@ -637,6 +637,23 @@ Ayarlar ekranındaki "Bağlantıyı sına" düğmesi. Kaydetmeden denemek için 
 {"provider": "openai", "base_url": "https://llm.example.com/v1", "model": "m1", "api_key": "sk-..."}
 ```
 Yanıt her zaman 200: `{"ok": true}` ya da `{"ok": false, "error": {"code": "ai_auth", "message": "invalid x-api-key"}}`. Sınama ücretsiz bir uç okur (model listesi), metin üretmez. Demo modunda hiçbir sunucuya gidilmez, yanıt `{"ok": true, "demo": true}` olur. Kayıtlı bir anahtar varken `provider` ya da `base_url` değiştirilip `api_key` verilmezse `ai_key_required` döner (kayıtlı anahtar başka adrese gönderilmez).
+
+### `GET /api/ai/models?provider=` - model listesi (v0.5)
+`provider`: `openrouter`, `anthropic`, `openai`, `gemini` (başkası `400`). Ağ isteğini **motor** yapar (telefon doğrudan çekmez; yalnız seçilen AI sunucusuna gidilir).
+```json
+{"provider": "openrouter", "manual": false, "recommended": [],
+ "models": [{"id": "acme/m1", "name": "Acme M1", "context": 8000, "price_in": 1, "price_out": 2}]}
+```
+- `openrouter`: anahtarsız, herkese açık liste; 1 saat önbellekte. `price_in`/`price_out` USD / 1M token; dinamik fiyatlı modellerde `null`.
+- `anthropic`, `openai`: yalnız o sağlayıcı **kayıtlı** sağlayıcıysa ve anahtarı varsa (kayıtlı anahtar başka sağlayıcıya gitmez; `openai` için kayıtlı `ai_base_url` + `/models`). Model: `{id, name}`. Anahtar yoksa ve `gemini` için (henüz sağlayıcı değil) `{"models": [], "manual": true}`: arayüz model adını elle yazdırır.
+- `recommended`: şimdilik hep boş (doğrulanmış öneri listesi yok). Demo'da hep boş + `manual: true`. Sağlayıcı hatası `502 ai_auth` / `ai_unreachable` / ...
+
+### `POST /api/ai/openrouter/exchange` - OpenRouter oturum açma (PKCE, v0.5)
+Arayüz/uygulama `https://openrouter.ai/auth?callback_url=...&code_challenge=...&code_challenge_method=S256` ile kullanıcıyı gönderir, dönüşteki `code` ile bunu çağırır:
+```json
+{"code": "<callback ?code=>", "code_verifier": "<üretilen doğrulayıcı>"}
+```
+Motor `POST https://openrouter.ai/api/v1/auth/keys` (`code`, `code_verifier`, `code_challenge_method: "S256"`) çağırır, dönen `key`'i `ai_api_key` olarak **şifreli** kaydeder ve `ai_provider`'ı `openrouter` yapar (model `ai_model` ile ayrıca seçilir). Yanıt: `{"ok": true, "provider": "openrouter"}`; **anahtar dönmez** (`ai_has_key` true olur). Hatalar: `400 bad_request` (alan eksik), `502 ai_auth` (kod/doğrulayıcı yanlış ya da süresi dolmuş: kod 10 dk geçerli), `502 ai_unreachable`. Demo'da `{"ok": true, "demo": true}` ve hiçbir şey kaydedilmez.
 
 ### `POST /api/ai/summary` - konuşma özeti (kullanıcı isteyince)
 İstek: `{"thread_id": 6}`
@@ -865,6 +882,6 @@ taşımamalı; aksi `403 lan_only`. Gövde en çok 256 KB.
 Her motorda (sunucu, masaüstü, telefon) bulut AI çağrılarından (Anthropic, OpenAI uyumlu) önce denetlenir; Ollama ve sahte sağlayıcı sayılmaz.
 Sınır aşılınca AI uçları `409 ai_budget_exceeded` döner (kendiliğinden sınıflandırma da durur), aşıldığı anda bir kez `ai_budget` olayı yayılır.
 Ay UTC takvim ayıdır. Maliyet sağlayıcının bildirdiği token sayısı × model fiyatıyla hesaplanır; token bilgisi yoksa (karakter/3) ya da
-modelin fiyatı bilinmiyorsa (OpenAI uyumlu uçlar dahil) bilinen en yüksek fiyatla yukarı tahmin edilir ve `estimated: true` olur (arayüz "tahmini" yazar).
+modelin fiyatı bilinmiyorsa (OpenAI uyumlu uçlar dahil; OpenRouter'da yanıttaki `usage.cost` (USD) varsa o kesin harcama sayılır, yoksa aynı yukarı tahmin) bilinen en yüksek fiyatla yukarı tahmin edilir ve `estimated: true` olur (arayüz "tahmini" yazar).
 - `GET /api/ai/budget` → `{"limit_usd": 2, "month": "2026-12", "spent_usd": 0.0132, "estimated": false, "exceeded": false}`
 - `PATCH /api/ai/budget` `{"limit_usd": 5}` (0-1000; varsayılan 2) → aynı biçim.

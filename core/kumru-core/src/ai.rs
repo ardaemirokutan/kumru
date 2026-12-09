@@ -29,6 +29,7 @@ const MODES: [(&str, &str); 4] = [
 const INTENTS: [(&str, &str); 3] = [("accept", "Accept / agree to what is proposed."), ("decline", "Politely decline."), ("later", "Say that you received the message and will get back later.")];
 pub const DEFAULT_ANTHROPIC_MODEL: &str = "claude-haiku-5-5";
 const ANTHROPIC: &str = "https://api.anthropic.com/v1";
+pub const OPENROUTER: &str = "https://openrouter.ai/api/v1";
 const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(90);
 
 const SYSTEM: &str = r#"You are the assistant built into Kumru, a local e-mail client. You help its single user with their own mailbox.
@@ -240,6 +241,7 @@ pub enum Provider {
     Mock,
     Anthropic { model: String, api_key: String },
     OpenAi { base: String, model: String, api_key: Option<String> },
+    OpenRouter { model: String, api_key: String },
     Ollama { base: String, model: String },
 }
 fn trim_url(u: &str) -> Res<String> {
@@ -269,6 +271,12 @@ fn make_provider(app: &App, db: &Connection, o: &Obj) -> Res<Provider> {
                 return Err(err(400, "ai_config", "OpenAI uyumlu uç için base_url ve model gerekli"));
             }
             Provider::OpenAi { base: trim_url(base)?, model, api_key }
+        }
+        "openrouter" => {
+            if model.is_empty() {
+                return Err(err(400, "ai_config", "OpenRouter için model gerekli"));
+            }
+            Provider::OpenRouter { model, api_key: api_key.ok_or_else(|| err(400, "ai_config", "OpenRouter için API anahtarı gerekli"))? } // adres sabit: ai_base_url yok sayılır
         }
         "ollama" => {
             if model.is_empty() {
@@ -348,6 +356,18 @@ impl Provider {
                 crate::budget::record(app, crate::budget::cost(None, tok, (system.len() + user.len(), r.to_string().len()))); // fiyatı bilinmez: en yüksek fiyatla
                 text_or_err(&r["choices"][0]["message"]["content"])
             }
+            Provider::OpenRouter { model, api_key } => {
+                crate::budget::check(app)?;
+                let r = call(app, "POST", format!("{OPENROUTER}/chat/completions"), bearer(&Some(api_key.clone())), Some(json!({ "model": model, "messages": msgs }))).await?;
+                let tok = r["usage"]["prompt_tokens"].as_u64().zip(r["usage"]["completion_tokens"].as_u64());
+                // Yanıttaki usage.cost (USD) varsa kesin; yoksa fiyatı bilinmez: en yüksek fiyatla "tahmini"
+                let spend = match r["usage"]["cost"].as_f64().filter(|c| c.is_finite() && *c >= 0.0) {
+                    Some(c) => (c, false),
+                    None => crate::budget::cost(None, tok, (system.len() + user.len(), r.to_string().len())),
+                };
+                crate::budget::record(app, spend);
+                text_or_err(&r["choices"][0]["message"]["content"])
+            }
             Provider::Ollama { base, model } => {
                 let mut b = json!({ "model": model, "stream": false });
                 if let Some(s) = schema {
@@ -368,6 +388,9 @@ impl Provider {
             }
             Provider::OpenAi { base, api_key, .. } => {
                 call(app, "GET", format!("{base}/models"), bearer(api_key), None).await?;
+            }
+            Provider::OpenRouter { api_key, .. } => {
+                call(app, "GET", format!("{OPENROUTER}/key"), bearer(&Some(api_key.clone())), None).await?; // /models anahtarsız açık; /key anahtarı doğrular
             }
             Provider::Ollama { base, model } => {
                 let r = call(app, "GET", format!("{base}/api/tags"), vec![], None).await?;
@@ -737,4 +760,62 @@ pub async fn test(app: &Arc<App>, body: &Obj) -> Res<J> {
         Ok(()) => json!({ "ok": true }),
         Err(e) => json!({ "ok": false, "error": { "code": e.code, "message": e.message } }),
     })
+}
+
+/// GET /api/ai/models?provider=: ağ isteğini motor yapar. Anahtar yoksa ya da liste desteklenmiyorsa boş liste + manual.
+/// Model: {id, name, context?, price_in?, price_out?} (fiyat USD / 1M token). OpenRouter listesi 1 saat önbellekte.
+pub async fn models(app: &Arc<App>, provider: &str) -> Res<J> {
+    if !["openrouter", "anthropic", "openai", "gemini"].contains(&provider) {
+        return Err(bad("provider: openrouter, anthropic, openai ya da gemini olmalı"));
+    }
+    let none = json!({ "provider": provider, "models": [], "manual": true, "recommended": [] });
+    if app.demo {
+        return Ok(none);
+    }
+    let out = |m: J| json!({ "provider": provider, "models": m, "manual": false, "recommended": [] });
+    if provider == "openrouter" {
+        if let Some((at, m)) = app.models_cache.guard().clone() {
+            if app.now() - at < 3_600_000 {
+                return Ok(out(m));
+            }
+        }
+        let per_m = |v: &J| v.as_str().and_then(|x| x.parse::<f64>().ok()).filter(|n| n.is_finite() && *n >= 0.0).map(|n| (n * 1e10).round() / 1e4); // "-1" = dinamik fiyat
+        let r = call(app, "GET", format!("{OPENROUTER}/models"), vec![], None).await?;
+        let m: Vec<J> = list(&r, "data").iter().filter(|m| m["id"].is_string()).map(|m| json!({
+            "id": m["id"], "name": or(s(m, "name"), s(m, "id")), "context": m["context_length"].as_i64(), "price_in": per_m(&m["pricing"]["prompt"]), "price_out": per_m(&m["pricing"]["completion"]) })).collect();
+        *app.models_cache.guard() = Some((app.now(), json!(m)));
+        return Ok(out(json!(m)));
+    }
+    // Kayıtlı anahtar yalnız kendi sağlayıcısına gider.
+    let (key, base) = {
+        let db = app.db();
+        let st = settings::get(app, &db)?;
+        if gs(&st, "ai_provider") != provider { return Ok(none); }
+        (settings::ai_key(app, &db)?, gs(&st, "ai_base_url").to_string())
+    };
+    let Some(key) = key else { return Ok(none) };
+    let r = match provider {
+        "anthropic" => call(app, "GET", format!("{ANTHROPIC}/models?limit=1000"), anthropic_headers(&key), None).await?,
+        "openai" if !base.is_empty() => call(app, "GET", format!("{}/models", trim_url(&base)?), bearer(&Some(key)), None).await?,
+        _ => return Ok(none),
+    };
+    Ok(out(json!(list(&r, "data").iter().filter(|m| m["id"].is_string()).map(|m| json!({ "id": m["id"], "name": or(s(m, "display_name"), s(m, "id")) })).collect::<Vec<_>>())))
+}
+
+/// POST /api/ai/openrouter/exchange {code, code_verifier}: PKCE kodunu kullanıcı anahtarına çevirir; anahtar şifreli kaydedilir, yanıtta DÖNMEZ.
+pub async fn openrouter_exchange(app: &Arc<App>, body: &Obj) -> Res<J> {
+    let (code, verifier) = (gs(body, "code"), gs(body, "code_verifier"));
+    if [code, verifier].iter().any(|v| v.is_empty() || v.chars().count() > 512) {
+        return Err(bad("code ve code_verifier gerekli"));
+    }
+    if app.demo {
+        return Ok(json!({ "ok": true, "demo": true }));
+    }
+    let r = call(app, "POST", format!("{OPENROUTER}/auth/keys"), vec![], Some(json!({ "code": code, "code_verifier": verifier, "code_challenge_method": "S256" }))).await?;
+    let key = r["key"].as_str().filter(|k| !k.is_empty()).ok_or_else(|| err(502, "ai_provider_error", "Yanıtta anahtar yok"))?;
+    let mut patch = Obj::new();
+    patch.insert("ai_provider".into(), json!("openrouter"));
+    patch.insert("ai_api_key".into(), json!(key));
+    settings::patch(app, &app.db(), &patch)?;
+    Ok(json!({ "ok": true, "provider": "openrouter" }))
 }
