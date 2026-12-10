@@ -184,7 +184,12 @@ export async function classifyMessages(app, { message_ids, limit = 30, since = 0
   const school = (r) => schoolDomain(r.from_email, domains); // okul alanı ayarı kullanıcının kararıdır: AI ezmez, posta modele gitmez
   let rows;
   if (Array.isArray(message_ids) && message_ids.length) {
-    rows = db.prepare(`SELECT * FROM messages WHERE id IN (${message_ids.map(() => '?').join(',')}) AND category_source IN ('rule','ai')`).all(...message_ids.map(Number)).filter((r) => !school(r));
+    const ids = message_ids.map(Number);
+    rows = [];
+    for (let i = 0; i < ids.length; i += 500) { // SQLite değişken sınırı: 500'lük partiler
+      const part = ids.slice(i, i + 500);
+      rows.push(...db.prepare(`SELECT * FROM messages WHERE id IN (${part.map(() => '?').join(',')}) AND category_source IN ('rule','ai')`).all(...part).filter((r) => !school(r)));
+    }
   } else {
     // Eleme sınırdan önce: en yeni postalar okuldan olsa da sıradaki uygun postalara geçilir.
     const lim = Math.min(Number(limit) || 30, 200);

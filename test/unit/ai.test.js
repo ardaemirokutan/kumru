@@ -99,6 +99,14 @@ test('sınıflandırma: okul alanından gelen posta AI\'ya gönderilmez, Okul et
   assert.ok(provider.requests.every((r) => !r.user.includes('Veli toplantısı')), 'okul postası modele gitmez');
 });
 
+test('sınıflandırma: SQLite değişken sınırını aşan kimlik listesi partilerle okunur', async () => {
+  const { app, add, msg } = await setup('{"items":[{"n":1,"category":"invoice","needs_reply":false}]}');
+  const x = await add({ subject: 'Uygun' });
+  const out = await classifyMessages(app, { message_ids: Array.from({ length: 40000 }, (_, i) => i + 1) });
+  assert.equal(out.classified, 1);
+  assert.equal(msg(x).category_source, 'ai');
+});
+
 test('sınıflandırma: okul postaları LIMIT\'ten önce elenir; en yeni N okul postasıysa sıradakiler sınıflandırılır', async () => {
   const { app, add, msg, provider } = await setup('{"items":[{"n":1,"category":"invoice","needs_reply":false}]}');
   app.settings.patch({ school_domains: ['okul.example.com'] });
