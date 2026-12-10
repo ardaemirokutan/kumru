@@ -8,6 +8,14 @@ appId: dev.ardaemiro.kumru
 - tapOn:
     text: "İzin Ver"
     optional: true
+# Sistem parola istemi (Face ID kilidi) çıkarsa kapat: tek istem bütün akışları düşürmesin.
+# Kapatma düğmesi yalnız "X" simgesi; etiketi bilinmediğinden sol üst köşeye dokunulur.
+- runFlow:
+    when:
+      visible: ".*(Parolasını Girin|Passcode).*"
+    commands:
+      - tapOn:
+          point: "9%,11%"
 - extendedWaitUntil:
     visible: "Gelen Kutusu"
     timeout: 90000

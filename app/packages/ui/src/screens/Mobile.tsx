@@ -41,9 +41,21 @@ export function lockStep(s: string, st: { on: boolean; busy: boolean; locked: bo
   return keep;
 }
 
-/** Cihaz tercihi (güvenli depodaki JSON). Yok = kilitsiz; okuma hatası/bozuk JSON = kilitli (hata içeriği açığa çıkarmaz, kimlik doğrulanınca kalkar). */
-export function readPrefs(get: () => string | null | undefined): { prefs: { lock: boolean; badge: boolean }; failed: boolean } {
-  try { return { prefs: { lock: false, badge: false, ...JSON.parse(get() || '{}') }, failed: false }; } catch { return { prefs: { lock: true, badge: false }, failed: true }; }
+/**
+ * Cihaz tercihi: normal dosyada JSON (gizli değil; anahtarlık kilitliyken ya da imzasız derlemede de okunur).
+ * Dosya var ama okunamıyor/bozuk = kilitli (kimlik doğrulanınca kalkar). Dosya yok = eski sürümün güvenli depodaki
+ * değeri bir kez dosyaya taşınır; o da yoksa kilitsiz. Anahtarlık okunamıyorsa kilitsiz başlar ve dosyaya yazmaz
+ * (taşıma sonraki açılışta yeniden denenir).
+ */
+export function readPrefs(file: { get(): string | null; set(v: string): void }, legacy: () => string | null | undefined): { prefs: { lock: boolean; badge: boolean }; failed: boolean } {
+  const closed = { prefs: { lock: true, badge: false }, failed: true };
+  let raw: string | null;
+  try { raw = file.get(); } catch { return closed; }
+  if (raw === null) {
+    try { raw = legacy() || '{}'; } catch { return { prefs: { lock: false, badge: false }, failed: false }; }
+    try { file.set(raw); } catch { /* yazılamazsa sonraki açılışta yeniden taşınır */ }
+  }
+  try { return { prefs: { lock: false, badge: false, ...JSON.parse(raw) }, failed: false }; } catch { return closed; }
 }
 
 /** Kilit perdesi: içeriği tümüyle örter (uygulama değiştiricideki görüntü de dahil). */
