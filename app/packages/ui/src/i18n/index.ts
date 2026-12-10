@@ -88,6 +88,17 @@ const D: Record<string, [string, string]> = {
   'ai.f.today': ['Bugün', 'Today'], 'ai.f.summary': ['Özet', 'Summary'], 'ai.f.draft': ['Yanıt önerisi', 'Reply suggestions'], 'ai.f.classify': ['Sınıflandırma', 'Classification'],
   'ai.f.translate': ['Çeviri', 'Translation'], 'ai.f.ask': ['Sor', 'Ask'],
   'ai.f.auto_summary': ['Otomatik özet', 'Automatic summary'], 'ai.f.auto_summary.h': ['Uzun okul postası açılınca özet kendiliğinden istenir.', 'A summary is requested on its own when you open a long school message.'],
+  // Yazma ekranı: gönderim seçenekleri (sonra gönder, hatırlat, hazır yanıt).
+  'send.opts': ['Gönderim seçenekleri', 'Send options'], 'send.now': ['Hemen', 'Now'], 'send.schedule': ['Zamanla', 'Schedule'], 'send.at': ['{when} gidecek', 'Goes out {when}'],
+  'remind.n': ['{n} gün', '{n} days'], 'remind.week': ['1 hafta', '1 week'],
+  'tpl.where': ['Ayarlar > Hazır yanıtlar bölümünden ekleyebilirsiniz.', 'You can add some in Settings > Templates.'],
+  // Uygulamada bağlantı tarayıcıda açılır (web: yeni sekme).
+  'unsub.link': ['{who} yalnız bir bağlantı veriyor. {host} sayfası tarayıcıda açılacak.', '{who} only offers a link. The page at {host} will open in your browser.'],
+  // Kalan eşitlik: giden kutusunda yarıda kalan gönderim, hatırlatma listesi boşken.
+  'outbox.retry.q': ['Bu posta gitmiş olabilir; yeniden denerseniz alıcıya iki kez gidebilir. Yine de gönderilsin mi?', 'This message may already be delivered; retrying could send it twice. Send anyway?'],
+  'outbox.retry.ok': ['Yine de gönder', 'Send anyway'],
+  'set.reminders.h': ['Yanıt gelmezse hatırlatılacak gönderdiğin postalar.', 'Messages you sent that you will be reminded about if no reply comes.'],
+  'set.reminders.none': ['Bekleyen hatırlatma yok. Yazarken "Yanıt gelmezse hatırlat" ile kurulur.', 'No pending reminders. Set one with "Remind me if no reply" while writing.'],
 };
 
 export type Lang = 'tr' | 'en';

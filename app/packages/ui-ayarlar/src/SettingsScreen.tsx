@@ -81,6 +81,7 @@ function Settings({ onClose, look = defaultLook, onLookChange, onSettingsChange,
     if (page === 'pair') return phone?.pair ? <PairPane back={pop} kit={phone.pair} name={phone.name} /> : null;
     if (page === 'templates') return <TemplatesPane back={pop} />;
     if (page === 'blocked') return <BlockedPane back={pop} settings={settings} save={save} />;
+    if (page === 'reminders') return <RemindersPane back={pop} />;
     if (page === 'look') return sub(t('set.look'), (
       <>
         <Section title={t('set.preview')}><LookPreview look={cur} /></Section>
@@ -130,6 +131,7 @@ function Settings({ onClose, look = defaultLook, onLookChange, onSettingsChange,
           <Row icon={['rule', 'purple']} label={t('set.rules')} chevron onPress={() => push('rules')} />
           <Row icon={['block', 'gray']} label={t('set.blocked')} chevron onPress={() => push('blocked')} />
         </Section>
+        <Section hint={t('set.reminders.h')}><Row icon={['bell', 'orange']} label={t('set.reminders')} chevron onPress={() => push('reminders')} /></Section>
         <Section hint={t('sch.h')}>
           <Row icon={['tag', 'orange']} label={t('sch.title')} value={settings.school_domains?.length ? String(settings.school_domains.length) : undefined} chevron onPress={() => push('school')} />
         </Section>
@@ -331,6 +333,26 @@ function BlockedPane({ back, settings, save }: { back: () => void; settings: any
         <Section title={t('set.blocked')}>
           {data.blocked.map((e: string) => <Row key={e} label={e} right={<Btn small label={t('set.unblock')} onPress={async () => { try { await api.post('/api/screener', { email: e, decision: 'accept' }); reload(); } catch (x) { setErr(x); } }} />} />)}
         </Section>) : data ? <P dim>—</P> : null}
+    </Screen>
+  );
+}
+
+/** Bekleyen "yanıt gelmezse hatırlat"lar (API.md §17.6): konu, ne zaman; Vazgeç hatırlatmayı siler. */
+function RemindersPane({ back }: { back: () => void }) {
+  const { api, t, lang } = useK();
+  const { data, error, reload } = useLoad(() => api.get('/api/reminders'));
+  const [err, setErr] = useState<any>(null);
+  const when = (ms: number) => { try { return new Date(ms).toLocaleString(lang, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); } catch { return ''; } };
+  return (
+    <Screen title={t('set.reminders')} onBack={back} backLabel={t('set.advanced')}>
+      {err || error ? <Note kind="bad">{errText(t, err || error)}</Note> : null}
+      {!data && !error ? <Loading /> : data?.reminders?.length ? (
+        <Section hint={t('set.reminders.h')}>
+          {data.reminders.map((r: any) => (
+            <Row key={r.id} label={r.subject || t('nosubject')} sub={t('set.reminders.due', { when: when(r.due_at) })}
+              right={<Btn small label={t('remind.cancel')} onPress={async () => { try { await api.del(`/api/reminders/${r.id}`); setErr(null); reload(); } catch (x) { setErr(x); } }} />} />
+          ))}
+        </Section>) : data ? <Note>{t('set.reminders.none')}</Note> : null}
     </Screen>
   );
 }

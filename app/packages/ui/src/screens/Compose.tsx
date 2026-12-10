@@ -3,9 +3,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { t, errText } from '../i18n';
 import { useTheme, hair } from '../theme';
-import { addrText } from '../format';
+import { addrText, fmtFull } from '../format';
 import { Icon, IconButton } from '../ui';
 import { AiError, AiSetup, Skeleton, type AiState } from './Ai';
+import { snoozeTimes } from './Mobile';
 import { ApiError, type Account, type Addr, type ComposeBody, type Draft, type KumruClient } from '../api';
 
 export type ComposeReq = { mode: 'new' | 'reply' | 'reply_all' | 'forward'; messageId?: number; draft?: Draft };
@@ -13,13 +14,20 @@ const list = (v?: (string | Addr)[]) => (v || []).map((x) => (typeof x === 'stri
 
 type Props = {
   client: KumruClient; req: ComposeReq; accounts: Account[]; onClose: () => void;
-  onSent: (outboxId: number) => void; notify: (s: string) => void;
+  onSent: (outboxId: number, sendAt?: number) => void; notify: (s: string) => void;
   /** "Yapay zekâ ile düzelt": sonuç önizlenir, yalnız "Uygula" ile taslağa yazılır (hiçbir şey gönderilmez). */
   ai?: AiState;
   /** Kabuğun "kaydet ve kapat" yolu (Android geri tuşu): kayıt düşerse ekran açık kalır. */
   closeRef?: { current: (() => void) | null };
 };
 type RwMode = 'fix' | 'shorten' | 'formal' | 'friendly';
+type Template = { id: number; name: string; subject: string; text: string };
+const REMIND = [0, 1, 3, 7];
+/** Hazır yanıtı imleç konumuna koyar; konu boşsa şablonun konusu yazılır (API.md §17.4). */
+export function insertTemplate(f: { subject: string; text: string }, tp: Template, at: { start: number; end: number }) {
+  const s = Math.min(at.start, f.text.length), e = Math.min(Math.max(at.end, s), f.text.length);
+  return { subject: f.subject.trim() ? f.subject : tp.subject || f.subject, text: f.text.slice(0, s) + tp.text + f.text.slice(e) };
+}
 // Dönüştürülecek bölüm: alıntıdan (">" satırları ve üstündeki "... yazdı:" satırı) önceki kısım (web/js/compose.js rewriteRange).
 export function ownPart(v: string): string {
   const q = v.search(/^>/m);
@@ -43,12 +51,22 @@ export function Compose({ client, req, accounts, onClose, onSent, notify, ai, cl
   const dirty = useRef(false);
   const saving = useRef<Promise<unknown> | null>(null);
   const sending = useRef(false);   // gönderim sürerken otomatik kayıt taslak üretmez (gönderim draft_id'siz gidebilir)
+  // Gönderim seçenekleri: sonra gönder (send_at), yanıt gelmezse hatırlat (remind_days), hazır yanıt.
+  const [opts, setOpts] = useState(false);
+  const [sendAt, setSendAt] = useState<number | null>(null);
+  const [remind, setRemind] = useState(d?.remind_days || 0);
+  const [tpls, setTpls] = useState<Template[] | null>(null);
+  const [tplErr, setTplErr] = useState(false);   // hazır yanıtlar alınamadı: boş liste saklanmaz, yeniden denenebilir
+  const [times] = useState(() => snoozeTimes());   // ön ayarlar açılışta bir kez sabitlenir (seçili an çizimlerde kaybolmasın)
+  const caret = useRef({ start: 0, end: 0 });
+  const loadTpls = () => { setTplErr(false); client.request<{ templates: Template[] }>('GET', '/api/templates').then((r) => setTpls(r.templates), () => setTplErr(true)); };
+  useEffect(() => { if (opts && !tpls) loadTpls(); }, [opts]);   // eslint-disable-line react-hooks/exhaustive-deps
   const [rw, setRw] = useState<null | { mode?: RwMode; src?: string; out?: string; err?: Error; busy?: boolean }>(null);
 
   useEffect(() => {
     if (req.mode === 'new' || d || !req.messageId) return;
     client.prefill(req.mode, req.messageId).then((p) => {
-      extra.current = { account_id: p.account_id, reply_to_message_id: p.reply_to_message_id, forward_attachment_ids: p.forward_attachment_ids };
+      extra.current = { ...(extra.current.remind_days ? { remind_days: extra.current.remind_days } : {}), account_id: p.account_id, reply_to_message_id: p.reply_to_message_id, forward_attachment_ids: p.forward_attachment_ids };
       // İmza alıntının üstüne konur (API.md §9 prefill.signature).
       setF({ to: list(p.to), cc: list(p.cc), subject: p.subject || '', text: (p.signature ? `\n\n${p.signature}` : '') + (p.text || '') });
       if (p.cc?.length) setShowCc(true);
@@ -77,7 +95,7 @@ export function Compose({ client, req, accounts, onClose, onSent, notify, ai, cl
     if (!ready || !dirty.current) return;
     const h = setTimeout(() => { if (!sending.current) save().catch(() => {}); }, 2000);
     return () => clearTimeout(h);
-  }, [f]);
+  }, [f, remind]);
   const set = (k: keyof typeof f) => (v: string) => { dirty.current = true; setF((o) => ({ ...o, [k]: v })); };
 
   const close = async (): Promise<boolean> => {
@@ -97,8 +115,8 @@ export function Compose({ client, req, accounts, onClose, onSent, notify, ai, cl
     sending.current = true;
     try {
       await saving.current?.catch(() => {});
-      const r = await client.send({ ...body(), draft_id: draftId.current ?? undefined });
-      onSent(r.id);
+      const r = await client.send({ ...body(), draft_id: draftId.current ?? undefined, ...(sendAt ? { send_at: sendAt } : {}) });
+      if (sendAt) onSent(r.id, sendAt); else onSent(r.id);
     } catch (e) {
       notify(e instanceof ApiError ? errText(e) : t('send.failed'));
       sending.current = false;
@@ -160,6 +178,40 @@ export function Compose({ client, req, accounts, onClose, onSent, notify, ai, cl
     </View>
   ) : null;
 
+  const pickRemind = (n: number) => { extra.current = { ...extra.current, remind_days: n || undefined }; dirty.current = true; setRemind(n); };
+  const useTpl = (tp: Template) => { dirty.current = true; setF((o) => ({ ...o, ...insertTemplate(o, tp, caret.current) })); setOpts(false); };
+  const chip = (key: string, label: string, on: boolean, run: () => void, hint?: string) => (
+    <Pressable key={key} accessibilityRole="button" accessibilityState={{ selected: on }} accessibilityHint={hint} onPress={run}
+      style={({ pressed }) => ({ minHeight: 36, paddingHorizontal: 14, borderRadius: 99, justifyContent: 'center', backgroundColor: on ? c.accentFill : c.accentSoft, opacity: pressed ? 0.7 : 1 })}>
+      <Text style={{ fontSize: 15, fontWeight: '600', color: on ? c.onAccent : c.accent }}>{label}</Text>
+    </Pressable>
+  );
+  const optHead = (s: string) => <Text accessibilityRole="header" style={{ fontSize: 13, fontWeight: '600', color: c.text3 }}>{s}</Text>;
+  const optSummary = [sendAt ? t('send.at', { when: fmtFull(sendAt) }) : '', remind ? t('remind.on', { n: remind }) : ''].filter(Boolean).join(' · ');
+  const optPanel = opts ? (
+    <View style={{ marginTop: 12, padding: 14, gap: 10, borderRadius: 16, backgroundColor: c.surface2 }}>
+      {optHead(t('send.later'))}
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        {chip('now', t('send.now'), !sendAt, () => setSendAt(null))}
+        {times.map((o) => chip(`at${o.at}`, o.label, sendAt === o.at, () => setSendAt(o.at), fmtFull(o.at)))}
+      </View>
+      {optHead(t('remind.title'))}
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        {REMIND.map((n) => chip(`r${n}`, n ? t(n === 7 ? 'remind.week' : 'remind.n', { n }) : t('remind.none'), remind === n, () => pickRemind(n)))}
+      </View>
+      {optHead(t('tpl.insert'))}
+      {tplErr ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{chip('tplretry', t('retry'), false, loadTpls)}</View>
+        : !tpls ? <Text style={{ fontSize: 15, color: c.text3 }}>{t('loading')}</Text> : tpls.length ? (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{tpls.map((tp) => chip(`t${tp.id}`, tp.name, false, () => useTpl(tp)))}</View>
+      ) : <Text style={{ fontSize: 15, color: c.text2 }}>{`${t('tpl.none')} ${t('tpl.where')}`}</Text>}
+    </View>
+  ) : optSummary ? (
+    <Pressable accessibilityRole="button" accessibilityLabel={`${optSummary}. ${t('send.opts')}`} onPress={() => setOpts(true)} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 }}>
+      <Icon name="clock" size={16} color={c.accent} />
+      <Text numberOfLines={2} style={{ flex: 1, fontSize: 14, color: c.accent }}>{optSummary}</Text>
+    </Pressable>
+  ) : null;
+
   const field = (label: string, k: 'to' | 'cc' | 'subject', props: object = {}) => (
     <View style={{ flexDirection: 'row', alignItems: 'center', borderBottomWidth: hair, borderBottomColor: c.line, minHeight: 46, gap: 8 }}>
       <Text style={{ color: c.text3, fontSize: 15.5, width: 64 }}>{label}</Text>
@@ -175,10 +227,11 @@ export function Compose({ client, req, accounts, onClose, onSent, notify, ai, cl
         <IconButton name="close" label={t('compose.close')} onPress={close} />
         <Text accessibilityRole="header" numberOfLines={1} style={{ flex: 1, textAlign: 'center', fontSize: 17, fontWeight: '600', color: c.text }}>{title}</Text>
         {ai && ai.on !== null ? <IconButton name="sparkles" label={t('rw.ai')} onPress={() => setRw((o) => (o ? null : {}))} /> : null}
+        <IconButton name="clock" label={t('send.opts')} onPress={() => setOpts((o) => !o)} />
         <IconButton name="trash" label={t('compose.discard')} onPress={discard} />
-        <Pressable accessibilityRole="button" accessibilityLabel={t('send')} onPress={send} disabled={busy || !ready}
+        <Pressable accessibilityRole="button" accessibilityLabel={t(sendAt ? 'send.schedule' : 'send')} onPress={send} disabled={busy || !ready}
           style={({ pressed }) => ({ marginLeft: 4, marginRight: 6, paddingHorizontal: 16, minHeight: 36, borderRadius: 99, justifyContent: 'center', backgroundColor: c.accentFill, opacity: busy || !ready ? 0.5 : pressed ? 0.8 : 1 })}>
-          <Text style={{ color: c.onAccent, fontWeight: '600', fontSize: 15 }}>{t('send')}</Text>
+          <Text style={{ color: c.onAccent, fontWeight: '600', fontSize: 15 }}>{t(sendAt ? 'send.schedule' : 'send')}</Text>
         </Pressable>
       </View>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 40 }}>
@@ -191,9 +244,10 @@ export function Compose({ client, req, accounts, onClose, onSent, notify, ai, cl
         {field(t('compose.to'), 'to', { keyboardType: 'email-address', autoCapitalize: 'none', autoCorrect: false, autoFocus: req.mode === 'new' || req.mode === 'forward' })}
         {showCc ? field(t('compose.cc'), 'cc', { keyboardType: 'email-address', autoCapitalize: 'none', autoCorrect: false }) : null}
         {field(t('compose.subject'), 'subject')}
+        {optPanel}
         {aiPanel}
         <TextInput value={f.text} onChangeText={set('text')} multiline editable={ready} accessibilityLabel={t('compose.body')} placeholder={t('compose.body.ph')} placeholderTextColor={c.text3}
-          textAlignVertical="top" autoFocus={req.mode === 'reply' || req.mode === 'reply_all'}
+          textAlignVertical="top" onSelectionChange={(e) => { caret.current = e.nativeEvent.selection; }} autoFocus={req.mode === 'reply' || req.mode === 'reply_all'}
           style={{ minHeight: 320, fontSize: 16, lineHeight: 23, color: c.text, paddingTop: 14, outlineStyle: 'none' } as never} />
       </ScrollView>
     </KeyboardAvoidingView>

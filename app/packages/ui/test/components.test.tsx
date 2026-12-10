@@ -278,11 +278,27 @@ test('OpenRouter dönüş adresi: şema dizi olsa da birincil şema (kumru) seç
   expect(openRouterCallback(undefined)).toBe('kumru://openrouter');
 });
 
-test('cihaz tercihi: yok kilitsiz sayılır, okuma hatası ya da bozuk JSON kilitli kalır', () => {
-  expect(readPrefs(() => null)).toEqual({ prefs: { lock: false, badge: false }, failed: false });
-  expect(readPrefs(() => '{"lock":true,"badge":true}')).toEqual({ prefs: { lock: true, badge: true }, failed: false });
-  expect(readPrefs(() => '{bozuk').prefs.lock).toBe(true);
-  expect(readPrefs(() => { throw new Error('okunamadı'); })).toEqual({ prefs: { lock: true, badge: false }, failed: true });
+test('cihaz tercihi: dosyada; bozuk ya da okunamayan dosya kilitli, anahtarlık hatası tercihsiz kullanıcıyı kilitlemez', () => {
+  const file = (v: string | null) => { const f = { v, get: () => f.v, set: (x: string) => { f.v = x; } }; return f; };
+  const fail = () => { throw new Error('-34018'); };
+  const off = { prefs: { lock: false, badge: false }, failed: false };
+  expect(readPrefs(file('{"lock":true,"badge":true}'), fail)).toEqual({ prefs: { lock: true, badge: true }, failed: false });
+  expect(readPrefs(file('{bozuk'), () => null).prefs.lock).toBe(true);
+  expect(readPrefs({ get: fail, set: () => {} }, () => null)).toEqual({ prefs: { lock: true, badge: false }, failed: true });   // tercih açık + okunamaz: kapak
+  // Anahtarlık hatası + tercih yok: kilit yok; dosyaya yazılmaz, taşıma sonra yeniden denenir.
+  const empty = file(null);
+  expect(readPrefs(empty, fail)).toEqual(off);
+  expect(empty.v).toBeNull();
+  // Hiç tercih yok: kilitsiz, varsayılan dosyaya yazılır (anahtarlığa bir daha bakılmaz).
+  const fresh = file(null), never = jest.fn(() => null);
+  expect(readPrefs(fresh, never)).toEqual(off);
+  expect(fresh.v).toBe('{}');
+  // Göç: eski sürümün güvenli depodaki tercihi bir kez dosyaya taşınır.
+  const old = file(null), legacy = jest.fn(() => '{"lock":true,"badge":false}');
+  expect(readPrefs(old, legacy).prefs.lock).toBe(true);
+  expect(old.v).toBe('{"lock":true,"badge":false}');
+  expect(readPrefs(old, legacy).prefs.lock).toBe(true);
+  expect(legacy).toHaveBeenCalledTimes(1);
 });
 
 test('yazma: gönderirken bekleyen otomatik kayıt iptal edilir; gönderim düşerse sürdürülür', async () => {

@@ -616,21 +616,39 @@ pub async fn draft_reply(app: &Arc<App>, body: &Obj) -> Res<J> {
     Ok(json!({ "text": text, "truncated": truncated }))
 }
 
+/// Kimlik listesini SQLite değişken sınırını aşmayacak partilerle okur (500'lük).
+fn by_ids(db: &rusqlite::Connection, ids: &[i64], and: &str, order: &str) -> Res<Vec<Obj>> {
+    let mut out = Vec::new();
+    for part in ids.chunks(500) {
+        out.extend(rows(db, &format!("SELECT * FROM messages WHERE id IN ({}){and}{order}", ph(part.len())), params_from_iter(part.iter()))?);
+    }
+    Ok(out)
+}
+
 /// message_ids verilmezse: gelen kutusunda henüz kural tabanlı etiketi olan en yeni postalar. Yalnız yerel etiketi değiştirir.
 pub async fn classify_messages(app: &Arc<App>, body: &J) -> Res<J> {
     let (cx, all) = {
         let db = app.db();
         let cx = begin(app, &db, "classify")?;
         let ids: Vec<i64> = body["message_ids"].as_array().map(|a| a.iter().filter_map(safe_int).collect()).unwrap_or_default();
-        let all = if !ids.is_empty() {
-            rows(&db, &format!("SELECT * FROM messages WHERE id IN ({}) AND category_source IN ('rule','ai')", ph(ids.len())), params_from_iter(ids.iter()))?
-        } else {
-            let limit = safe_int(&body["limit"]).filter(|n| *n != 0).unwrap_or(30).min(200);
-            rows(&db, "SELECT m.* FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'inbox' AND m.category_source = 'rule' AND m.date >= ? ORDER BY m.date DESC LIMIT ?",
-                params![safe_int(&body["since"]).unwrap_or(0), limit])?
-        };
         // Okul alanı ayarı kullanıcının kararıdır: AI ezmez, posta modele gitmez.
         let domains = crate::store::school_domains(app, &db)?;
+        let all = if !ids.is_empty() {
+            by_ids(&db, &ids, " AND category_source IN ('rule','ai')", "")?
+        } else {
+            // Eleme sınırdan önce: en yeni postalar okuldan olsa da sıradaki uygun postalara geçilir (<= 0: sınırsız, SQLite LIMIT gibi).
+            let limit = safe_int(&body["limit"]).filter(|n| *n != 0).unwrap_or(30).min(200);
+            let mut st = db.prepare("SELECT m.id, m.from_email FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'inbox' AND m.category_source = 'rule' AND m.date >= ? ORDER BY m.date DESC")?;
+            let it = st.query_map([safe_int(&body["since"]).unwrap_or(0)], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?)))?;
+            let mut pick = Vec::new();
+            for r in it {
+                let (id, from) = r?;
+                if crate::classify::school_domain(from.as_deref().unwrap_or(""), &domains) { continue; }
+                pick.push(id);
+                if limit > 0 && pick.len() as i64 >= limit { break; }
+            }
+            by_ids(&db, &pick, "", " ORDER BY date DESC")?
+        };
         let all: Vec<Obj> = all.into_iter().filter(|r| !crate::classify::school_domain(gs(r, "from_email"), &domains)).collect();
         (cx, all)
     };

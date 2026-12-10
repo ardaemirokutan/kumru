@@ -191,6 +191,34 @@ async fn siniflandirma_okul_alani_ezilmez() {
     assert!(calls.lock().unwrap().iter().all(|c| !c.body.to_string().contains(gs(&m, "subject"))), "okul postası modele gitmez");
 }
 
+// Okul postaları LIMIT'ten önce elenir: en yeni N posta okuldan olsa da sıradaki uygun postalar sınıflandırılır.
+#[tokio::test]
+async fn siniflandirma_okul_elemesi_limitten_once() {
+    let (app, _calls) = app_with(reply(|_| claude(r#"{"items":[{"n":1,"category":"invoice","needs_reply":false}]}"#)), anthropic());
+    let q = "SELECT m.id, m.from_email FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'inbox' AND m.category_source = 'rule' ORDER BY m.date DESC";
+    let all = kumru_core::db::rows(&app.db(), q, []).unwrap();
+    let domain = gs(&all[0], "from_email").split('@').nth(1).unwrap().to_string();
+    let next = all.iter().find(|r| !gs(r, "from_email").ends_with(&format!("@{domain}"))).expect("başka alandan posta");
+    kumru_core::settings::patch(&app, &app.db(), &obj(json!({ "ai_features": { "classify": true }, "school_domains": [domain] }))).unwrap();
+    let out = ai::classify_messages(&app, &json!({ "limit": 1 })).await.unwrap();
+    assert_eq!(out["classified"], 1);
+    let m = row(&app.db(), "SELECT category_source FROM messages WHERE id = ?", [gi(next, "id")]).unwrap().unwrap();
+    assert_eq!(gs(&m, "category_source"), "ai");
+}
+
+// SQLite değişken sınırını (32766) aşan kutuda sınıflandırma sorgusu çökmemeli: seçilen satırlar partiler hâlinde okunur.
+#[tokio::test]
+async fn siniflandirma_degisken_sinirini_asan_kutu() {
+    let (app, _calls) = app_with(reply(|_| claude(r#"{"items":[{"n":1,"category":"invoice","needs_reply":false}]}"#)), anthropic());
+    kumru_core::settings::patch(&app, &app.db(), &obj(json!({ "ai_features": { "classify": true } }))).unwrap();
+    app.db().execute_batch("INSERT INTO messages (account_id, folder_id, thread_id, subject, from_email, date, category, category_source, text)
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 33000)
+        SELECT m.account_id, m.folder_id, m.thread_id, 'toplu ' || n.i, m.from_email, 1, 'other', 'rule', 'x'
+        FROM n, (SELECT m.* FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'inbox' AND m.category_source = 'rule' LIMIT 1) m").unwrap();
+    let out = ai::classify_messages(&app, &json!({ "limit": -1 })).await.unwrap();
+    assert!(out["classified"].as_i64().unwrap() > 33000);
+}
+
 #[tokio::test]
 async fn openai_uyumlu_ve_ollama() {
     let (app, calls) = app_with(

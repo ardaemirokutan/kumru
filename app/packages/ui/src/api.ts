@@ -21,7 +21,11 @@ export type Message = {
   seen: boolean; flagged: boolean; answered: boolean; text: string; html_view: string | null;
   remote_images: number; trackers: number; images_shown: boolean; attachments: Attachment[];
   otp: string | null; warning: Warning; category: Category | null;
+  // §7: liste postasının çıkış bilgisi ve göndericinin screener/engel durumu.
+  list_unsubscribe?: { one_click: boolean; url: string | null; mailto: { to: string } | null } | null; sender_status?: 'accepted' | 'blocked' | null;
 };
+/** Kayıtlı arama ("Görünüm", API.md §17.5). */
+export type SavedSearch = { id: number; name: string; query: string };
 export type Folder = { id: number; account_id: number; path: string; name: string; role: string | null; synced: boolean; total: number; unread: number };
 export type Counts = { inbox: Partial<Record<Category, number>>; screener?: number; snoozed?: number; starred?: number; outbox?: number; drafts?: number; unread?: number };
 export type Account = { id: number; email: string; name?: string; school_suggestion?: string | null; status?: { state?: string; error?: { code: string; message: string } | null; last_sync?: number | null } };

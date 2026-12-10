@@ -99,6 +99,26 @@ test('sınıflandırma: okul alanından gelen posta AI\'ya gönderilmez, Okul et
   assert.ok(provider.requests.every((r) => !r.user.includes('Veli toplantısı')), 'okul postası modele gitmez');
 });
 
+test('sınıflandırma: SQLite değişken sınırını aşan kimlik listesi partilerle okunur', async () => {
+  const { app, add, msg } = await setup('{"items":[{"n":1,"category":"invoice","needs_reply":false}]}');
+  const x = await add({ subject: 'Uygun' });
+  const out = await classifyMessages(app, { message_ids: Array.from({ length: 40000 }, (_, i) => i + 1) });
+  assert.equal(out.classified, 1);
+  assert.equal(msg(x).category_source, 'ai');
+});
+
+test('sınıflandırma: okul postaları LIMIT\'ten önce elenir; en yeni N okul postasıysa sıradakiler sınıflandırılır', async () => {
+  const { app, add, msg, provider } = await setup('{"items":[{"n":1,"category":"invoice","needs_reply":false}]}');
+  app.settings.patch({ school_domains: ['okul.example.com'] });
+  await add({ from: 'Müdürlük <mudur@okul.example.com>', subject: 'Okul 1', date: new Date(Date.now() - 1000) });
+  await add({ from: 'Müdürlük <mudur@okul.example.com>', subject: 'Okul 2', date: new Date(Date.now() - 2000) });
+  const x = await add({ subject: 'Uygun', date: new Date(Date.now() - 3000) });
+  const out = await classifyMessages(app, { limit: 2 });
+  assert.equal(out.classified, 1);
+  assert.deepEqual([msg(x).category, msg(x).category_source], ['invoice', 'ai']);
+  assert.ok(provider.requests.every((r) => !r.user.includes('Okul 1')));
+});
+
 test('sınıflandırma: yalnız yerel etiket değişir, uydurma sıra numarası ve kullanıcı etiketi korunur', async () => {
   const { app, add, msg, provider, backend } = await setup('{"items":[{"n":1,"category":"invoice","needs_reply":false},{"n":2,"category":"important","needs_reply":true},{"n":99,"category":"other","needs_reply":false}]}');
   const a = await add({ subject: 'A', date: new Date(Date.now() - 1000) });

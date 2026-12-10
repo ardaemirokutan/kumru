@@ -75,6 +75,8 @@ export function openDb(file) {
 export const MIGRATION_4 = `DELETE FROM messages_fts;
 INSERT INTO messages_fts (rowid, subject, sender, body) SELECT id, ${FTS_FOLD('subject')}, ${FTS_FOLD("from_name || ' ' || from_email")}, ${FTS_FOLD('substr(text, 1, 100000)')} FROM messages;`;
 
+export const MIGRATION_5 = 'CREATE TABLE moved_no_uid (message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE)';
+
 export const MIGRATIONS = [
   // 1 (v0.2): Gmail tekilleştirme, tembel ekler, doğrulama kodu, sessize alma, hatırlatma, kural sırası, şablonlar, kayıtlı aramalar.
   (db) => {
@@ -103,6 +105,8 @@ export const MIGRATIONS = [
   (db) => { db.exec("ALTER TABLE accounts ADD COLUMN auth TEXT NOT NULL DEFAULT 'password'"); },
   // 4 (v0.6): arama dizini Türkçe ı/İ -> i katlamasıyla yeniden kurulur (FTS5 unicode61 ı'yı katlamaz; search.js FTS_FOLD).
   (db) => { db.exec(MIGRATION_4); },
+  // 5 (v0.6): uid'siz taşıma kanıtı (store.js STALE_COPIES) yeniden başlatmada kaybolmasın; posta silinince kanıt da gider.
+  (db) => { db.exec(MIGRATION_5); },
 ];
 
 export function migrate(db) {

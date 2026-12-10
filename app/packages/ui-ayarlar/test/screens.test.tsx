@@ -33,7 +33,7 @@ const PROVIDERS = { providers: [
 describe('tema', () => {
   it('açık ve koyu tema web tokenlarıyla aynı', () => {
     expect(lightTheme.colors.accent).toBe('#0060df');
-    expect(darkTheme.colors.bg).toBe('#000000');
+    expect(darkTheme.colors.bg).toBe('#1c1c1e');   // koyu zemin saf siyah değil (iOS koyu gruplu)
     expect(makeTheme('dark', 'canli').colors.accent).toBe('#ff5c9d');
     expect(makeTheme('light', 'keskin').radius.btn).toBe(6);
     // Vurgu rengi stilin rengini ezer; koyu Canlı'da koyu yazı yerine beyaz yazı (dolgu koyu ton).

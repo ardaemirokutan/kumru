@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { requireOptionalNativeModule } from 'expo';
+import { File, Paths } from 'expo-file-system';
 import { lockStep, readPrefs, type DeviceKit } from '@kumru/ui';
 import { phone } from './telefon';
 
@@ -19,13 +20,16 @@ export const lookStore = (() => {
 })();
 
 type Prefs = DeviceKit['prefs'];
-const KEY = 'kumru.cihaz';   // {"lock":bool,"badge":bool}; varsayılan ikisi de kapalı
+const KEY = 'kumru.cihaz';   // eski sürümde güvenli depodaki anahtar (yalnız bir kez taşınır)
+// {"lock":bool,"badge":bool}; varsayılan ikisi de kapalı. Gizli değil: anahtarlık okunamasa da (ör. imzasız simülatör -34018) okunur.
+const prefsFile = new File(Paths.document, 'kumru-cihaz.json');
+const file = { get: () => (prefsFile.exists ? prefsFile.textSync() : null), set: (v: string) => prefsFile.writeSync(v) };
 
 export function useDevice(): DeviceKit | null {
   // Açılışta eşzamanlı okunur: kilit açıksa ilk karede bile içerik görünmez.
   const [prefs, setPrefs] = useState<Prefs | null>(() => {
     if (!Store) return null;
-    return readPrefs(() => Store.getItem(KEY)).prefs;   // okunamazsa kilitli başlar (kimlik doğrulanınca açılır)
+    return readPrefs(file, () => Store.getItem(KEY)).prefs;   // dosya okunamazsa kilitli başlar (kimlik doğrulanınca açılır)
   });
   const [locked, setLockedState] = useState(!!prefs?.lock);
   const [cover, setCoverState] = useState(false);   // gizlilik kapağı: uygulama değiştirici görüntüsü için ('inactive')
@@ -71,7 +75,7 @@ export function useDevice(): DeviceKit | null {
       } else Notif.setBadgeCountAsync(0).catch(() => {});
     }
     const next = { ...prefs, [k]: v };
-    Store.setItem(KEY, JSON.stringify(next));
+    file.set(JSON.stringify(next));
     setPrefs(next);
     return 'ok' as const;
   }, [prefs]);

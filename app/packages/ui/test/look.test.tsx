@@ -1,6 +1,7 @@
 // Görünüm seçimleri: vurgu kontrastı, kayıt ayıklama, satır şekli ve listeye etkisi.
 import React from 'react';
 import { render, screen } from '@testing-library/react';
+import { makeTheme } from '@kumru/ui-ayarlar';
 import { ACCENTS, ThemeContext, accentColors, colors, parseLook, rowShape, defaultLook } from '../src/theme';
 import { Row } from '../src/screens/MailList';
 import { setLang } from '../src/i18n';
@@ -17,6 +18,18 @@ test('her vurgu rengi açık ve koyu modda 4.5:1 kontrastı geçer', () => {
   }
   expect(accentColors('auto', false)).toEqual({});
   expect(accentColors('yesil', true)).toMatchObject({ accent: '#5bd88a', accentFill: '#1d7a3e', onAccent: '#ffffff' });
+});
+
+test('üç stilde, açık ve koyu modda metin ve vurgu her zeminde 4.5:1; koyu zemin saf siyah değil', () => {
+  for (const st of ['sade', 'canli', 'keskin'] as const) for (const m of ['light', 'dark'] as const) {
+    const c = makeTheme(m, st).colors as unknown as Record<string, string>;
+    for (const fg of ['text', 'text2', 'text3', 'accent', 'danger', 'warn', 'ok']) for (const bg of ['base', 'bg', 'surface', 'raised', 'side'])
+      expect([st, m, fg, bg, ratio(c[fg], c[bg]) >= 4.5]).toEqual([st, m, fg, bg, true]);
+    expect([st, m, ratio(c.onAccent, c.accentFill) >= 4.5]).toEqual([st, m, true]);
+    if (m === 'dark') for (const bg of ['base', 'bg', 'surface', 'raised']) expect([st, bg, c[bg]]).not.toEqual([st, bg, '#000000']);
+  }
+  // Yükseltilmiş yüzey zeminden bir kademe açık.
+  expect(lum(colors.dark.surface)).toBeGreaterThan(lum(colors.dark.base));
 });
 
 test('kayıtlı görünüm: bozuk ya da bilinmeyen değer varsayılana düşer', () => {

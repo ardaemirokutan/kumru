@@ -20,8 +20,10 @@ const light = {
 };
 export type Colors = typeof light;
 const dark: Colors = {
-  base: '#000000', bg: '#000000', surface: '#1c1c1e', raised: '#242426',
-  side: '#161618', bar: '#000000', barBg: '#000000', glass: '#2c2c30',
+  // Koyu zemin saf siyah değil (tasarim-kontrol 15): iOS koyu gruplu renkleri; zemin secondarySystemGroupedBackground #1c1c1e,
+  // yükseltilmiş yüzey tertiarySystemGroupedBackground #2c2c2e, yüzen çubuk bir kademe daha açık (systemGray5 #3a3a3c).
+  base: '#1c1c1e', bg: '#1c1c1e', surface: '#2c2c2e', raised: '#2c2c2e',
+  side: '#1c1c1e', bar: '#1c1c1e', barBg: '#1c1c1e', glass: '#3a3a3c',
   surface2: 'rgba(120, 120, 128, .24)', fill2: 'rgba(120, 120, 128, .36)',
   line: 'rgba(84, 84, 88, .55)', lineStrong: 'rgba(110, 110, 116, .7)',
   text: '#ffffff', text2: '#d0d0d6', text3: '#9c9ca4',

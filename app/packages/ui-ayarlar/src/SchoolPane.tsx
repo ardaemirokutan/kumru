@@ -19,7 +19,9 @@ export function SchoolSuggest({ save }: { save?: (p: any) => Promise<boolean> })
   const asks = [...new Set<string>((acc.accounts || []).map((a: any) => a.school_suggestion).filter(Boolean))].filter((d) => !domains.includes(d) && !dismissed.has(d));
   if (!asks.length) return null;
   const yes = async (d: string) => {
-    const p = { school_domains: [...domains, d] };
+    // Güncel listeyle birleştir: aynı ekranda sonradan elle eklenen alan eski kopyayla ezilmesin.
+    const cur: string[] = (await api.get('/api/settings').catch(() => st)).school_domains || [];
+    const p = { school_domains: cur.includes(d) ? cur : [...cur, d] };
     if (save) await save(p); else await api.patch('/api/settings', p).catch(() => {});
     data.reload();
   };
