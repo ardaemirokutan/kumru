@@ -113,6 +113,16 @@ function Settings({ onClose, look = defaultLook, onLookChange, onSettingsChange,
     if (page === 'notify') return sub(t('set.notify'), (
       <>
         <Section hint={t('set.notify.h')}><Toggle label={t('set.notify')} value={!!settings.notify} onChange={(v) => save({ notify: v })} /></Section>
+        <Section title={t('set.nscope')} hint={t('set.nscope.h')}>
+          {['important', 'approved', 'school', 'all', 'off'].map((k) => <Row key={k} label={t(`nscope.${k}`)} selected={(settings.notify_scope || 'important') === k} onPress={() => save({ notify_scope: k })} />)}
+        </Section>
+        <Section title={t('set.quiet')} hint={t('set.quiet.h')}>
+          {[...new Set(['', '22:00-07:00', '23:00-07:00', '00:00-08:00', settings.quiet_hours || ''])].map((q) => (
+            <Row key={q || 'off'} label={q || t('set.off')} selected={(settings.quiet_hours || '') === q} onPress={() => save({ quiet_hours: q, quiet_tz_offset: new Date().getTimezoneOffset() })} />))}
+        </Section>
+        <Section title={t('set.badge')} hint={t('set.badge.h')}>
+          {['important', 'inbox', 'off'].map((k) => <Row key={k} label={t(`bscope.${k}`)} selected={(settings.badge_scope || 'important') === k} onPress={() => save({ badge_scope: k })} />)}
+        </Section>
         <Section title={t('set.undo')} hint={t('set.undo.h')}>
           {[0, 5, 10, 20, 30, 60].map((n) => <Row key={n} label={n ? t('set.seconds', { n }) : t('set.off')} selected={settings.undo_send_seconds === n} onPress={() => save({ undo_send_seconds: n })} />)}
         </Section>

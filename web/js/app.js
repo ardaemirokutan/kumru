@@ -160,7 +160,8 @@ function connectEvents() {
     if (S.listLoaded && !S.threads.length && !cmd.tools[S.route.box]) renderRows();   // ilk eşitleme bittiyse/başladıysa boş durum değişir
   });
   on('new_mail', (d) => cmd.notifyMail(d));
-  on('unread', (d) => { S.counts.unread = d.count; cmd.showUnread(); });
+  on('unread', (d) => { S.counts.unread = d.count; });
+  on('badge', (d) => { S.counts.badge = d.count; cmd.showUnread(); });
   on('reminder', (d) => { softReload(); cmd.threadChanged(d.thread_ids); cmd.reminderDue(d); });
   on('attachment', (d) => cmd.attachmentEvent(d));
   on('accounts', () => loadMeta());
