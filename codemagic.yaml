@@ -49,3 +49,72 @@ workflows:
           cd "$CM_BUILD_DIR/out" && zip -qr "$CM_BUILD_DIR/test.zip" .
     artifacts:
       - test.zip
+
+  # TestFlight (Apple Developer hesabı + App Store Connect kaydı gerekir; rehber: kumru-tasarim/testflight-adimlar.md).
+  # Değerler depoda YOK: Codemagic ortam grubu "kumru_appstore" şu değişkenleri taşır (secure olanlar gizli):
+  #   APP_STORE_CONNECT_ISSUER_ID, APP_STORE_CONNECT_KEY_IDENTIFIER, APP_STORE_CONNECT_PRIVATE_KEY (.p8 içeriği, secure),
+  #   CERTIFICATE_PRIVATE_KEY (RSA 2048 PEM, secure; dağıtım sertifikası bununla üretilir), APP_STORE_APPLICATION_ID (uygulamanın Apple ID'si).
+  # API anahtarı rolü: App Manager (docs.codemagic.io/yaml-code-signing/signing-ios, yaml-publishing/app-store-connect).
+  kumru-testflight:
+    name: Kumru TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+      node: 22
+      groups:
+        - kumru_appstore
+      vars:
+        BUNDLE_ID: dev.ardaemiro.kumru
+    scripts:
+      - name: Bağımlılıklar ve Rust motoru
+        working_directory: app/mobile
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          npm ci
+          bash scripts/motor.sh ios
+      - name: Prebuild
+        working_directory: app/mobile
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          npx expo prebuild -p ios --no-install
+          cd ios && pod install
+      - name: İmzalama dosyalarını al
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          keychain initialize
+          app-store-connect fetch-signing-files "$BUNDLE_ID" --type IOS_APP_STORE --create
+          keychain add-certificates
+      - name: Xcode projesine profilleri uygula
+        working_directory: app/mobile/ios
+        script: xcode-project use-profiles
+      - name: Derleme numarasını artır
+        working_directory: app/mobile/ios
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          SON=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLICATION_ID" | tail -1 | tr -dc '0-9')
+          YENI=$(( ${SON:-0} + 1 ))
+          PL=$(find . -maxdepth 2 -name Info.plist -not -path "./Pods/*" | head -1)
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $YENI" "$PL"
+          echo "Derleme numarası: $YENI"
+      - name: IPA derle
+        working_directory: app/mobile/ios
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          WS=$(ls -d *.xcworkspace | head -1)
+          xcode-project build-ipa --workspace "$WS" --scheme "${WS%.xcworkspace}"
+    artifacts:
+      - app/mobile/ios/build/ios/ipa/*.ipa
+    publishing:
+      app_store_connect:
+        api_key: $APP_STORE_CONNECT_PRIVATE_KEY
+        key_id: $APP_STORE_CONNECT_KEY_IDENTIFIER
+        issuer_id: $APP_STORE_CONNECT_ISSUER_ID
+        submit_to_testflight: true
+        beta_groups:
+          - Dahili

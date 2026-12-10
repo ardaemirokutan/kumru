@@ -4,7 +4,7 @@ appId: dev.ardaemiro.kumru
 - runFlow: ortak/ac.yaml
 - tapOn: "Bugün"
 - extendedWaitUntil:
-    visible: ".*Bugünün önemlileri.*"
+    visible: ".*Yanıtlama gerekenler.*"
     timeout: 20000
 - waitForAnimationToEnd
 - takeScreenshot: ${TEMA}-17-ai-bugun

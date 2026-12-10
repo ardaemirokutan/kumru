@@ -14,9 +14,10 @@ appId: dev.ardaemiro.kumru
     end: 85%, 50%
     duration: 400
 - waitForAnimationToEnd
+# Kutular listesindeki ilk satır (Gelen Kutusu). Metinle seçilince sekme çubuğundaki öğe eşleşip dokunma boşa gidiyordu
+# (Codemagic 6b19f636: liste kaydı, akış Kutular'da kaldı); satır başlığın hemen altında, sabit konum.
 - tapOn:
-    text: "Gelen Kutusu.*"
-    index: 0   # Kutular listesindeki satır (sekme çubuğundaki değil)
+    point: "30%, 22%"
 - waitForAnimationToEnd
 - scrollUntilVisible:
     element: ".*Cumartesi kahvaltı.*"
