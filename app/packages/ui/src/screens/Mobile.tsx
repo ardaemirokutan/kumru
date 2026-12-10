@@ -44,15 +44,15 @@ export function lockStep(s: string, st: { on: boolean; busy: boolean; locked: bo
 /**
  * Cihaz tercihi: normal dosyada JSON (gizli değil; anahtarlık kilitliyken ya da imzasız derlemede de okunur).
  * Dosya var ama okunamıyor/bozuk = kilitli (kimlik doğrulanınca kalkar). Dosya yok = eski sürümün güvenli depodaki
- * değeri bir kez dosyaya taşınır; o da yoksa kilitsiz. Anahtarlık okunamıyorsa kilitsiz başlar ve dosyaya yazmaz
- * (taşıma sonraki açılışta yeniden denenir).
+ * değeri bir kez dosyaya taşınır; o da yoksa kilitsiz. Anahtarlık okunamıyorsa kilitli başlar (fail-closed, kimlik doğrulanınca
+ * kalkar) ve dosyaya yazmaz; yalnız demo/test derlemesinde (imzasız simülatör, anahtarlık hiç yok) kilitsiz başlar.
  */
-export function readPrefs(file: { get(): string | null; set(v: string): void }, legacy: () => string | null | undefined): { prefs: { lock: boolean; badge: boolean }; failed: boolean } {
+export function readPrefs(file: { get(): string | null; set(v: string): void }, legacy: () => string | null | undefined, demo = false): { prefs: { lock: boolean; badge: boolean }; failed: boolean } {
   const closed = { prefs: { lock: true, badge: false }, failed: true };
   let raw: string | null;
   try { raw = file.get(); } catch { return closed; }
   if (raw === null) {
-    try { raw = legacy() || '{}'; } catch { return { prefs: { lock: false, badge: false }, failed: false }; }
+    try { raw = legacy() || '{}'; } catch { return demo ? { prefs: { lock: false, badge: false }, failed: false } : closed; }
     try { file.set(raw); } catch { /* yazılamazsa sonraki açılışta yeniden taşınır */ }
   }
   try { return { prefs: { lock: false, badge: false, ...JSON.parse(raw) }, failed: false }; } catch { return closed; }
