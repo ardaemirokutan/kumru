@@ -312,7 +312,7 @@ export function KumruApp({ engine, platform, device, store }: KumruAppProps) {
     ];
     const onChanged = () => { refreshMeta().catch(() => {}); };
     const list = TOOL_BOXES.includes(route.box) ? (
-      <ToolList key={route.box} client={client} box={route.box} phone={phone} notify={show} onOpen={(id) => { setPanel(null); setOpenId(id); }} onChanged={onChanged} reloadKey={reloadKey}
+      <ToolList key={route.box} client={client} box={route.box} phone={phone} notify={show} onOpen={(id) => { setPanel(null); setOpenId(id); }} onChanged={onChanged} reloadKey={reloadKey} onThreads={(ids) => { listIds.current = ids; }}
         onMenu={layout === 'wide' || tabMode ? undefined : () => setNavOpen(true)} native={nativeChrome && tabMode}
         onBoxes={tabMode && !nativeChrome && tab !== 'search' ? () => setNavOpen(true) : undefined} />
     ) : (

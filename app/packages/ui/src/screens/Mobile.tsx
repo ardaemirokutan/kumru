@@ -122,7 +122,7 @@ export function snoozeTimes(now = new Date()) {
   out.push({ label: t('time.tomorrow'), at: at(1, 8) });
   const dow = now.getDay();
   if (dow >= 1 && dow <= 4) out.push({ label: t('time.weekend'), at: at(6 - dow, 9) });
-  out.push({ label: t('time.nextweek'), at: at(((8 - dow) % 7) || 7, 8) });
+  out.push({ label: t('time.nextweek'), at: at(dow === 0 ? 8 : 8 - dow, 8) });
   return out;
 }
 

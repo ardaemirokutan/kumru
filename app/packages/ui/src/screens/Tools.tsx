@@ -1,7 +1,7 @@
 // Araç listeleri (liste sütununda açılır; web/js/tools.js karşılığı): Abonelikler (API.md §17.1), Ekler (§17.2).
 // Ayrıca liste içi satırlar: onay bekleyen göndericiler (Screener, §11) ve gönderim kuyruğu (§9).
 // Gönderen adı, dosya adı, konu hep metin olarak basılır.
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { FlatList, Linking, Pressable, ScrollView, Text, View } from 'react-native';
 import { t, errText } from '../i18n';
 import { useTheme, hair, font, space, rowShape } from '../theme';
@@ -92,13 +92,15 @@ type ToolProps = {
   client: KumruClient; box: string; phone: boolean; notify: Notify; onOpen: (threadId: number) => void; onChanged?: () => void;
   /** Gezinme: dar ekranda çekmece, telefon sekme düzeninde "Kutular"a dönüş. native: başlık sistem çubuğunda (iOS). */
   onMenu?: () => void; onBoxes?: () => void; native?: boolean; reloadKey?: number;
+  /** Görünen konuşma kimlikleri (Ekler); okuyucudaki önceki/sonraki bu sırayı izler. */
+  onThreads?: (ids: number[]) => void;
 };
 
 const FILE_TYPES = ['image', 'pdf', 'document', 'spreadsheet', 'calendar', 'other'];
 const FILE_ICON: Record<string, string> = { image: 'image', calendar: 'calendar', pdf: 'draft', document: 'draft', spreadsheet: 'summary', archive: 'archive' };
 
 /** Abonelikler ve Ekler listesi. Ekran düzeni posta listesiyle aynı: büyük başlık, çipler, satırlar. Kutu değişince key ile yeniden kurulur. */
-export function ToolList({ client, box, phone, notify, onOpen, onChanged, onMenu, onBoxes, native, reloadKey }: ToolProps) {
+export function ToolList({ client, box, phone, notify, onOpen, onChanged, onMenu, onBoxes, native, reloadKey, onThreads }: ToolProps) {
   const { c } = useTheme();
   const subs = box === 'subs';
   const [filter, setFilter] = useState('');
@@ -107,17 +109,21 @@ export function ToolList({ client, box, phone, notify, onOpen, onChanged, onMenu
   const [error, setError] = useState<Error | null>(null);
   const [ask, setAsk] = useState<string | null>(null);   // onay bekleyen "Çık" (gönderici adresi)
 
+  const seq = useRef(0);   // yalnız en son istek sonucu yazar: hızlı süzgeç değişiminde eski yanıt ezmesin
   const load = useCallback(async (more = false) => {
+    const mine = ++seq.current;
     try {
-      if (subs) { const d = await client.request<{ subscriptions: Sub[] }>('GET', '/api/subscriptions'); setItems(d.subscriptions); setCursor(null); }
+      if (subs) { const d = await client.request<{ subscriptions: Sub[] }>('GET', '/api/subscriptions'); if (mine !== seq.current) return; setItems(d.subscriptions); setCursor(null); }
       else {
         const q = qs({ limit: 50, type: filter || undefined, cursor: more ? cursor : undefined });
         const d = await client.request<{ attachments: FileItem[]; next_cursor: string | null }>('GET', `/api/attachments?${q}`);
+        if (mine !== seq.current) return;
         setItems((o) => (more && o ? [...o, ...d.attachments] : d.attachments)); setCursor(d.next_cursor);
       }
       setError(null);
-    } catch (e) { setError(e as Error); }
+    } catch (e) { if (mine === seq.current) setError(e as Error); }
   }, [client, subs, filter, cursor]);
+  useEffect(() => { onThreads?.(subs || !items ? [] : [...new Set((items as FileItem[]).map((a) => a.thread_id))]); }, [items]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setItems(null); load(false); }, [subs ? '' : filter]);   // eslint-disable-line react-hooks/exhaustive-deps -- abonelik süzgeci yerelde
   useEffect(() => { if (reloadKey) load(false); }, [reloadKey]);   // eslint-disable-line react-hooks/exhaustive-deps
 

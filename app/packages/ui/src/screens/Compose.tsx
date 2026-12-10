@@ -56,8 +56,11 @@ export function Compose({ client, req, accounts, onClose, onSent, notify, ai, cl
   const [sendAt, setSendAt] = useState<number | null>(null);
   const [remind, setRemind] = useState(d?.remind_days || 0);
   const [tpls, setTpls] = useState<Template[] | null>(null);
+  const [tplErr, setTplErr] = useState(false);   // hazır yanıtlar alınamadı: boş liste saklanmaz, yeniden denenebilir
+  const [times] = useState(() => snoozeTimes());   // ön ayarlar açılışta bir kez sabitlenir (seçili an çizimlerde kaybolmasın)
   const caret = useRef({ start: 0, end: 0 });
-  useEffect(() => { if (opts && !tpls) client.request<{ templates: Template[] }>('GET', '/api/templates').then((r) => setTpls(r.templates), () => setTpls([])); }, [opts]);
+  const loadTpls = () => { setTplErr(false); client.request<{ templates: Template[] }>('GET', '/api/templates').then((r) => setTpls(r.templates), () => setTplErr(true)); };
+  useEffect(() => { if (opts && !tpls) loadTpls(); }, [opts]);   // eslint-disable-line react-hooks/exhaustive-deps
   const [rw, setRw] = useState<null | { mode?: RwMode; src?: string; out?: string; err?: Error; busy?: boolean }>(null);
 
   useEffect(() => {
@@ -92,7 +95,7 @@ export function Compose({ client, req, accounts, onClose, onSent, notify, ai, cl
     if (!ready || !dirty.current) return;
     const h = setTimeout(() => { if (!sending.current) save().catch(() => {}); }, 2000);
     return () => clearTimeout(h);
-  }, [f]);
+  }, [f, remind]);
   const set = (k: keyof typeof f) => (v: string) => { dirty.current = true; setF((o) => ({ ...o, [k]: v })); };
 
   const close = async (): Promise<boolean> => {
@@ -190,14 +193,15 @@ export function Compose({ client, req, accounts, onClose, onSent, notify, ai, cl
       {optHead(t('send.later'))}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         {chip('now', t('send.now'), !sendAt, () => setSendAt(null))}
-        {snoozeTimes().map((o) => chip(`at${o.at}`, o.label, sendAt === o.at, () => setSendAt(o.at), fmtFull(o.at)))}
+        {times.map((o) => chip(`at${o.at}`, o.label, sendAt === o.at, () => setSendAt(o.at), fmtFull(o.at)))}
       </View>
       {optHead(t('remind.title'))}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
         {REMIND.map((n) => chip(`r${n}`, n ? t(n === 7 ? 'remind.week' : 'remind.n', { n }) : t('remind.none'), remind === n, () => pickRemind(n)))}
       </View>
       {optHead(t('tpl.insert'))}
-      {!tpls ? <Text style={{ fontSize: 15, color: c.text3 }}>{t('loading')}</Text> : tpls.length ? (
+      {tplErr ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{chip('tplretry', t('retry'), false, loadTpls)}</View>
+        : !tpls ? <Text style={{ fontSize: 15, color: c.text3 }}>{t('loading')}</Text> : tpls.length ? (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{tpls.map((tp) => chip(`t${tp.id}`, tp.name, false, () => useTpl(tp)))}</View>
       ) : <Text style={{ fontSize: 15, color: c.text2 }}>{`${t('tpl.none')} ${t('tpl.where')}`}</Text>}
     </View>
