@@ -3,7 +3,7 @@ import { h, add, clear, $, $$, debounce } from './dom.js';
 import { icon } from './icons.js';
 import { get, post, qs, ApiError } from './api.js';
 import { t, setLang, lang, errText } from './i18n.js';
-import { S, cmd, CATS, aiOn, account, accStatus, firstSync, myEmails, fmtShort, fmtWhen, nameOf, avatarColor, initials } from './store.js';
+import { S, cmd, CATS, tabCats, aiOn, account, accStatus, firstSync, myEmails, fmtShort, fmtWhen, nameOf, avatarColor, initials } from './store.js';
 import { toast, toastErr, iconBtn, menu } from './ui.js';
 import './actions.js';
 import './thread.js';
@@ -54,10 +54,10 @@ function parseRoute() {
   const m = location.hash.match(/^#\/([a-z]+)(?:\?(.*))?$/);
   if (!m) return { box: 'inbox', tab: 'important' };
   const p = new URLSearchParams(m[2] || '');
-  return { box: m[1], tab: p.get('tab'), q: p.get('q') || '', account: num(p.get('a')), folder: num(p.get('f')), t: num(p.get('t')) };
+  return { box: m[1], tab: p.get('tab'), q: p.get('q') || '', account: num(p.get('a')), folder: num(p.get('f')), t: num(p.get('t')), sort: p.get('s') === 'relevance' ? 'relevance' : null };
 }
 export function href(r) {
-  const q = qs({ tab: r.box === 'inbox' ? (r.tab || 'important') : cmd.tools[r.box]?.tabs ? r.tab : null, q: r.q, a: r.account, f: r.box === 'folder' ? r.folder : null, t: r.t });
+  const q = qs({ tab: r.box === 'inbox' ? (r.tab || 'important') : cmd.tools[r.box]?.tabs ? r.tab : null, q: r.q, a: r.account, f: r.box === 'folder' ? r.folder : null, t: r.t, s: r.q && !cmd.tools[r.box] ? r.sort : null });
   return `#/${r.box}${q ? `?${q}` : ''}`;
 }
 export function go(p, replace) {
@@ -67,7 +67,7 @@ export function go(p, replace) {
 cmd.go = go; cmd.href = href;
 cmd.back = () => { if (S.narrow && S.fromList) history.back(); else go({ t: null }, S.narrow); };
 cmd.goBox = (box, extra = {}) => go({ box, tab: cmd.tools[box] ? null : 'important', q: '', folder: null, t: null, ...extra });
-const listKey = (r) => [r.box, r.box === 'inbox' ? r.tab || 'important' : cmd.tools[r.box] ? r.tab || '' : '', r.q, r.account, r.folder].join('|');
+const listKey = (r) => [r.box, r.box === 'inbox' ? r.tab || 'important' : cmd.tools[r.box] ? r.tab || '' : '', r.q, r.account, r.folder, r.q ? r.sort : ''].join('|');
 
 function onRoute() {
   const prev = S.route, r = parseRoute();
@@ -85,6 +85,7 @@ function onRoute() {
 export async function loadMeta() {
   const [f, a] = await Promise.all([get('/api/folders'), get('/api/accounts')]);
   S.folders = f.folders; S.counts = f.counts; S.accounts = a.accounts;
+  if (!S.schoolSeen) get('/api/threads?box=inbox&tab=school&limit=1').then((d) => { if (d.threads.length) { S.schoolSeen = true; renderTabs(); } }, () => {});
   renderSidebar(); renderTabs(); renderNotice(); cmd.showUnread();
 }
 // Kayıtlı aramalar ve hazır yanıtlar (kenar çubuğu ve yazma penceresi için).
@@ -108,16 +109,19 @@ export async function loadList({ silent, more } = {}) {
   if (more && (!S.cursor || S.loading)) return;   // sıra numarası artmadan çık: süren yüklemenin sonucu atılmasın
   const r = S.route, my = ++seq, tool = cmd.tools[r.box];
   S.loading = true; S.listError = null;
-  if (!silent && !more) { S.threads = []; S.cursor = null; S.listLoaded = false; renderRows(); }
+  if (!silent && !more) { S.threads = []; S.cursor = null; S.listLoaded = false; if (!r.q) S.search = null; renderRows(); renderSearchInfo(); }
   try {
     const jobs = [];
     if (tool) jobs.push(tool.load({ more, silent, live: () => my === seq }));
     else if (r.box === 'outbox') jobs.push(get('/api/outbox').then((d) => { S.outbox = d.outbox; }));
     else {
       const limit = more ? 50 : Math.min(200, Math.max(50, silent ? S.threads.length : 0));
-      jobs.push(get(`/api/threads?${qs({ ...listParams(), limit, cursor: more ? S.cursor : null })}`).then((d) => {
+      // Arama /api/search ile yapılır: uygulanan süzgeçler ve metin parçaları (çip + vurgu) gelir; sıralama en yeni ya da en alakalı.
+      const searching = !!r.q;
+      jobs.push(get(`/api/${searching ? 'search' : 'threads'}?${qs({ ...listParams(), sort: searching ? r.sort : null, limit, cursor: more ? S.cursor : null })}`).then((d) => {
         if (my !== seq) return;
         S.threads = more ? S.threads.concat(d.threads) : d.threads; S.cursor = d.next_cursor;
+        S.search = searching ? { filters: d.filters || [], terms: d.terms || [] } : null;
       }));
       if (r.box === 'drafts') jobs.push(get('/api/drafts').then((d) => { S.drafts = d.drafts; }));
       if (r.box === 'screener') jobs.push(get('/api/screener').then((d) => { S.screener = d; }));
@@ -126,7 +130,7 @@ export async function loadList({ silent, more } = {}) {
   } catch (e) { if (my === seq) S.listError = e; }
   if (my !== seq) return;
   S.loading = false; S.listLoaded = true;
-  renderRows();
+  renderRows(); renderSearchInfo();
   nearEnd();
 }
 // Liste sonuna yaklaşıldıysa (ya da ilk sayfa ekranı doldurmadıysa) sonraki sayfayı getir.
@@ -152,7 +156,7 @@ function connectEvents() {
     const a = account(d.account_id), was = a?.status?.state;
     if (a && d.status) a.status = d.status;
     if (was === a?.status?.state) return;   // durum değişmediyse (olağan eşitleme turu) hiçbir şeyi yeniden çizme: odak kaybolmasın
-    renderSidebar(); renderNotice();
+    renderSidebar(); renderNotice(); cmd.accStatusRefresh?.();
     if (S.listLoaded && !S.threads.length && !cmd.tools[S.route.box]) renderRows();   // ilk eşitleme bittiyse/başladıysa boş durum değişir
   });
   on('new_mail', (d) => cmd.notifyMail(d));
@@ -192,6 +196,7 @@ function renderShell() {
       // Büyük başlık ve arama içerikle birlikte kayar; üstte yalnız ince çubuk ve sekmeler yapışık kalır.
       h('div', { class: 'lscroll', id: 'lscroll' },
         h('header', { class: 'list-head', id: 'list-head' }),
+        h('div', { class: 'sinfo', id: 'sinfo', hidden: true }),
         h('div', { id: 'notice' }),
         h('div', { class: 'tabs', id: 'tabs', role: 'tablist', 'aria-label': t('tabs') }),
         h('div', { class: 'rows', id: 'list', tabindex: '-1' }))),
@@ -266,13 +271,14 @@ function renderNotice() {
   const bad = S.accounts.map((a) => ({ a, st: accStatus(a) })).filter((x) => x.st.level === 'err' || x.st.level === 'warn');
   clear(el, bad.map(({ a, st }) => h('div', { class: `notice ${st.level}`, role: 'alert' }, icon('alert', 18),
     h('div', { class: 'notice-t' }, h('b', {}, `${a.email}: ${st.text}`), h('span', {}, st.short || st.detail)),
+    h('button', { type: 'button', class: 'btn sm', onclick: () => cmd.retrySync(a) }, t('acc.retry')),
     h('button', { type: 'button', class: 'btn sm', onclick: () => cmd.openSettings('accounts') }, t('notice.what')))),
     cmd.notifyAsk?.());
 }
 cmd.renderNotice = renderNotice;
 
 // ---- liste başlığı: başlık, arama, sekmeler ----
-const HINTS = ['from:', 'to:', 'subject:', 'has:attachment', 'is:unread', 'is:starred', 'category:invoice', 'after:2026-12-01'];
+const HINTS = ['from:', 'to:', 'subject:', 'in:', 'has:attachment', 'is:unread', 'is:starred', 'category:invoice', 'after:dün', 'after:hafta', 'before:bugün'];
 function renderListHead() {
   const el = $('#list-head'); if (!el) return;
   const r = S.route;
@@ -312,7 +318,7 @@ function renderTabs() {
   if (el.hidden) return;
   const cur = r.tab || 'important';
   const tabs = tt ? tt().map(([k, label]) => h('a', { class: `tab ${(r.tab || '') === k ? 'on' : ''}`, role: 'tab', 'aria-selected': String((r.tab || '') === k), href: href({ ...r, tab: k || null, t: null }) }, label))
-    : CATS.map((c) => h('a', { class: `tab ${cur === c ? 'on' : ''}`, role: 'tab', 'aria-selected': String(cur === c), href: href({ ...r, tab: c, t: null }) },
+    : tabCats().map((c) => h('a', { class: `tab ${cur === c ? 'on' : ''}`, role: 'tab', 'aria-selected': String(cur === c), href: href({ ...r, tab: c, t: null }) },
       t(`cat.${c}`), S.counts.inbox?.[c] ? h('span', { class: 'tab-c' }, S.counts.inbox[c]) : null));
   // Gösterge öğesi yerinde kalır, yalnız sekmeler yenilenir: seçili sekmenin hapı eski yerinden yenisine kayar.
   for (const x of $$('.tab', el)) x.remove();
@@ -325,6 +331,7 @@ function placeTabInd(el = $('#tabs'), still) {
   let ind = $('.tab-ind', el);
   if (!ind) { ind = h('i', { class: 'tab-ind still', 'aria-hidden': 'true' }); el.prepend(ind); still = true; new ResizeObserver(() => placeTabInd(el, true)).observe(el); }
   const on = $('.tab.on', el);
+  if (still && on) if (on.offsetLeft + on.offsetWidth > el.scrollLeft + el.clientWidth || on.offsetLeft < el.scrollLeft) el.scrollLeft = on.offsetLeft + on.offsetWidth - el.clientWidth + 16;   // dar ekranda seçili sekme (ör. Okul) görünür kalsın
   el.classList.toggle('has-ind', !!on);
   ind.hidden = !on;
   if (!on) return;
@@ -346,6 +353,38 @@ function people(th) {
   const names = list.map((p) => (list.length > 1 ? nameOf(p).split(' ')[0] : nameOf(p)));
   return { first: list[0], text: names.slice(0, 3).join(', ') + (names.length > 3 ? ` +${names.length - 3}` : '') };
 }
+// Arama vurgusu: metin parçaları sözcük başında aranır (API.md §6 önek eşleşmesi); ı=i, büyük/küçük harf ve aksan farkı yok sayılır. Yalnız <mark> düğümleri üretilir.
+const fold = (s) => String(s).split('').map((c) => c.toLocaleLowerCase('tr').normalize('NFD')[0].replace('ı', 'i')).join('');
+function hl(text) {
+  const terms = (S.search?.terms || []).map((x) => fold(x).trim()).filter(Boolean);
+  if (!terms.length || !text) return text;
+  const src = String(text), f = fold(src), out = []; let last = 0, i = 0;
+  while (i < f.length) {
+    const hit = !/[\p{L}\p{N}]/u.test(f[i - 1] || ' ') && terms.filter((x) => f.startsWith(x, i)).sort((a, b) => b.length - a.length)[0];
+    if (hit) { out.push(src.slice(last, i), h('mark', {}, src.slice(i, i + hit.length))); i += hit.length; last = i; } else i++;
+  }
+  return out.length ? [...out, src.slice(last)] : src;
+}
+// Liste üstü: uygulanan süzgeçler (kaldırılabilir çipler) ve sıralama.
+function dropFilter(q, f) {
+  const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`(^|\\s)${esc(f.key)}:(?:"${esc(f.value)}"|${esc(f.value)})(?=\\s|$)`, 'i');
+  return q.replace(re, ' ').replace(/\s+/g, ' ').trim();
+}
+function renderSearchInfo() {
+  const el = $('#sinfo'); if (!el) return;
+  const r = S.route, s = S.search;
+  el.hidden = !(r.q && s && !cmd.tools[r.box]);
+  if (el.hidden) { clear(el); return; }
+  const V = { okunmamış: 'unread', okunmuş: 'read', yıldızlı: 'starred', ek: 'attachment' };
+  const label = (f) => (['is', 'has'].includes(f.key) ? t(`sf.v.${V[f.value] || f.value}`, null, f.value) : t(`sf.k.${f.key}`, { v: f.value }, f.key) + (['after', 'before'].includes(f.key) ? '' : `: ${f.value}`));
+  clear(el,
+    s.filters.length ? h('div', { class: 'sf', role: 'group', 'aria-label': t('sf.title') }, s.filters.map((f) => h('button', { type: 'button', class: 'chip btnlike opt-x', title: t('sf.remove', { f: label(f) }), 'aria-label': t('sf.remove', { f: label(f) }),
+      onclick: () => go({ q: dropFilter(r.q, f), t: null }, true) }, label(f), icon('close', 13)))) : null,
+    s.terms.length ? h('fieldset', { class: 'seg sm sortseg' }, h('legend', { class: 'sr' }, t('sort.label')),
+      [['date', t('sort.date')], ['relevance', t('sort.relevance')]].map(([v, l]) => h('label', {}, h('input', { type: 'radio', name: 'sort', value: v, checked: (r.sort || 'date') === v, onchange: () => go({ sort: v === 'date' ? null : v, t: null }, true) }), h('span', {}, l)))) : null);
+}
+cmd.renderSearchInfo = renderSearchInfo;
 function threadRow(th) {
   const r = S.route, p = people(th);
   const accIdx = S.accounts.findIndex((a) => a.id === th.account_id);
@@ -362,13 +401,13 @@ function threadRow(th) {
     h('i', { class: 'unread-dot' }), avatar(p.first),
     h('div', { class: 'row-body' },
       h('div', { class: 'row-top' },
-        h('span', { class: 'row-who' }, p.text), th.count > 1 ? h('span', { class: 'row-n' }, th.count) : null,
+        h('span', { class: 'row-who' }, hl(p.text)), th.count > 1 ? h('span', { class: 'row-n' }, th.count) : null,
         h('span', { class: 'row-meta' },
           S.accounts.length > 1 && !r.account ? h('i', { class: `acc-dot a${accIdx % 4}`, title: account(th.account_id)?.email }) : null,
           th.has_attachments ? icon('attach', 14) : null, th.flagged ? h('span', { class: 'starred' }, icon('star', 14)) : null,
           h('time', { class: 'row-date' }, fmtShort(th.date)))),
-      h('div', { class: 'row-sub' }, th.subject || t('nosubject')),
-      h('div', { class: 'row-snip' }, chips, h('span', { class: 'row-snip-t' }, th.snippet))));
+      h('div', { class: 'row-sub' }, th.subject ? hl(th.subject) : t('nosubject')),
+      h('div', { class: 'row-snip' }, chips, h('span', { class: 'row-snip-t' }, hl(th.snippet)))));
   const quick = h('div', { class: 'row-quick' },
     r.box === 'inbox' ? iconBtn('archive', t('act.archive'), () => cmd.act('archive', [th.id]), 'sm') : null,
     r.box !== 'trash' ? iconBtn('trash', t('act.trash'), () => cmd.act('trash', [th.id]), 'sm') : null,
@@ -493,7 +532,7 @@ function renderRows() {
     // Değişmeyen satırın düğümü yeniden kullanılır: canlı yenileme sırasında tıklama ve odak kaybolmasın.
     const next = new Map(), ctx = `${listKey(r)}|${S.accounts.length}|${lang()}|${!!S.sel.size}`;
     parts.push(S.threads.map((th) => {
-      const sig = `${JSON.stringify(th)}|${ctx}|${r.t === th.id}|${S.sel.has(th.id)}`, old = rowCache.get(th.id);
+      const sig = `${JSON.stringify(th)}|${ctx}|${S.search?.terms.join(' ')}|${r.t === th.id}|${S.sel.has(th.id)}`, old = rowCache.get(th.id);
       const hit = old && old.sig === sig ? old : { sig, el: threadRow(th) };
       next.set(th.id, hit); return hit.el;
     }));
@@ -567,6 +606,7 @@ async function start() {
     try { const [s, tp] = await Promise.all([get('/api/searches'), get('/api/templates')]); S.searches = s.searches; S.templates = tp.templates; } catch { /* eski sunucu: görünümler boş kalır */ }
     const [f, a] = await Promise.all([get('/api/folders'), get('/api/accounts')]);
     S.folders = f.folders; S.counts = f.counts; S.accounts = a.accounts;
+    S.schoolSeen = (await get('/api/threads?box=inbox&tab=school&limit=1').catch(() => ({ threads: [] }))).threads.length > 0;
   } catch (e) { if (e.code === 'offline') return showOffline(); if (e.status === 401) return; throw e; }
   applyPrefs();
   shown = snapshot();

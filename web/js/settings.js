@@ -3,7 +3,7 @@ import { h, add, clear, $ } from './dom.js';
 import { icon } from './icons.js';
 import { get, post, patch, del } from './api.js';
 import { t, lang, errText } from './i18n.js';
-import { S, cmd, accStatus, fmtWhen } from './store.js';
+import { S, cmd, accStatus, fmtWhen, fmtSize } from './store.js';
 import { toast, toastErr, dialog, confirm, field, toggle } from './ui.js';
 import { oauthStatus, unavailable, runFlow } from './oauth.js';
 
@@ -18,8 +18,8 @@ async function save(p) {
 const seg = (label, value, opts, on) => h('fieldset', { class: 'seg' }, h('legend', {}, label),
   opts.map(([v, l]) => h('label', {}, h('input', { type: 'radio', name: label, value: v, checked: v === value, onchange: () => on(v) }), h('span', {}, l))));
 
-const TABS = ['general', 'look', 'accounts', 'oauth', 'inbox', 'templates', 'ai', 'about'];
-const TAB_ICON = { look: 'sun', general: 'settings', accounts: 'user', oauth: 'shield', inbox: 'inbox', templates: 'draft', ai: 'summary', about: 'info' };
+const TABS = ['general', 'look', 'accounts', 'oauth', 'inbox', 'templates', 'ai', 'storage', 'about'];
+const TAB_ICON = { look: 'sun', general: 'settings', accounts: 'user', oauth: 'shield', inbox: 'inbox', templates: 'draft', ai: 'summary', storage: 'folder', about: 'info' };
 // Süren giriş akışı varken pencere kapatılırsa akış tamamlanmaz: önce sorulur, sonra iptal ucu çağrılır.
 const flowGuard = (cur) => async () => { const f = cur(); if (!f?.active()) return true; if (!await confirm({ title: t('oauth.leave.t'), text: t('oauth.leave.q'), ok: t('oauth.leave.ok'), danger: true })) return false; await f.cancel(); return true; };
 // "Yeniden giriş yap": hesap silinmez; aynı başlatma ucu {account_id} ile çağrılır (API.md OAuth §4).
@@ -39,6 +39,21 @@ function notifyBlock(refresh) {
         : st === 'default' ? h('p', { class: 'note' }, icon('bell', 16), h('span', { class: 'note-t' }, t('notify.default')), h('button', { type: 'button', class: 'btn sm', onclick: async () => { await cmd.notifyRequest(); refresh(); } }, t('notify.ask.yes')))
           : h('p', { class: 'note warn' }, icon('info', 16), t(st === 'denied' ? 'notify.denied' : 'notify.unsupported')));
 }
+// Hesap durumu: düzey, ne oldu/ne yapmalı, son eşitleme ve "Yeniden dene" (sunucu zaten kendiliğinden dener; bu hemen dener).
+cmd.retrySync = async (a) => {
+  try { await post(`/api/accounts/${a.id}/sync`); toast({ text: t('acc.retrying'), duration: 2500 }); } catch (e) { toastErr(errText(e)); }
+};
+function statusBlock(a) {
+  const st = accStatus(a), help = st.state === 'auth_error' ? provHelp?.find((p) => p.id === a.provider) : null, steps = help?.help?.[lang()] || help?.help?.tr || [];
+  return h('div', { class: `acc-st ${st.level}`, role: 'status', dataset: { acc: a.id } }, st.level === 'sync' || st.level === 'ok' ? h('i', { class: `dot ${st.level}` }) : icon('alert', 18),
+    h('div', {}, h('b', {}, st.text), st.fix || st.detail ? h('span', {}, st.fix || st.detail) : null,
+      h('span', { class: 'field-h' }, st.last ? t('acc.last', { when: fmtWhen(st.last) }) : t('sync.never')),
+      steps.length ? h('ol', {}, steps.map((x) => h('li', {}, x))) : null,
+      help?.help_url ? h('a', { href: help.help_url, target: '_blank', rel: 'noopener noreferrer' }, t('wiz.help.link')) : null),
+    st.level === 'warn' || st.level === 'err' ? h('button', { type: 'button', class: 'btn sm', onclick: () => cmd.retrySync(a) }, t('acc.retry')) : null);
+}
+// Eşitleme durumu değişince açık ayar penceresindeki durum kutuları yerinde yenilenir (yazılan ad/imza bozulmaz).
+cmd.accStatusRefresh = () => { for (const el of document.querySelectorAll('.acc-st[data-acc]')) { const a = S.accounts.find((x) => x.id === Number(el.dataset.acc)); if (a) el.replaceWith(statusBlock(a)); } };
 let dlg = null;
 let redraw = null;   // açık ayar bölmesini sunucudaki değerlerle yeniden çizer
 cmd.openSettings = (tab = 'general') => {
@@ -80,6 +95,31 @@ function pwBox(a, st, refresh) {
       h('div', { class: 'inline' }, h('button', { type: 'button', class: 'btn primary sm', onclick: go }, t('acc.pw.go')))));
 }
 
+// Okul alan adları (API.md §12 school_domains). Sunucu alan adını doğrular; hata iletisi gösterilir.
+const addDomain = async (d, refresh) => {
+  const v = d.trim().replace(/^@/, '').toLowerCase(); if (!v) return false;
+  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(v)) { toastErr(t('sch.bad')); return false; }
+  const cur = S.settings.school_domains || [];
+  if (!cur.includes(v) && !await save({ school_domains: [...cur, v] })) return false;
+  cmd.loadMeta(); cmd.softReload(); refresh?.(); return true;
+};
+// Hesap Microsoft 365 ya da .edu/.k12 alanındaysa: "Bu okul hesabı mı?" Evet dersen alan adı ayara eklenir.
+function schoolOffer(a, refresh) {
+  const d = a.school_suggestion;
+  if (!d || (S.settings.school_domains || []).includes(d)) return null;
+  const box = h('div', { class: 'note school-q', role: 'group' }, icon('info', 16), h('span', { class: 'note-t' }, h('b', {}, t('sch.q', { d })), ' ', t('sch.q.d')),
+    h('button', { type: 'button', class: 'btn sm primary', onclick: async () => { if (await addDomain(d, refresh)) { box.remove(); toast({ text: t('saved'), duration: 2500 }); } } }, t('sch.yes')),
+    h('button', { type: 'button', class: 'btn sm', onclick: () => box.remove() }, t('sch.no')));
+  return box;
+}
+function schoolBlock(refresh) {
+  const list = S.settings.school_domains || [], inp = h('input', { type: 'text', class: 'inp', autocomplete: 'off', spellcheck: false, placeholder: 'okul.example.com', 'aria-label': t('sch.field') });
+  return h('section', { class: 'stack tight' }, h('h3', {}, t('sch.title')), h('p', { class: 'field-h' }, t('sch.h')),
+    list.length ? h('ul', { class: 'plain' }, list.map((d) => h('li', {}, h('span', {}, d),
+      h('button', { type: 'button', class: 'btn sm', 'aria-label': `${t('sch.remove')}: ${d}`, onclick: async () => { if (await save({ school_domains: list.filter((x) => x !== d) })) { cmd.softReload(); refresh(); } } }, t('sch.remove'))))) : h('p', { class: 'field-h' }, t('sch.none')),
+    h('form', { class: 'inline', onsubmit: async (e) => { e.preventDefault(); await addDomain(inp.value, refresh); } }, inp, h('button', { type: 'submit', class: 'btn' }, icon('plus', 18), t('sch.add'))));
+}
+
 const PANES = {
   general: (_, reopen) => {
     const s = S.settings;
@@ -88,6 +128,7 @@ const PANES = {
       field(t('set.undo'), h('select', { class: 'inp narrow', onchange: (e) => save({ undo_send_seconds: Number(e.target.value) }) },
         [0, 5, 10, 20, 30, 60].map((n) => h('option', { value: n, selected: n === s.undo_send_seconds }, n ? t('set.seconds', { n }) : t('set.off')))), t('set.undo.h')),
       notifyBlock(reopen),
+      toggle(t('set.images_auto'), !!s.images_auto, (v) => save({ images_auto: v }), t('set.images_auto.h')),
       field(t('set.lazy'), h('select', { class: 'inp narrow', onchange: (e) => save({ attachment_lazy_bytes: Number(e.target.value) }) },
         [...new Set([0, 1048576, 5242880, 26214400, s.attachment_lazy_bytes])].sort((a, b) => a - b).map((n) => h('option', { value: n, selected: n === s.attachment_lazy_bytes }, n ? t('set.lazy.over', { n: Math.round(n / 104857.6) / 10 }) : t('set.lazy.all')))), t('set.lazy.h')),
       field(t('set.synclimit'), h('input', { type: 'number', class: 'inp narrow', min: 10, max: 5000, value: s.sync_limit, onchange: (e) => save({ sync_limit: Math.min(5000, Math.max(10, Number(e.target.value) || 500)) }) }), t('set.synclimit.h')));
@@ -110,14 +151,10 @@ const PANES = {
     S.accounts.map((a) => {
       const name = h('input', { type: 'text', class: 'inp', value: a.name || '' });
       const sig = h('textarea', { class: 'inp', rows: 3 }); sig.value = a.signature || '';
-      const st = accStatus(a), help = st.state === 'auth_error' ? provHelp?.find((p) => p.id === a.provider) : null, steps = help?.help?.[lang()] || help?.help?.tr || [];
+      const st = accStatus(a);
       return h('section', { class: 'acc' },
         h('header', {}, cmd.avatar(a), h('div', {}, h('b', {}, a.email), h('span', { class: 'field-h' }, `${a.imap?.host || ''} · ${a.provider}`))),
-        h('div', { class: `acc-st ${st.level}`, role: 'status' }, st.level === 'sync' || st.level === 'ok' ? h('i', { class: `dot ${st.level}` }) : icon('alert', 18),
-          h('div', {}, h('b', {}, st.text), st.fix || st.detail ? h('span', {}, st.fix || st.detail) : null,
-            st.last ? h('span', { class: 'field-h' }, t('acc.last', { when: fmtWhen(st.last) })) : null,
-            steps.length ? h('ol', {}, steps.map((x) => h('li', {}, x))) : null,
-            help?.help_url ? h('a', { href: help.help_url, target: '_blank', rel: 'noopener noreferrer' }, t('wiz.help.link')) : null)),
+        statusBlock(a), schoolOffer(a, refresh),
         a.auth === 'oauth'
           ? (st.state === 'auth_error' ? h('div', { class: 'inline' }, h('button', { type: 'button', class: 'btn primary', onclick: () => reauth(a, provHelp?.find((p) => p.id === a.provider)?.oauth || (a.provider === 'gmail' ? 'google' : 'microsoft'), refresh) }, icon('shield', 18), t('oauth.reauth'))) : h('p', { class: 'field-h' }, t('oauth.acc.note')))
           : pwBox(a, st, refresh),
@@ -164,6 +201,7 @@ const PANES = {
   inbox: async (refresh) => {
     const [sc, ru, rem] = await Promise.all([get('/api/screener'), get('/api/rules'), get('/api/reminders').catch(() => ({ reminders: [] }))]);
     return h('div', { class: 'stack' },
+      schoolBlock(refresh),
       toggle(t('set.screener'), S.settings.screener, (v) => save({ screener: v, screener_asked: true }), t('set.screener.h')),
       sc.blocked.length ? h('section', {}, h('h3', {}, t('set.blocked')), h('ul', { class: 'plain' }, sc.blocked.map((e) => h('li', {}, h('span', {}, e),
         h('button', { type: 'button', class: 'btn sm', onclick: async () => { try { await post('/api/screener', { email: e, decision: 'accept' }); refresh(); } catch (x) { toastErr(errText(x)); } } }, t('set.unblock')))))) : null,
@@ -177,6 +215,9 @@ const PANES = {
   },
   ai: (refresh) => {
     const s = S.settings;
+    // Ana anahtar: kapalıyken sağlayıcı ayarı bile gösterilmez, hiçbir AI isteği yapılmaz (API.md §12 ai_enabled).
+    const master = toggle(t('ai.master'), s.ai_enabled !== false, async (v) => { if (await save({ ai_enabled: v })) refresh(); }, t('ai.master.h'));
+    if (s.ai_enabled === false) return h('div', { class: 'stack' }, master, h('p', { class: 'note' }, icon('info', 16), t('ai.master.off')));
     const prov = h('select', { class: 'inp' }, [['', t('ai.off')], ['anthropic', 'Anthropic (Claude)'], ['openai', t('ai.p.openai')], ['ollama', t('ai.p.ollama')], ...(s.ai_provider === 'mock' ? [['mock', t('ai.p.mock')]] : [])]
       .map(([v, l]) => h('option', { value: v, selected: (s.ai_provider || '') === v }, l)));
     const model = h('input', { type: 'text', class: 'inp', value: s.ai_model || '', autocomplete: 'off', spellcheck: false });
@@ -194,12 +235,12 @@ const PANES = {
     const body = () => ({ provider: prov.value || null, model: model.value.trim(), base_url: base.value.trim(), ...(key.value ? { api_key: key.value } : {}) });
     const say = (ok, text) => { res.className = `ai-res ${ok ? 'ok' : 'bad'}`; res.textContent = text; };
     const feats = S.ai.configured ? h('section', {}, h('h3', {}, t('ai.features')),
-      ['summary', 'draft', 'ask', 'today', 'rewrite', 'translate', 'rules', 'classify'].map((f) => toggle(t(`ai.f.${f}`), !!s.ai_features[f], (v) => save({ ai_features: { [f]: v } }), t(`ai.f.${f}.h`))),
+      ['summary', ...(s.ai_features.summary ? ['auto_summary'] : []), 'draft', 'ask', 'today', 'rewrite', 'translate', 'rules', 'classify'].map((f) => toggle(t(`ai.f.${f}`), !!s.ai_features[f], (v) => save({ ai_features: { [f]: v } }), t(`ai.f.${f}.h`))),
       h('h3', {}, t('ai.privacy')),
       S.ai.local ? h('p', { class: 'note' }, icon('shield', 16), t('ai.local')) : toggle(t('ai.mask'), s.ai_mask, (v) => save({ ai_mask: v }), t('ai.mask.h')),
       h('button', { type: 'button', class: 'btn sm', onclick: () => cmd.classifyNow() }, t('ai.classify.now'))) : h('p', { class: 'note' }, icon('info', 16), t('ai.off.note'));
     return h('div', { class: 'stack' },
-      h('p', { class: 'field-h' }, t('ai.intro')),
+      master, h('p', { class: 'field-h' }, t('ai.intro')),
       field(t('ai.provider'), prov), fModel, fBase, fKey,
       h('div', { class: 'inline' },
         h('button', { type: 'button', class: 'btn', onclick: async () => {
@@ -212,6 +253,21 @@ const PANES = {
           if (await save(p)) { toast({ text: t('saved'), duration: 2500 }); refresh(); }
         } }, t('save'))),
       res, feats);
+  },
+  storage: async (refresh) => {
+    const d = await get('/api/storage'), s = S.settings, mail = Math.max(0, d.database - d.attachments);
+    const total = mail + d.attachments + d.cache || 1;
+    const parts = [['mail', t('st.mail'), mail], ['att', t('st.att'), d.attachments], ['cache', t('st.cache'), d.cache]];
+    return h('div', { class: 'stack' }, h('p', { class: 'field-h' }, t('st.h')),
+      h('div', { class: 'st-bar', role: 'img', 'aria-label': parts.map(([, l, n]) => `${l}: ${fmtSize(n)}`).join(', ') }, parts.map(([k, , n]) => h('i', { class: `st-${k}`, style: `flex-grow:${Math.max(n, total / 200)}` }))),
+      h('ul', { class: 'st-list' }, parts.map(([k, l, n]) => h('li', {}, h('i', { class: `st-dot st-${k}`, 'aria-hidden': 'true' }, ''), h('span', {}, l, k === 'att' && d.attachments_removable ? h('span', { class: 'field-h' }, t('st.removable', { n: fmtSize(d.attachments_removable) })) : null), h('b', {}, fmtSize(n))))),
+      h('section', { class: 'stack tight' }, h('p', { class: 'field-h' }, t('st.clear.h')),
+        h('div', { class: 'inline' }, h('button', { type: 'button', class: 'btn', onclick: async () => {
+          if (!await confirm({ title: t('st.clear'), text: t('st.clear.q'), ok: t('st.clear'), danger: true })) return;
+          try { const r = await post('/api/storage/clear', { cache: true, attachments_older_than_days: 0 }); toast({ text: t('st.cleared', { n: fmtSize((r.cache_bytes || 0) + (r.attachment_bytes || 0)) }) }); refresh(); cmd.softReload(); } catch (e) { toastErr(errText(e)); }
+        } }, t('st.clear')))),
+      field(t('st.keep'), h('select', { class: 'inp narrow', onchange: (e) => save({ attachment_keep_days: Number(e.target.value) }) },
+        [...new Set([0, 30, 90, 180, 365, s.attachment_keep_days || 0])].sort((a, b) => a - b).map((n) => h('option', { value: n, selected: n === (s.attachment_keep_days || 0) }, n ? t('st.days', { n }) : t('st.always')))), t('st.keep.h')));
   },
   about: () => h('div', { class: 'stack' },
     h('p', {}, h('b', {}, `Kumru ${S.session.version}`), S.session.demo ? ` · ${t('demo')}` : ''),
@@ -322,6 +378,7 @@ cmd.openWizard = async ({ first } = {}) => {
   };
   const done = () => {
     clear(body, steps(2), h('div', { class: 'empty' }, icon('check', 36), h('h2', {}, t('wiz.done.t')), h('p', {}, t('wiz.done.d')),
+      S.accounts.map((a) => schoolOffer(a)),
       h('div', { class: 'sync-note', role: 'status' }, h('i', { class: 'dot sync' }), h('div', {}, h('b', {}, t('sync.first.t')), h('span', {}, t('sync.first.d')))),
       h('button', { type: 'button', class: 'btn primary', onclick: () => { d.close(); cmd.goBox('inbox'); cmd.loadList(); } }, t('wiz.done.go'))));
   };
