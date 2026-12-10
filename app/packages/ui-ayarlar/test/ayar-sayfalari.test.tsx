@@ -4,6 +4,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AiToolsScreen, SettingsScreen, WizardScreen, lightTheme } from '../src';
 import { adsiz } from '../../ui/test/a11yAraci';
 import { t as webT, setLang } from '@kumru/ui/src/i18n';
+import { logError, setErrStore } from '@kumru/ui/src/guard';
+import { copied } from '../../ui/test/mocks/clipboard';
 setLang('tr');
 const t = (k: string, v?: any) => webT(k, v);
 
@@ -28,7 +30,7 @@ function mkApi() {
   };
   return { api: { get: run('GET'), post: run('POST'), patch: run('PATCH'), del: run('DELETE') } as any, calls };
 }
-const SAYFALAR = ['root', 'look', 'notify', 'templates', 'rules', 'blocked', 'ai', 'lang', 'advanced', 'account:1'];
+const SAYFALAR = ['root', 'look', 'notify', 'templates', 'rules', 'blocked', 'ai', 'lang', 'advanced', 'errlog', 'account:1'];
 
 describe.each(SAYFALAR)('Ayarlar sayfası %s', (page) => {
   it('çizilir, adsız öğe yok', async () => {
@@ -78,4 +80,15 @@ it('Bildirimler: kapsam, sessiz saatler (cihaz saat dilimiyle) ve rozet kapsamı
   await waitFor(() => expect(calls.filter((c) => c[0] === 'PATCH').map((c) => c[2])).toEqual([
     { notify_scope: 'approved' }, { quiet_hours: '23:00-07:00', quiet_tz_offset: new Date().getTimezoneOffset() }, { badge_scope: 'inbox' },
   ]));
+});
+
+it('Gelişmiş > Hata günlüğü: kayıtlı hata görünür, Tümünü kopyala yığınla birlikte kopyalar', async () => {
+  setErrStore(undefined);
+  logError('subs', new TypeError("Cannot read properties of null (reading 'one_click')"), '\n    at SubRow');
+  const { api } = mkApi();
+  render(<SettingsScreen api={api} theme={lightTheme} t={t} initialPage="advanced" />);
+  fireEvent.click(await screen.findByRole('button', { name: new RegExp(t('errlog.title')) }));
+  await screen.findByText("TypeError: Cannot read properties of null (reading 'one_click')");
+  fireEvent.click(screen.getByRole('button', { name: t('errlog.copy') }));
+  expect(copied[copied.length - 1]).toMatch(/\[subs\] TypeError.*one_click[\s\S]*at SubRow/);
 });

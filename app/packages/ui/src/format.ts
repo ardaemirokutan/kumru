@@ -4,8 +4,11 @@ import { HUES } from './theme';
 import type { Addr, Thread } from './api';
 
 const fmt = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(lang(), o);
-export function fmtShort(ms: number, now = new Date()): string {
-  const d = new Date(ms);
+// Motordan null / bozuk tarih gelebilir: Intl.format geçersiz tarihte RangeError ("Invalid time value") atar, ekranı düşürür.
+const dateOf = (ms: number | null | undefined) => { const d = new Date(typeof ms === 'number' ? ms : NaN); return isNaN(d.getTime()) ? null : d; };
+export function fmtShort(ms: number | null | undefined, now = new Date()): string {
+  const d = dateOf(ms);
+  if (!d) return '';
   if (d.toDateString() === now.toDateString()) return fmt({ hour: '2-digit', minute: '2-digit' }).format(d);
   if (d.getFullYear() === now.getFullYear()) return fmt({ day: 'numeric', month: 'short' }).format(d);
   return fmt({ day: 'numeric', month: 'short', year: 'numeric' }).format(d);
@@ -18,7 +21,7 @@ export function ago(ms: number, now = Date.now()): string {
   if (m < 24 * 60) return t('ago.h', { n: Math.floor(m / 60) });
   return fmtShort(ms, new Date(now));
 }
-export const fmtFull = (ms: number) => fmt({ weekday: 'short', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(ms));
+export const fmtFull = (ms: number | null | undefined) => { const d = dateOf(ms); return d ? fmt({ weekday: 'short', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(d) : ''; };
 export function fmtSize(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1048576) return `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`;
