@@ -13,14 +13,50 @@ import { qs, type Addr, type KumruClient } from '../api';
 export type Notify = (s: string, action?: { label: string; run: () => void }) => void;
 export const TOOL_BOXES = ['subs', 'files'];
 
-type Unsub = { message_id: number; one_click: boolean; url: string | null; mailto: { to: string } | null };
 export type Sub = { email: string; name: string; count: number; latest_date: number; in_inbox: number; unread: number; unsubscribe: Unsub; newsletter_rule_id: number | null };
 export type FileItem = { id: number; filename: string; size: number; type: string; state?: string; thread_id: number; subject: string; from: Addr; date: number };
 export type Pending = { email: string; name: string; count: number; latest_date: number; latest_subject: string };
 export type OutboxItem = { id: number; send_at: number; status: 'queued' | 'sending' | 'failed'; error: string | null; to: Addr[]; subject: string };
 
-const openHttps = (u?: string | null) => { if (u && /^https:\/\//i.test(u)) Linking.openURL(u).catch(() => {}); };
-const hostOf = (u: string) => { const m = /^https?:\/\/([^/?#]+)/i.exec(u); return m ? m[1] : u; };
+/**
+ * Gönderenden gelen bağlantı (List-Unsubscribe). Yalnız sade https adresi kabul edilir: kullanıcı adı/parola (@), ters eğik
+ * çizgi, boşluk/denetim karakteri, % kodlu ya da Unicode ana bilgisayar reddedilir; yoksa gösterilen ana bilgisayar ile açılan
+ * farklı olabilir (https://banka.example@kotu.example). Ana bilgisayar URL ayrıştırıcısıyla da doğrulanır: gösterilen = açılan.
+ */
+export function safeHttps(u?: string | null): { url: string; host: string } | null {
+  if (!u || /[\\\s\x00-\x1f\x7f]/.test(u)) return null;
+  const m = /^https:\/\/([a-z0-9.-]+)(:\d{1,5})?(?=[/?#]|$)/i.exec(u);
+  if (!m || /^[.-]|\.\.|[.-]$/.test(m[1])) return null;
+  const host = m[1].toLowerCase();
+  try {
+    const p = new URL(u);
+    if (p.protocol !== 'https:' || p.username || p.password || p.hostname.toLowerCase() !== host) return null;
+  } catch { return null; }
+  return { url: u, host };
+}
+export const openHttps = (u?: string | null) => { const s = safeHttps(u); if (s) Linking.openURL(s.url).catch(() => {}); };
+export const hostOf = (u?: string | null) => safeHttps(u)?.host || '';
+
+export type Unsub = { message_id: number; one_click: boolean; url: string | null; mailto: { to: string } | null };
+/** Çıkış sorusu (onaydan önce gösterilir). Yalnız güvensiz bağlantı varsa null: düğme gösterilmez. */
+export function unsubQuestion(u: Unsub, who: string): string | null {
+  if (u.one_click) return t('unsub.oneclick', { who });
+  if (u.mailto) return t('unsub.mailto.any', { who, to: u.mailto.to || '' });
+  return safeHttps(u.url) ? t('unsub.link', { who, host: hostOf(u.url) }) : null;
+}
+/** Onaydan sonra abonelikten çık (API.md §11): tek tık / posta ile (geri alınabilir) / yalnız bağlantı (tarayıcıda açılır). */
+export async function unsubscribe(client: KumruClient, u: Unsub, who: string, notify: Notify) {
+  if (!u.one_click && !u.mailto) { openHttps(u.url); return; }
+  try {
+    const r = await client.request<{ ok: boolean; method: string; outbox_id?: number }>('POST', '/api/unsubscribe', { message_id: u.message_id, method: u.one_click ? 'one_click' : 'mailto' });
+    if (r.method === 'mailto' && r.outbox_id) {
+      const id = r.outbox_id;
+      notify(t('send.sending'), { label: t('undo'), run: () => { client.cancelSend(id).then(() => notify(t('outbox.cancelled'))).catch((e) => notify(errText(e))); } });
+    } else if (r.ok) notify(t('unsub.done', { who }));
+    else if (safeHttps(u.url)) notify(t('unsub.refused', { host: hostOf(u.url) }), { label: t('unsub.open'), run: () => openHttps(u.url) });
+    else notify(t('err.unsubscribe_failed'));
+  } catch (e) { notify(errText(e as Error)); }
+}
 
 /** Küçük satır düğmesi: 36 pt görünür, hitSlop ile 44 pt dokunma alanı. */
 export function Pill({ label, onPress, primary, a11y, disabled }: { label: string; onPress: () => void; primary?: boolean; a11y?: string; disabled?: boolean }) {
@@ -88,20 +124,7 @@ export function ToolList({ client, box, phone, notify, onOpen, onChanged, onMenu
   const title = t(`box.${box}`);
   useNavHeader(native ? { title, large: true } : null);
 
-  const leave = async (s: Sub) => {
-    setAsk(null);
-    const u = s.unsubscribe, who = s.name || s.email;
-    if (!u.one_click && !u.mailto) { openHttps(u.url); return; }
-    try {
-      const r = await client.request<{ ok: boolean; method: string; outbox_id?: number }>('POST', '/api/unsubscribe', { message_id: u.message_id, method: u.one_click ? 'one_click' : 'mailto' });
-      if (r.method === 'mailto' && r.outbox_id) {
-        const id = r.outbox_id;
-        notify(t('send.sending'), { label: t('undo'), run: () => { client.cancelSend(id).then(() => notify(t('outbox.cancelled'))).catch((e) => notify(errText(e))); } });
-      } else if (r.ok) notify(t('unsub.done', { who }));
-      else if (u.url) notify(t('unsub.refused', { host: hostOf(u.url) }), { label: t('unsub.open'), run: () => openHttps(u.url) });
-      else notify(t('err.unsubscribe_failed'));
-    } catch (e) { notify(errText(e as Error)); }
-  };
+  const leave = (s: Sub) => { setAsk(null); unsubscribe(client, s.unsubscribe, s.name || s.email, notify); };
   const archiveAll = async (s: Sub) => {
     try {
       const r = await client.request<{ affected: number; undo_token: string | null }>('POST', '/api/subscriptions/archive', { email: s.email });
@@ -155,7 +178,7 @@ function SubRow({ s, asking, onAsk, onCancel, onLeave, onArchive }: { s: Sub; as
   const { c } = useTheme();
   const who = s.name || s.email, u = s.unsubscribe;
   const meta = [t('subs.count', { n: s.count }), s.in_inbox ? t('subs.in_inbox', { n: s.in_inbox }) : '', s.unread ? t('n.unread', { n: s.unread }) : ''].filter(Boolean).join(' · ');
-  const question = !u.one_click && !u.mailto ? t('unsub.link', { who, host: u.url ? hostOf(u.url) : '' }) : u.one_click ? t('unsub.oneclick', { who }) : t('unsub.mailto.any', { who, to: u.mailto?.to || '' });
+  const question = unsubQuestion(u, who);
   return (
     <View style={{ flexDirection: 'row', gap: space.m, paddingTop: space.m, paddingLeft: space.l + space.xs, paddingRight: space.l }}>
       <Avatar who={s} size={40} />
@@ -176,7 +199,7 @@ function SubRow({ s, asking, onAsk, onCancel, onLeave, onArchive }: { s: Sub; as
           </View>
         ) : (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.s, marginTop: space.s }}>
-            <Pill label={t('subs.leave')} a11y={t('subs.leave.h', { who })} onPress={onAsk} />
+            {question ? <Pill label={t('subs.leave')} a11y={t('subs.leave.h', { who })} onPress={onAsk} /> : null}
             {s.in_inbox ? <Pill label={t('subs.archive')} a11y={t('subs.archive.h', { n: s.in_inbox })} onPress={onArchive} /> : null}
           </View>
         )}
@@ -247,6 +270,8 @@ export function outboxError(err: string | null): string {
 export function OutboxRow({ o, onCancel, onRetry }: { o: OutboxItem; onCancel: () => void; onRetry: () => void }) {
   const { c } = useTheme();
   const failed = o.status === 'failed';
+  // Gönderim sırasında kapanan posta gitmiş olabilir: yeniden denemeden önce kısa onay (iki kez gitmesin).
+  const [asking, setAsking] = useState(false);
   return (
     <View style={{ flexDirection: 'row', gap: space.m, paddingTop: space.m, paddingLeft: space.l + space.xs, paddingRight: space.l }}>
       <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: failed ? c.dangerSoft : c.surface2, alignItems: 'center', justifyContent: 'center' }}>
@@ -261,9 +286,17 @@ export function OutboxRow({ o, onCancel, onRetry }: { o: OutboxItem; onCancel: (
         <Text style={{ fontSize: font.sub, color: failed ? c.danger : c.text3 }}>
           {failed ? outboxError(o.error) : o.status === 'sending' ? t('outbox.sending') : t('outbox.scheduled', { when: fmtFull(o.send_at) })}
         </Text>
-        {o.status !== 'sending' ? (
+        {asking ? (
+          <View accessibilityLiveRegion="polite" style={{ marginTop: space.s, padding: space.m, gap: space.s, borderRadius: 12, backgroundColor: c.surface2 }}>
+            <Text style={{ fontSize: font.sub, color: c.text }}>{t('outbox.retry.q')}</Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.s }}>
+              <Pill primary label={t('outbox.retry.ok')} onPress={() => { setAsking(false); onRetry(); }} />
+              <Pill label={t('cancel')} onPress={() => setAsking(false)} />
+            </View>
+          </View>
+        ) : o.status !== 'sending' ? (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.s, marginTop: space.s }}>
-            {failed ? <Pill primary label={t('outbox.retry')} onPress={onRetry} /> : null}
+            {failed ? <Pill primary label={t('outbox.retry')} onPress={o.error === 'interrupted' ? () => setAsking(true) : onRetry} /> : null}
             <Pill label={t(failed ? 'outbox.todraft' : 'outbox.cancel')} onPress={onCancel} />
           </View>
         ) : null}

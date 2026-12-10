@@ -60,7 +60,7 @@ it('kural sayfası: kural listesi görünür; sayfa API hatasında çökmez', as
 
 it('hesap sihirbazı ve AI araçları ekranları adsız öğe içermez', async () => {
   const { api } = mkApi();
-  const a = render(<WizardScreen api={api} theme={lightTheme} t={t} onDone={() => {}} onClose={() => {}} />);
+  const a = render(<WizardScreen api={api} theme={lightTheme} t={t} onClose={() => {}} />);
   await new Promise((r) => setTimeout(r, 30));
   expect(adsiz(a.container)).toEqual([]);
   a.unmount();

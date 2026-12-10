@@ -1,21 +1,22 @@
 // Konuşma okuma: konu, çipler, güvenlik uyarısı, postalar (eski kapalı, son/okunmamış açık), ekler, doğrulama kodu, eylemler.
 import React, { useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from 'react-native';
-import { t } from '../i18n';
-import { useTheme, hair, card } from '../theme';
+import { t, errText } from '../i18n';
+import { useTheme, hair, card, space, font } from '../theme';
 import { fmtFull, fmtShort, fmtSize, nameOf } from '../format';
 import { Avatar, Chip, Empty, Icon, IconButton } from '../ui';
 import { Pager } from '../motion';
 import { nativeChrome, useNavHeader } from '../nav';
 import { QuickReply, type Option } from './Mobile';
 import { MailBody } from './MailBody';
+import { Pill, unsubQuestion, unsubscribe, type Notify } from './Tools';
 import { ThreadAi, useThreadAi, type AiAct, type AiState } from './Ai';
 import { copyText } from '../clipboard';
 import { ApiError, type Account, type AiSource, type KumruClient, type Message, type Thread as Th } from '../api';
 
 type Props = {
   client: KumruClient; id: number; phone: boolean; accounts: Account[]; backLabel?: string; onBack?: () => void;
-  act: (action: string, ids: number[]) => void; onReply: (mode: 'reply' | 'reply_all' | 'forward', m: Message) => void; notify: (s: string) => void; reloadKey: number;
+  act: (action: string, ids: number[]) => void; onReply: (mode: 'reply' | 'reply_all' | 'forward', m: Message) => void; notify: Notify; reloadKey: number;
   /** Telefon: alttan hızlı yanıt, "Diğer eylemler" alt sayfası, yana kaydırarak önceki/sonraki konuşma. */
   /** AI durumu: konuşmanın AI çubuğu (özet, yanıt öner, çevir, sor) ya da kapalıyken "AI'yı aç". */
   ai?: AiState; onAsk?: () => void;
@@ -55,6 +56,11 @@ export function ThreadView({ client, id, phone, accounts, backLabel, onBack, act
   const canReply = !!last && !mine.has(last.from.email.toLowerCase()) && !last.otp && !th?.otp && th?.category !== 'notification' && th?.category !== 'newsletter'
     && !/(^|[._-])(no-?reply|do-?not-?reply|bildirim|notifications?)([._-]|@)/i.test(last.from.email);
   const aiS = useThreadAi(data?.messages, ai, canReply && mobile?.aiDraft ? () => setSuggest((n) => n + 1) : undefined, onAsk, !!data?.auto_summary);
+  // Yanıt gelmedi hatırlatmasını kapat ("Tamam", API.md §17.6); engeli kaldır (§17.3); abonelikten çık (§11, onaydan sonra).
+  const dismiss = () => client.request('POST', '/api/threads/remind/dismiss', { thread_ids: [id] }).then(() => load(), (e) => notify(errText(e)));
+  const unblock = (m: Message) => client.request('POST', '/api/senders/block', { email: m.from.email, blocked: false })
+    .then(() => { notify(t('block.undone', { who: nameOf(m.from) })); load(); }, (e) => notify(errText(e)));
+  const unsub = (m: Message) => { if (m.list_unsubscribe) unsubscribe(client, { message_id: m.id, ...m.list_unsubscribe }, nameOf(m.from), notify); };
   const showQuote = (s: AiSource) => { setOpen((o) => new Set(o).add(s.message_id)); setQuote({ ...s }); };
   const tools = th ? [
     th.folder_roles.includes('inbox') ? { icon: 'archive', label: t('act.archive'), run: () => act('archive', [id]) } : null,
@@ -97,14 +103,22 @@ export function ThreadView({ client, id, phone, accounts, backLabel, onBack, act
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 12, marginBottom: 6, paddingHorizontal: 2 }}>
             {th!.category ? <Chip text={t(`cat.${th!.category}`)} /> : null}
             {th!.needs_reply ? <Chip text={t('row.needs_reply')} tone="reply" /> : null}
+            {th!.muted ? <Chip text={t('row.muted')} /> : null}
           </View>
+          {th!.reminded ? (
+            <View accessibilityRole="alert" style={{ flexDirection: 'row', alignItems: 'center', gap: space.s, marginVertical: space.s, padding: space.m, borderRadius: 12, backgroundColor: c.warnSoft }}>
+              <Icon name="bell" size={18} color={c.warn} />
+              <Text style={{ flex: 1, fontSize: font.sub, color: c.text }}>{t('remind.due')}</Text>
+              <Pill label={t('ok')} a11y={`${t('ok')}: ${t('remind.due')}`} onPress={dismiss} />
+            </View>
+          ) : null}
           {ai ? <ThreadAi client={client} th={th!} messages={data.messages} ai={ai} state={aiS} onQuote={showQuote} onMenu={mobile?.onAiMenu ? () => mobile.onAiMenu!(aiS.acts) : undefined} /> : null}
           {data.messages.map((m) => (
             <MessageCard key={m.id} m={m} me={mine.has(m.from.email.toLowerCase())} open={open.has(m.id)} phone={phone}
               onLayoutY={(y) => { cardY.current[m.id] = y; }} quote={quote?.message_id === m.id ? quote : null} clearQuote={() => setQuote(null)}
               onQuoteY={(y) => scroll.current?.scrollTo({ y: Math.max(0, (cardY.current[m.id] || 0) + y - 96), animated: true })}
               toggle={() => setOpen((s) => { const n = new Set(s); if (n.has(m.id)) n.delete(m.id); else n.add(m.id); return n; })}
-              onReply={onReply} notify={notify}
+              onReply={onReply} notify={notify} onUnsub={() => unsub(m)} onUnblock={() => unblock(m)}
               showImages={() => load(true)}
               alwaysImages={() => client.allowImages(m.from.email).then(() => { notify(t('img.always.done', { who: nameOf(m.from) })); load(); }).catch(() => notify(t('err.internal')))} />
           ))}
@@ -127,8 +141,8 @@ export function ThreadView({ client, id, phone, accounts, backLabel, onBack, act
   );
 }
 
-function MessageCard({ m, me, open, phone, toggle, onReply, notify, showImages, alwaysImages, quote, clearQuote, onLayoutY, onQuoteY }: {
-  m: Message; me: boolean; open: boolean; phone: boolean; toggle: () => void; onReply: Props['onReply']; notify: (s: string) => void;
+function MessageCard({ m, me, open, phone, toggle, onReply, notify, showImages, alwaysImages, quote, clearQuote, onLayoutY, onQuoteY, onUnsub, onUnblock }: {
+  m: Message; me: boolean; open: boolean; phone: boolean; toggle: () => void; onReply: Props['onReply']; notify: Notify; onUnsub: () => void; onUnblock: () => void;
   showImages: () => void; alwaysImages: () => void;
   quote?: AiSource | null; clearQuote?: () => void; onLayoutY?: (y: number) => void; onQuoteY?: (y: number) => void;
 }) {
@@ -136,6 +150,8 @@ function MessageCard({ m, me, open, phone, toggle, onReply, notify, showImages, 
   const bodyY = useRef(0);
   const files = m.attachments.filter((a) => !a.inline);
   const who = me ? t('me') : nameOf(m.from);
+  const [asking, setAsking] = useState(false);   // "Abonelikten çık" onayı açık
+  const question = !me && m.list_unsubscribe ? unsubQuestion({ message_id: m.id, ...m.list_unsubscribe }, nameOf(m.from)) : null;
   return (
     <View onLayout={(e) => onLayoutY?.(e.nativeEvent.layout.y)} style={{ ...card(c, 18), paddingVertical: 10, paddingHorizontal: phone ? 12 : 14, marginTop: 8, paddingBottom: open ? 16 : 10 }}>
       {m.warning ? (
@@ -159,6 +175,29 @@ function MessageCard({ m, me, open, phone, toggle, onReply, notify, showImages, 
       {open ? (
         <View onLayout={(e) => { bodyY.current = e.nativeEvent.layout.y; }} style={{ gap: 10, marginTop: 10 }}>
           <Text numberOfLines={2} style={{ fontSize: 13.5, color: c.text3 }}>{t('thread.to', { who: [...m.to, ...m.cc].map(nameOf).join(', ') })}</Text>
+          {!me && m.sender_status === 'blocked' ? (
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.s, backgroundColor: c.surface2, borderRadius: 12, padding: space.m }}>
+              <Icon name="block" size={16} color={c.text2} />
+              <Text style={{ flex: 1, minWidth: 160, fontSize: font.sub, color: c.text2 }}>{t('block.note')}</Text>
+              <Pill label={t('block.undo')} onPress={onUnblock} />
+            </View>
+          ) : null}
+          {question ? (asking ? (
+            <View accessibilityLiveRegion="polite" style={{ padding: space.m, gap: space.s, borderRadius: 12, backgroundColor: c.surface2 }}>
+              <Text style={{ fontSize: font.sub, color: c.text }}>{question}</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.s }}>
+                <Pill primary label={t(m.list_unsubscribe!.one_click || m.list_unsubscribe!.mailto ? 'unsub.ok' : 'unsub.open')} onPress={() => { setAsking(false); onUnsub(); }} />
+                <Pill label={t('cancel')} onPress={() => setAsking(false)} />
+              </View>
+            </View>
+          ) : (
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.s }}>
+              <Text style={{ fontSize: font.sub, color: c.text3 }}>{t('unsub.listmail')}</Text>
+              <Pressable accessibilityRole="button" onPress={() => setAsking(true)} hitSlop={space.m} style={{ minHeight: 32, justifyContent: 'center' }}>
+                <Text style={{ fontSize: font.sub, fontWeight: '600', color: c.accent }}>{t('unsub.title')}</Text>
+              </Pressable>
+            </View>
+          )) : null}
           {m.remote_images > 0 && !m.images_shown ? (
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, backgroundColor: c.surface2, borderRadius: 12, padding: 10 }}>
               <Icon name="eyeOff" size={16} color={c.text2} />

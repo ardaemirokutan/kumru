@@ -94,6 +94,11 @@ const D: Record<string, [string, string]> = {
   'tpl.where': ['Ayarlar > Hazır yanıtlar bölümünden ekleyebilirsiniz.', 'You can add some in Settings > Templates.'],
   // Uygulamada bağlantı tarayıcıda açılır (web: yeni sekme).
   'unsub.link': ['{who} yalnız bir bağlantı veriyor. {host} sayfası tarayıcıda açılacak.', '{who} only offers a link. The page at {host} will open in your browser.'],
+  // Kalan eşitlik: giden kutusunda yarıda kalan gönderim, hatırlatma listesi boşken.
+  'outbox.retry.q': ['Bu posta gitmiş olabilir; yeniden denerseniz alıcıya iki kez gidebilir. Yine de gönderilsin mi?', 'This message may already be delivered; retrying could send it twice. Send anyway?'],
+  'outbox.retry.ok': ['Yine de gönder', 'Send anyway'],
+  'set.reminders.h': ['Yanıt gelmezse hatırlatılacak gönderdiğin postalar.', 'Messages you sent that you will be reminded about if no reply comes.'],
+  'set.reminders.none': ['Bekleyen hatırlatma yok. Yazarken "Yanıt gelmezse hatırlat" ile kurulur.', 'No pending reminders. Set one with "Remind me if no reply" while writing.'],
 };
 
 export type Lang = 'tr' | 'en';

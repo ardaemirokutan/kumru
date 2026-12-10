@@ -4,7 +4,7 @@ import { Pressable, ScrollView, Text, View } from 'react-native';
 import { t } from '../i18n';
 import { useTheme, accDot, hair } from '../theme';
 import { Icon } from '../ui';
-import type { Account, Counts, Folder } from '../api';
+import type { Account, Counts, Folder, SavedSearch } from '../api';
 import type { Route } from '../App';
 
 // Sıra web ile aynı; Onay bekleyenler ve Giden kutusu yalnız içi doluyken görünür. Araçlar (Abonelikler, Ekler, AI) ayrı bölümde.
@@ -21,9 +21,11 @@ type Props = {
   ai: { today?: boolean; ask?: boolean }; onAi: (tab: 'today' | 'ask') => void; panelOn: boolean; aiOn: 'today' | 'ask' | null;
   /** iOS telefon: yığının kökü "Kutular" (başlık ve Yeni posta sistemin üst çubuğunda); marka satırı ve yazma düğmesi çizilmez. */
   stack?: boolean;
+  /** Kayıtlı aramalar ("Görünümler", API.md §17.5): dokununca box=all + sorgu. */
+  views?: SavedSearch[];
 };
 
-export function Sidebar({ route, counts, folders, accounts, demo, drawer, go, onCompose, onSettings, onClose, settingsOn, ai, onAi, panelOn, aiOn, stack }: Props) {
+export function Sidebar({ route, counts, folders, accounts, demo, drawer, go, onCompose, onSettings, onClose, settingsOn, ai, onAi, panelOn, aiOn, stack, views = [] }: Props) {
   const { c } = useTheme();
   const custom = folders.filter((f) => !f.role && (!route.accountId || f.account_id === route.accountId));
   const boxes = BOXES.filter(([b]) => (b !== 'screener' || counts.screener) && (b !== 'outbox' || counts.outbox));
@@ -55,6 +57,8 @@ export function Sidebar({ route, counts, folders, accounts, demo, drawer, go, on
       </Pressable></>}
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: 1 }}>
         {boxes.map(([b, ic]) => item(b, t(`box.${b}`), ic, !panelOn && route.box === b && !route.q, () => go({ box: b, q: '', folderId: undefined }), boxCount(b, counts)))}
+        {views.length ? head(t('nav.views')) : null}
+        {views.map((v) => item(`v${v.id}`, v.name, 'bookmark', !panelOn && route.box === 'all' && route.q === v.query, () => go({ box: 'all', q: v.query, folderId: undefined })))}
         {head(t('nav.tools'))}
         {item('subs', t('box.subs'), 'news', !panelOn && route.box === 'subs', () => go({ box: 'subs', q: '', folderId: undefined }))}
         {item('files', t('box.files'), 'attach', !panelOn && route.box === 'files', () => go({ box: 'files', q: '', folderId: undefined }))}

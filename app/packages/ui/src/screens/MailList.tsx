@@ -2,17 +2,17 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { FlatList, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
 import { t, errText } from '../i18n';
-import { useTheme, accDot, hair, rowShape } from '../theme';
+import { useTheme, accDot, hair, rowShape, space, font } from '../theme';
 import { ago, fmtShort, freshOtp, nameOf, people } from '../format';
 import { Avatar, Chip, Empty, Icon, IconButton } from '../ui';
 import { copyText } from '../clipboard';
 import { Blur, Dot, List, SwipeRow, haptic, type SwipeAct } from '../motion';
 import { nativeChrome, useNavHeader } from '../nav';
-import { ApiError, type Account, type Counts, type Draft, type Folder, type KumruClient, type SearchFilter, type Thread } from '../api';
+import { ApiError, type Account, type Counts, type Draft, type Folder, type KumruClient, type SavedSearch, type SearchFilter, type Thread } from '../api';
 import { CATS, type Route } from '../App';
 import { AskBox, TodayCard, type AiState } from './Ai';
 import { BOXES } from './Sidebar';
-import { OutboxRow, ScreenerSenders, type Notify, type OutboxItem, type Pending } from './Tools';
+import { OutboxRow, Pill, ScreenerSenders, type Notify, type OutboxItem, type Pending } from './Tools';
 
 type Props = {
   client: KumruClient; route: Route; go: (r: Partial<Route>) => void; counts: Counts; accounts: Account[]; folders?: Folder[];
@@ -30,6 +30,8 @@ type Props = {
   offline?: string | null;
   /** Sayaçlar değişti (screener kararı, gönderim iptali): kenar çubuğu/rozet yenilensin. */
   onChanged?: () => void;
+  /** Kayıtlı aramalar (Görünümler, API.md §17.5); onViews: kaydedildi/silindi, liste yeniden okunsun. */
+  views?: SavedSearch[]; onViews?: () => void;
 };
 // Boş kutunun simgesi: kenar çubuğundaki simgesi.
 const EMPTY_ICON: Record<string, string> = { ...Object.fromEntries(BOXES), outbox: 'outbox', folder: 'folder' };
@@ -41,7 +43,7 @@ export function title(r: Route, folderName?: string) {
   return t(`box.${r.box}`);
 }
 
-export function MailList({ client, route, go, counts, accounts, folders = [], school, onSync, openId, onOpen, onOpenDraft, onMenu, act, reloadKey, touch, phone, notify, tabs, ai, onThreads, findKey, offline, onChanged }: Props) {
+export function MailList({ client, route, go, counts, accounts, folders = [], school, onSync, openId, onOpen, onOpenDraft, onMenu, act, reloadKey, touch, phone, notify, tabs, ai, onThreads, findKey, offline, onChanged, views = [], onViews }: Props) {
   const { c, dark, look } = useTheme();
   const sh = rowShape(look, phone);
   const [threads, setThreads] = useState<Thread[]>([]);
@@ -128,7 +130,8 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
 
   const native = nativeChrome && !!tabs;   // iOS: başlık, arama, Seç/Yeni posta ve toplu eylemler sistemin üst çubuğunda
   const showFind = !native && (!tabs || tabs.search || findOpen || !!q);
-  const bigTitle = tabs?.search ? t('search') : title(route);
+  const view = route.q ? views.find((v) => v.query === route.q) : undefined;
+  const bigTitle = view ? view.name : tabs?.search ? t('search') : title(route);
   useNavHeader(native ? {
     title: selMode ? t('sel.count', { n: sel.size }) : bigTitle, large: !selMode,
     search: selMode ? undefined : { placeholder: t('search.ph'), onChange: setQ, autoFocus: tabs!.search },
@@ -169,6 +172,18 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
       </View> : null}
       {tabs?.search || route.q ? <SearchFilters q={q} setQ={setQ} ft={ft} setFt={setFt} open={sfOpen} setOpen={setSfOpen} meta={route.q ? meta : null}
         folders={folders} sort={route.q ? route.sort || 'date' : null} setSort={(v) => go({ sort: v === 'relevance' ? 'relevance' : undefined })} phone={phone} /> : null}
+      {route.q ? <SaveView client={client} q={route.q} saved={view} onViews={onViews} notify={notify} /> : null}
+      {tabs?.search && !route.q && views.length ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityLabel={t('nav.views')} contentContainerStyle={{ gap: space.s, paddingHorizontal: space.l, paddingBottom: space.m }}>
+          {views.map((v) => (
+            <Pressable key={v.id} accessibilityRole="button" onPress={() => go({ box: 'all', q: v.query, folderId: undefined })}
+              style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: space.xs, minHeight: 36, paddingHorizontal: space.m, borderRadius: 99, backgroundColor: pressed ? c.fill2 : c.surface2 })}>
+              <Icon name="bookmark" size={15} color={c.accent} />
+              <Text numberOfLines={1} style={{ fontSize: font.sub, fontWeight: '600', color: c.text2, maxWidth: 220 }}>{v.name}</Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+      ) : null}
       {pulled && route.box === 'inbox' && !route.q && accounts.length ? <SyncLine accounts={accounts} retry={() => { onSync?.(); }} /> : null}
       {ai && tabs?.search ? <AskBox client={client} q={route.q} ai={ai.state} onOpenThread={onOpen} /> : null}
       {ai && route.box === 'inbox' && !route.q && route.tab === 'important' ? <TodayCard client={client} ai={ai.state} onOpen={ai.onToday} refresh={pulls} /> : null}
@@ -246,14 +261,6 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
     } catch (e) { notify(e instanceof ApiError && e.code === 'too_late' ? t('err.too_late') : errText(e as Error)); load(false); }
   };
   const retryOut = (o: OutboxItem) => client.request('POST', `/api/outbox/${o.id}/retry`, {}).then(() => { notify(t('outbox.retrying')); load(false); }, (e) => notify(errText(e as Error)));
-  if (drafts) {
-    return (
-      <View style={{ flex: 1, backgroundColor: c.base }}>
-        <FlatList data={drafts} keyExtractor={(d) => `d${d.id}`} ListHeaderComponent={native ? undefined : header} contentInsetAdjustmentBehavior={native ? 'automatic' : undefined} ListFooterComponent={footer ?? undefined}
-          renderItem={({ item: d }) => <DraftRow d={d} onPress={() => onOpenDraft(d)} phone={phone} />} />
-      </View>
-    );
-  }
   // Telefon üst çubuğu: en üstte saydam (büyük başlık görünür), kaydırınca buzlu cam + küçük başlık. Durum yalnız eşik
   // geçilince değişir (karede bir değil). Çok az aşağı çekmek aramayı açar; daha çok çekmek yenilemedir.
   const onScroll = tabs && !native ? (e: { nativeEvent: { contentOffset: { y: number } } }) => {
@@ -284,6 +291,15 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
       </View>
     </View>
   ) : null;
+  if (drafts) {
+    return (
+      <View style={{ flex: 1, backgroundColor: c.base }}>
+        {topBar}
+        <FlatList data={drafts} keyExtractor={(d) => `d${d.id}`} ListHeaderComponent={native ? undefined : header} contentInsetAdjustmentBehavior={native ? 'automatic' : undefined} ListFooterComponent={footer ?? undefined}
+          renderItem={({ item: d }) => <DraftRow d={d} onPress={() => onOpenDraft(d)} phone={phone} />} />
+      </View>
+    );
+  }
   if (outbox) {
     return (
       <View style={{ flex: 1, backgroundColor: c.base }}>
@@ -314,6 +330,43 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
             onSwipe={(k) => swiped(item, k)} />
         )} />
     </View>
+  );
+}
+
+/** Aramanın altı: "Bu aramayı görünüm olarak kaydet" (ad sorulur) ya da kayıtlıysa "Görünümü sil" (geri alınabilir). */
+function SaveView({ client, q, saved, onViews, notify }: { client: KumruClient; q: string; saved?: SavedSearch; onViews?: () => void; notify: Notify }) {
+  const { c } = useTheme();
+  const [name, setName] = useState<string | null>(null);   // null: ad kutusu kapalı
+  useEffect(() => { setName(null); }, [q]);
+  const save = async () => {
+    try { await client.request('POST', '/api/searches', { name: name!.trim(), query: q }); setName(null); notify(t('view.saved')); onViews?.(); }
+    catch (e) { notify(errText(e as Error)); }
+  };
+  const remove = async (v: SavedSearch) => {
+    try {
+      await client.request('DELETE', `/api/searches/${v.id}`); onViews?.();
+      notify(t('view.deleted'), { label: t('undo'), run: () => {
+        client.request('POST', '/api/searches', { name: v.name, query: v.query }).then(() => { notify(t('undo.done')); onViews?.(); }, (e) => notify(errText(e)));
+      } });
+    } catch (e) { notify(errText(e as Error)); }
+  };
+  if (name !== null) {
+    return (
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.s, marginHorizontal: space.l, marginBottom: space.m }}>
+        <TextInput value={name} onChangeText={setName} placeholder={t('view.name')} placeholderTextColor={c.text3} accessibilityLabel={t('view.name')} autoFocus
+          returnKeyType="done" onSubmitEditing={() => { if (name.trim()) save(); }} maxLength={100}
+          style={{ flex: 1, minWidth: 160, minHeight: 36, paddingHorizontal: space.m, borderRadius: 10, backgroundColor: c.surface2, color: c.text, fontSize: font.sub, outlineStyle: 'none' } as never} />
+        <Pill primary label={t('save')} a11y={t('view.save')} disabled={!name.trim()} onPress={save} />
+        <Pill label={t('cancel')} onPress={() => setName(null)} />
+      </View>
+    );
+  }
+  return (
+    <Pressable accessibilityRole="button" onPress={() => (saved ? remove(saved) : setName(q))} hitSlop={space.xs}
+      style={{ flexDirection: 'row', alignItems: 'center', gap: space.xs, alignSelf: 'flex-start', minHeight: 36, marginHorizontal: space.l, marginBottom: space.s }}>
+      <Icon name="bookmark" size={16} color={c.accent} filled={!!saved} />
+      <Text style={{ fontSize: font.sub, fontWeight: '600', color: c.accent }}>{t(saved ? 'view.del' : 'view.save')}</Text>
+    </Pressable>
   );
 }
 
@@ -373,6 +426,7 @@ export function Row({ th, route, terms, mine, accounts, phone, open, picked, sel
   const chips = [
     th.woke ? <Chip key="w" text={t('row.woke')} tone="accent" /> : null,
     th.needs_reply ? <Chip key="r" text={t('row.needs_reply')} tone="reply" /> : null,
+    th.reminded ? <Chip key="rm" text={t('row.reminded')} tone="reply" /> : null,
     route.box !== 'inbox' && th.category && th.category !== 'important' && th.category !== 'other' ? <Chip key="c" text={t(`cat.${th.category}`)} /> : null,
   ].filter(Boolean);
   // Sağa: kısa okundu/okunmadı (mavi), uzun ertele (turuncu, yalnız gelen kutusu). Sola: kısa arşiv (yeşil), uzun sil (kırmızı).
