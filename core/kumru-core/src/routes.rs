@@ -285,7 +285,11 @@ fn sync_route(app: &Arc<App>, db: &Connection, rq: &Req, pat: &str, p: &[String]
         ("GET", "/api/accounts") => json!({ "accounts": accounts::list_accounts(app, db)? }),
 
 
-        ("GET", "/api/folders") => store::list_folders(db)?,
+        ("GET", "/api/folders") => {
+            let mut v = store::list_folders(db)?;
+            v["counts"]["badge"] = json!(store::badge(app, db)?);
+            v
+        }
 
         ("GET", "/api/threads") => store::list_threads(app, db, &qmap())?,
         ("GET", "/api/search") => store::search(app, db, &qmap())?,

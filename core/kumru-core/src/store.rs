@@ -501,6 +501,20 @@ pub fn unread_count(db: &Connection) -> Res<i64> {
     int(db, &format!("SELECT COUNT(DISTINCT m.thread_id) n FROM messages m JOIN folders f ON f.id = m.folder_id WHERE {BOX_INBOX} AND m.seen = 0"), [])
 }
 
+/// Uygulama simgesi ve sekme rozeti (tek kaynak): gelen kutusundaki okunmamış konuşmalar; scope "important" yalnız Önemli,
+/// "inbox" bütün sekmeler, "off" 0. Spam/çöp/arşiv (klasör), ertelenmiş, onay bekleyen/engellenmiş ve sessize alınmış konuşma sayılmaz.
+pub fn badge_count(db: &Connection, scope: &str) -> Res<i64> {
+    if scope == "off" {
+        return Ok(0);
+    }
+    int(db, &format!("SELECT COUNT(DISTINCT m.thread_id) n FROM messages m JOIN folders f ON f.id = m.folder_id JOIN threads t ON t.id = m.thread_id
+    WHERE f.role = 'inbox' AND m.seen = 0 AND m.snoozed_until IS NULL AND m.screen IS NULL AND t.muted = 0{}", if scope == "inbox" { "" } else { " AND m.category = 'important'" }), [])
+}
+/// Ayardaki kapsamla rozet sayısı (`counts.badge`, `badge` olayı).
+pub fn badge(app: &crate::app::App, db: &Connection) -> Res<i64> {
+    badge_count(db, gs(&crate::settings::get(app, db)?, "badge_scope"))
+}
+
 // Alıcı önerisi: yazdığım kişiler (ağırlıklı) ve bana yazan gerçek kişiler; otomatik göndericiler ve onaysızlar hariç.
 // shortcut: her çağrıda tüm postalar taranır; on binlerce postada yavaşlarsa contacts tablosuna sayaç eklenmeli.
 pub fn suggest_contacts(db: &Connection, q: Option<&str>, limit: Option<&str>) -> Res<J> {

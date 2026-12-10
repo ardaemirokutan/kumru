@@ -68,6 +68,7 @@ pub struct App {
     pub loading: Mutex<HashMap<i64, broadcast::Sender<Result<(), HttpError>>>>,
     bus: broadcast::Sender<Arc<(String, String)>>,
     last_unread: Mutex<Option<i64>>,
+    last_badge: Mutex<Option<i64>>,
     classify_gen: AtomicU64,
     classify_running: AtomicBool,
     /// Posta eylemleri (taşıma, bayrak, geri alma) hesap başına tek sırada: bkz. mail::apply_action, App::lock_accounts.
@@ -106,7 +107,7 @@ impl App {
         let google_default = opts.google_default.clone().or_else(|| crate::oauth::load_google_default(dir.as_deref(), |k| std::env::var(k).ok()));
         let app = Arc::new_cyclic(|me| App {
             demo: opts.demo, key, proxy_key: sub("img-proxy"), cookie_key: sub("cookie"), db: Mutex::new(db), settings_cache: Mutex::new(None), models_cache: Mutex::new(None),
-            undo: Mutex::new(Vec::new()), loading: Mutex::new(HashMap::new()), bus: broadcast::channel(256).0, last_unread: Mutex::new(None),
+            undo: Mutex::new(Vec::new()), loading: Mutex::new(HashMap::new()), bus: broadcast::channel(256).0, last_unread: Mutex::new(None), last_badge: Mutex::new(None),
             classify_gen: AtomicU64::new(0), classify_running: AtomicBool::new(false), action_locks: Default::default(), pruned_at: std::sync::atomic::AtomicI64::new(0), demo_seq: AtomicU64::new(0), closed: AtomicBool::new(false), opts, me: me.clone(),
             backends: Mutex::new(HashMap::new()), sending: tokio::sync::Mutex::new(()), oauth: Default::default(), push: Default::default(),
             google_default, avatars: Default::default(),
@@ -146,12 +147,20 @@ impl App {
     /// SSE olayı yayar. Posta durumunu değiştiren olaylardan sonra okunmamış sayısı değiştiyse "unread" olayı da çıkar.
     pub fn emit(&self, db: &Connection, kind: &str, data: J) {
         let _ = self.bus.send(Arc::new((kind.to_string(), data.to_string())));
-        if ["mail", "snooze", "reminder", "accounts"].contains(&kind) {
+        if ["mail", "snooze", "reminder", "accounts", "settings"].contains(&kind) {
             if let Ok(n) = crate::store::unread_count(db) {
                 let mut last = self.last_unread.guard();
                 if *last != Some(n) {
                     *last = Some(n);
                     let _ = self.bus.send(Arc::new(("unread".into(), serde_json::json!({ "count": n }).to_string())));
+                }
+            }
+            // Rozet (badge_scope'a göre) ayrı olayla; kapsam ayarı değişince de yeniden hesaplanır.
+            if let Ok(n) = crate::store::badge(self, db) {
+                let mut last = self.last_badge.guard();
+                if *last != Some(n) {
+                    *last = Some(n);
+                    let _ = self.bus.send(Arc::new(("badge".into(), serde_json::json!({ "count": n }).to_string())));
                 }
             }
         }

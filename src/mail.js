@@ -167,6 +167,32 @@ export async function muteThreads(app, { thread_ids, muted = true }) {
   return { ok: true, undo_token };
 }
 
+/** "HH:MM-HH:MM" sessiz aralığında mı (gece yarısını aşabilir). tzOffset: Date.getTimezoneOffset() kuralı (Türkiye -180). */
+export function inQuietHours(spec, tzOffset, now) {
+  if (!spec) return false;
+  const [s, e] = spec.split('-').map((x) => Number(x.slice(0, 2)) * 60 + Number(x.slice(3)));
+  const t = (((Math.floor(now / 60000) - tzOffset) % 1440) + 1440) % 1440;
+  return s < e ? t >= s && t < e : s > e && (t >= s || t < e);
+}
+
+/** Aynı konuşmadan bu süre içinde art arda gelen postalar tek bildirim (her yeni posta süreyi uzatır). */
+export const GROUP_MS = 10 * 60 * 1000;
+const notified = new WeakMap(); // app -> Map(konuşma -> son posta anı)
+
+/** Bildirim kuralları (notify_scope, quiet_hours, konuşma toplama). Gelen kutusunda, okunmamış, onaylı göndericinin postası için çağrılır. */
+function shouldNotify(app, m, now) {
+  const s = app.settings.get();
+  const scope = s.notify_scope;
+  const ok = scope === 'all' || (scope === 'important' && m.category === 'important') || (scope === 'school' && ['important', 'school'].includes(m.category))
+    || (scope === 'approved' && !!app.db.prepare("SELECT 1 FROM contacts WHERE email = ? AND (sent_to = 1 OR screen = 'accepted')").get(m.from_email));
+  if (!ok || inQuietHours(s.quiet_hours, s.quiet_tz_offset, now)) return false;
+  const seen = notified.get(app) || notified.set(app, new Map()).get(app);
+  const last = seen.get(m.thread_id);
+  if (seen.size > 1000) seen.clear(); // shortcut: bellek sınırı; yeniden başlatmada da unutulur (en kötü ihtimal fazladan bir bildirim)
+  seen.set(m.thread_id, now);
+  return last === undefined || now - last >= GROUP_MS;
+}
+
 /**
  * Gelen kutusuna yeni düşen posta: sessize alınmış konuşma arşivlenir, kullanıcı kurallarının eylemleri (arşivle/okundu/yıldız)
  * uygulanır, kalan "Önemli" okunmamış posta için bildirim olayı yayılır.
@@ -174,7 +200,7 @@ export async function muteThreads(app, { thread_ids, muted = true }) {
  * uygulanmaz, bildirim çıkmaz (eski postalar kendiliğinden arşivlenmesin). Postanın Date başlığına bakılmaz: gönderenin saati
  * yanlış olabilir ve saniye altı duyarlık taşımaz.
  */
-export async function onNewInboxMessage(app, id, { live = false } = {}) {
+export async function onNewInboxMessage(app, id, { live = false, now = Date.now() } = {}) {
   const db = app.db;
   const m = db.prepare('SELECT m.*, t.muted FROM messages m JOIN threads t ON t.id = m.thread_id WHERE m.id = ?').get(id);
   if (!m) return;
@@ -190,7 +216,7 @@ export async function onNewInboxMessage(app, id, { live = false } = {}) {
   if (acts.star && !m.flagged) await applyAction(app, { action: 'star', message_ids: [id] }, quiet);
   if (acts.archive) await applyAction(app, { action: 'archive', message_ids: [id] }, quiet);
   if (acts.mark_read || acts.star || acts.archive) app.emit('mail', { thread_ids: [m.thread_id] });
-  if (!acts.archive && !acts.mark_read && !m.seen && !m.screen && m.category === 'important' && app.settings.get().notify) {
+  if (!acts.archive && !acts.mark_read && !m.seen && !m.screen && app.settings.get().notify && shouldNotify(app, m, now)) {
     app.emit('new_mail', { message_id: id, thread_id: m.thread_id, account_id: m.account_id, from: { name: m.from_name, email: m.from_email }, subject: m.subject, snippet: m.snippet, date: m.date, category: m.category });
   }
 }

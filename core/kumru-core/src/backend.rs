@@ -91,6 +91,9 @@ impl DerefMut for Client<'_> {
     }
 }
 
+/// IDLE kopukken yoklama aralığı (bağlıyken `poll_ms`, varsayılan 5 dk).
+pub const IDLE_DOWN_POLL: Duration = Duration::from_secs(2 * 60);
+
 pub struct Backend {
     pub account_id: i64,
     client: tokio::sync::Mutex<Option<ImapClient>>,
@@ -224,6 +227,9 @@ impl Backend {
 
     async fn run(self: Arc<Self>, app: Arc<App>) {
         let poll = Duration::from_millis(app.opts.poll_ms.unwrap_or(5 * 60 * 1000));
+        // IDLE gözcüsü kopukken (yeniden bağlanma beklemesi 5 dk'ya dek uzar) yeni posta en geç bu aralıkla yoklanır.
+        let down_poll = poll.min(IDLE_DOWN_POLL);
+        let mut idle_up = false;
         let mut backoff = Duration::from_secs(5);
         let mut retry_at: Option<Instant> = None;
         let mut next_poll = Instant::now() + poll;
@@ -275,12 +281,15 @@ impl Backend {
                 Ev::Watch(Some(WatchEvent::Connected)) => {
                     todo = Some(if first { Some(self.inbox_path(&app)) } else { None });
                     first = false;
+                    idle_up = true;
                 }
                 Ev::Watch(Some(WatchEvent::Changed)) => {
                     tokio::time::sleep(Duration::from_millis(300)).await; // art arda bildirimler tek eşitlemede toplansın
                     todo = Some(Some(self.inbox_path(&app)));
                 }
                 Ev::Watch(Some(WatchEvent::Disconnected { error, .. })) => {
+                    idle_up = false;
+                    next_poll = next_poll.min(Instant::now() + down_poll);
                     let oauth = self.account(&app).is_ok_and(|a| gs(&a, "auth") == "oauth");
                     self.fail_status(&app, &Fail { oauth, ..Fail::from(error.clone()) });
                     // OAuth: gözcü eski erişim anahtarıyla bağlanır; kimlik hatasında taze anahtarla baştan kurulur.
@@ -291,9 +300,13 @@ impl Backend {
                         backoff = (backoff * 2).min(Duration::from_secs(5 * 60));
                     }
                 }
-                Ev::Watch(None) => watcher = None,
+                Ev::Watch(None) => {
+                    watcher = None;
+                    idle_up = false;
+                    next_poll = next_poll.min(Instant::now() + down_poll);
+                }
                 Ev::Poll => {
-                    next_poll = Instant::now() + poll;
+                    next_poll = Instant::now() + if idle_up { poll } else { down_poll };
                     // Yeniden deneme beklenirken (ör. kimlik hatasında 15 dk) yoklama sunucuya gitmez; toparlanınca sürer.
                     if retry_at.is_none() {
                         todo = Some(None);
