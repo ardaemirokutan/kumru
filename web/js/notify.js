@@ -1,4 +1,4 @@
-// Okunmamış sayacı (sekme başlığı, uygulama rozeti) ve bildirimler. Bildirimde posta gövdesi gösterilmez: yalnız gönderen + konu.
+// Rozet (sekme başlığı, uygulama simgesi; motorun counts.badge'i, badge_scope'a göre) ve bildirimler. Bildirimde posta gövdesi gösterilmez: yalnız gönderen + konu.
 import { h } from './dom.js';
 import { icon } from './icons.js';
 import { t } from './i18n.js';
@@ -7,7 +7,7 @@ import { toast } from './ui.js';
 
 const pref = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { /* özel kip */ } return null; };
 cmd.showUnread = () => {
-  const n = S.counts.unread || 0;
+  const n = S.counts.badge ?? S.counts.unread ?? 0;   // eski motor badge vermez
   document.title = n ? `(${n}) Kumru` : 'Kumru';
   try { if (n) navigator.setAppBadge?.(n)?.catch?.(() => {}); else navigator.clearAppBadge?.()?.catch?.(() => {}); } catch { /* rozet desteklenmiyor */ }
 };

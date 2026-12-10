@@ -524,3 +524,14 @@ test('yanıt önerileri: Yeniden dene yalnız başarısızı yeniden ister', asy
   expect(aiDraft.mock.calls.filter((c) => c[1] === 'accept')).toHaveLength(1);
   expect(aiDraft.mock.calls.filter((c) => c[1] === 'later')).toHaveLength(1);
 });
+
+test('rozet: simge rozeti motorun counts.badge sayısını kullanır (Önemli sekmesi sayısını değil)', async () => {
+  (globalThis as any).fetch = jest.fn(async (u: string) => ({ ok: true, status: 200, headers: { get: () => null }, json: async () => (
+    u.endsWith('/api/session') ? { authenticated: true, password_login: false, demo: true, version: '0' }
+      : u.endsWith('/api/folders') ? { folders: [], counts: { inbox: { important: 4 }, unread: 9, badge: 2 } }
+      : u.endsWith('/api/accounts') ? { accounts: [{ id: 1, email: 'deniz@example.com' }] }
+      : u.includes('/api/threads?') ? { threads: [], next_cursor: null } : {}) }));
+  const setBadge = jest.fn();
+  render(<KumruApp engine={{ baseUrl: 'http://127.0.0.1:9' }} platform="ios" device={{ prefs: { lock: false, badge: true }, setPref: async () => 'ok' as const, setBadge, locked: false, unlock: () => {} }} />);
+  await waitFor(() => expect(setBadge).toHaveBeenLastCalledWith(2));
+});

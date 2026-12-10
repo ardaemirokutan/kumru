@@ -40,6 +40,8 @@ module.exports = ({ config }) => ({
     icon: { light: './assets/icon.png', dark: './assets/icon-dark.png' },
     infoPlist: {
       CFBundleDevelopmentRegion: 'tr',
+      // Yalnız standart TLS (HTTPS/IMAPS) kullanılıyor: ihracat uyumu muafiyeti; TestFlight'ta "Missing Compliance" beklemesini önler.
+      ITSAppUsesNonExemptEncryption: false,
       // Gömülü motor 127.0.0.1'de düz http dinler; keyfi yüklemeye izin yok.
       NSAppTransportSecurity: { NSAllowsLocalNetworking: true },
       // Ev sunucusuyla eşleştirme yerel ağdaki adrese (QR'daki http://192.168...) istek atar.

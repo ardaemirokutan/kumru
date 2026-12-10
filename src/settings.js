@@ -14,6 +14,11 @@ export const DEFAULTS = {
   attachment_keep_days: 0, // >0: bundan eski postaların yeniden indirilebilir ekleri yerelden silinir (storage.js); 0 = hep sakla
   school_domains: [], // okul postası alan adları (ör. "okul.example.com"): bu alanlardan gelenler "Okul" sekmesine düşer
   notify: true, // yeni "Önemli" posta bildirimi (arayüz ayrıca tarayıcı izni ister)
+  // Bildirim kuralları (tarayıcı/masaüstü new_mail ve telefon push'u ortak): hangi postalar, sessiz saatler (yerel saatle).
+  notify_scope: 'important', // important | approved (screener'da kabul / yazıştığım) | school (Önemli + Okul) | all | off
+  quiet_hours: '', // "" (kapalı) ya da "HH:MM-HH:MM" (gece yarısını aşabilir, ör. "23:00-07:00")
+  quiet_tz_offset: -180, // Date.getTimezoneOffset() kuralı: Türkiye -180 (UTC+3)
+  badge_scope: 'important', // uygulama simgesi ve sekme rozeti: important | inbox | off
   ai_provider: null, // null | anthropic | openai | openrouter | ollama | mock
   ai_model: '',
   ai_base_url: '',
@@ -30,7 +35,9 @@ export const DEFAULTS = {
   ai_features: { summary: true, auto_summary: true, draft: true, classify: false, ask: true, rules: true, today: true, rewrite: true, translate: true },
 };
 const DOMAIN = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i;
-const ENUMS = { language: ['auto', 'tr', 'en'], theme: ['auto', 'light', 'dark'], ai_provider: [null, 'anthropic', 'openai', 'openrouter', 'ollama', 'mock'] };
+const ENUMS = { language: ['auto', 'tr', 'en'], theme: ['auto', 'light', 'dark'], ai_provider: [null, 'anthropic', 'openai', 'openrouter', 'ollama', 'mock'],
+  notify_scope: ['important', 'approved', 'school', 'all', 'off'], badge_scope: ['important', 'inbox', 'off'] };
+const QUIET = /^(?:[01]\d|2[0-3]):[0-5]\d-(?:[01]\d|2[0-3]):[0-5]\d$/;
 
 export function createSettings(db, key) {
   const read = (k) => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value;
@@ -65,6 +72,8 @@ export function createSettings(db, key) {
         if (k === 'sync_limit' && !(Number.isInteger(v) && v >= 10 && v <= 5000)) throw new HttpError(400, 'bad_request', 'sync_limit 10-5000 olmalı');
         if (k === 'attachment_lazy_bytes' && !(Number.isInteger(v) && v >= 0 && v <= 100 * 1024 * 1024)) throw new HttpError(400, 'bad_request', 'attachment_lazy_bytes 0-104857600 olmalı');
         if (k === 'attachment_keep_days' && !(Number.isInteger(v) && v >= 0 && v <= 3650)) throw new HttpError(400, 'bad_request', 'attachment_keep_days 0-3650 olmalı');
+        if (k === 'quiet_hours' && v && !QUIET.test(v)) throw new HttpError(400, 'bad_request', 'quiet_hours "" ya da "SS:DD-SS:DD" olmalı');
+        if (k === 'quiet_tz_offset' && !(Number.isInteger(v) && v >= -840 && v <= 840)) throw new HttpError(400, 'bad_request', 'quiet_tz_offset -840..840 olmalı');
         if (k === 'ai_base_url' && v && !/^https?:\/\/[^\s]+$/.test(v)) throw new HttpError(400, 'bad_request', 'ai_base_url http(s) adresi olmalı');
         if (k.startsWith('oauth_') && !/^[\w.-]{0,200}$/.test(v)) throw new HttpError(400, 'bad_request', `${k} geçersiz (harf, rakam, nokta, tire)`);
         next[k] = k === 'ai_features' ? { ...cur.ai_features, ...v } : k === 'school_domains' ? [...new Set(v.map((d) => d.replace(/^@/, '').toLowerCase()))] : v;

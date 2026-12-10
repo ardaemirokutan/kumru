@@ -998,6 +998,12 @@ try {
     await page.waitForFunction((n) => document.title === `(${n + 1}) Kumru`, before);
     await row.hover(); await row.locator('.row-quick [aria-label="Okundu yap"]').click();
     await page.waitForFunction((n) => document.title === `(${n}) Kumru`, before);
+    // Rozet kapsamı (badge_scope) değişince motor "badge" olayı yayar; başlık yeniden hesaplanmadan güncellenir.
+    const scope = (v) => page.evaluate((b) => fetch('/api/settings', { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ badge_scope: b }) }).then((r) => r.status), v);
+    assert.equal(await scope('off'), 200);
+    await page.waitForFunction(() => document.title === 'Kumru');
+    assert.equal(await scope('important'), 200);
+    await page.waitForFunction((n) => document.title === `(${n}) Kumru`, before);
   });
 
   await step('bildirim: izin kibarca sorulur; yalnız gönderen + konu; ayardan kapatılır', async () => {

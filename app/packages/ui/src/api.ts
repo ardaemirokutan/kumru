@@ -27,7 +27,7 @@ export type Message = {
 /** Kayıtlı arama ("Görünüm", API.md §17.5). */
 export type SavedSearch = { id: number; name: string; query: string };
 export type Folder = { id: number; account_id: number; path: string; name: string; role: string | null; synced: boolean; total: number; unread: number };
-export type Counts = { inbox: Partial<Record<Category, number>>; screener?: number; snoozed?: number; starred?: number; outbox?: number; drafts?: number; unread?: number };
+export type Counts = { inbox: Partial<Record<Category, number>>; screener?: number; snoozed?: number; starred?: number; outbox?: number; drafts?: number; unread?: number; badge?: number };
 export type Account = { id: number; email: string; name?: string; school_suggestion?: string | null; status?: { state?: string; error?: { code: string; message: string } | null; last_sync?: number | null } };
 export type Session = { authenticated: boolean; password_login: boolean; demo: boolean; version: string };
 export type Draft = { id: number; updated_at: number; account_id?: number; to?: (string | Addr)[]; cc?: (string | Addr)[]; bcc?: (string | Addr)[]; subject?: string; text?: string; reply_to_message_id?: number; attachments?: number[]; forward_attachment_ids?: number[]; remind_days?: number };

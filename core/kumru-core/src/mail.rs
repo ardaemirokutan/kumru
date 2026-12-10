@@ -286,6 +286,41 @@ fn act(action: &str, id: i64) -> Obj {
     json!({ "action": action, "message_ids": [id] }).as_object().cloned().unwrap_or_default()
 }
 
+/// "SS:DD-SS:DD" sessiz aralığında mı (gece yarısını aşabilir). tz_offset: JS getTimezoneOffset kuralı (Türkiye -180).
+pub fn in_quiet_hours(spec: &str, tz_offset: i64, now: i64) -> bool {
+    let min = |x: &str| x.get(..2).and_then(|h| h.parse::<i64>().ok()).zip(x.get(3..5).and_then(|m| m.parse::<i64>().ok())).map(|(h, m)| h * 60 + m);
+    let Some((s, e)) = spec.split_once('-').and_then(|(a, b)| min(a).zip(min(b))) else { return false };
+    let t = (now.div_euclid(60_000) - tz_offset).rem_euclid(1440);
+    if s < e { t >= s && t < e } else { s > e && (t >= s || t < e) }
+}
+
+/// Aynı konuşmadan bu süre içinde art arda gelen postalar tek bildirim (her yeni posta süreyi uzatır).
+pub const GROUP_MS: i64 = 10 * 60 * 1000;
+
+/// Bildirim kuralları (notify_scope, quiet_hours, konuşma toplama); tarayıcı (new_mail) ve telefon (push) için ortak.
+/// Gelen kutusunda kalan, okunmamış, onay bekleyen/engelli olmayan posta için çağrılır.
+fn should_notify(app: &App, db: &Connection, m: &Obj) -> Res<bool> {
+    let s = settings::get(app, db)?;
+    let cat = gs(m, "category");
+    let ok = match gs(&s, "notify_scope") {
+        "all" => true,
+        "school" => cat == "important" || cat == "school",
+        "approved" => exists(db, "SELECT 1 FROM contacts WHERE email = ? AND (sent_to = 1 OR screen = 'accepted')", [gs(m, "from_email")])?,
+        "off" => false,
+        _ => cat == "important",
+    };
+    let now = app.now();
+    if !ok || in_quiet_hours(gs(&s, "quiet_hours"), s["quiet_tz_offset"].as_i64().unwrap_or(-180), now) {
+        return Ok(false);
+    }
+    let mut seen = app.push.threads.guard();
+    if seen.len() > 1000 {
+        seen.clear(); // shortcut: bellek sınırı; yeniden başlatmada da unutulur (en kötü ihtimal fazladan bir bildirim)
+    }
+    let last = seen.insert(gi(m, "thread_id"), now);
+    Ok(last.is_none_or(|t| now - t >= GROUP_MS))
+}
+
 /// Gelen kutusuna yeni düşen posta: sessize alınmış konuşma arşivlenir, kullanıcı kurallarının eylemleri (arşivle/okundu/yıldız)
 /// uygulanır, kalan "Önemli" okunmamış posta için bildirim olayı yayılır.
 /// live: posta Kumru çalışırken yeni ulaştı. İlk eşitlemede ve "daha eskileri getir"de inen postalara eylem uygulanmaz, bildirim çıkmaz.
@@ -321,7 +356,7 @@ pub async fn on_new_inbox_message(app: &Arc<App>, id: i64, live: bool) -> Res<()
     if read || star || archive {
         app.emit(&db, "mail", json!({ "thread_ids": [m["thread_id"]] }));
     }
-    if !archive && !read && !gb(&m, "seen") && !gb(&m, "screen") && gs(&m, "category") == "important" {
+    if !archive && !read && !gb(&m, "seen") && !gb(&m, "screen") && should_notify(app, &db, &m)? {
         let ev = json!({ "message_id": id, "thread_id": m["thread_id"], "account_id": m["account_id"], "from": { "name": m["from_name"], "email": m["from_email"] },
             "subject": m["subject"], "snippet": m["snippet"], "date": m["date"], "category": m["category"] });
         crate::push::on_important(app, ev.clone()); // telefon bildirimi "notify" ayarından bağımsız (o, tarayıcı/masaüstü bildirimi)

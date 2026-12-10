@@ -7,6 +7,8 @@ Node ve Rust motorunda aynı; hepsi ekleme, eski arayüz bozulmaz. Davranışı 
 - **Depolama** (§19): `GET /api/storage`, `POST /api/storage/clear`; ayar `attachment_keep_days`.
 - **Okul** (§6, §12): yeni kategori/sekme `school`; ayar `school_domains`; hesap nesnesinde `school_suggestion`; konuşma ayrıntısında `auto_summary`.
 - **Özet dayanakları** (§13): `POST /api/ai/summary` yanıtında `sources: [{point, message_id, quote, offset}]`.
+- **Rozet ve bildirim kuralları** (§3, §5, §12, §18): `counts.badge` + `badge` olayı (simge/sekme rozetinin tek kaynağı, ayar `badge_scope`);
+  ayarlar `notify_scope`, `quiet_hours`, `quiet_tz_offset`. **[DAVRANIŞ]** `new_mail` ve telefon push'u artık bu kurallara uyar (varsayılan eskisiyle aynı: yalnız Önemli); aynı konuşmadan 10 dk içinde art arda gelenler tek bildirim.
 - **AI anahtarları** (§12, §13): `ai_enabled` (AI tamamen kapalı ana anahtarı), `ai_features.auto_summary`; `GET /api/ai/status` içinde `enabled`.
 
 ## OAuth (v0.3) - arayüz için özet
@@ -194,7 +196,8 @@ Tarayıcı açılamayan ortamlar (`--no-open`, uzak sunucu): kullanıcı termina
 | `outbox` | `{"id": 3, "status": "queued" \| "sent" \| "failed" \| "cancelled", "error"?: "...", "rejected"?: ["yok@example.net"]}` | Gönderim kuyruğu değişti | "Gönderildi / Geri al" bildirimi, kuyruk rozetini yenile; `failed` ise nedeni gösterin (§9) |
 | `sync` | `{"account_id": 1, "state": "syncing" \| "idle" \| "error", "status": {"state", "error", "last_sync"}, "error"?: {"code", "message"}}` | Hesap eşitleme durumu | Hesap satırını `status` ile güncelleyin (§4 "Hesap durumu"); `state` v0.1 uyumu için duruyor |
 | `new_mail` (v0.2) | `{"message_id": 81, "thread_id": 64, "account_id": 1, "from": {"name": "Elif Kaya", "email": "elif@example.net"}, "subject": "Yarın?", "snippet": "Yarın buluşalım mı?", "date": 1796671690683, "category": "important"}` | Gelen kutusuna yeni, okunmamış, **Önemli** posta düştü (ilk eşitlemede, sessize alınmış konuşmada, kuralla arşivlenen/okunan postada ve `notify: false` iken yayılmaz) | İzin verilmişse tarayıcı/masaüstü bildirimi: başlık `from.name`, gövde `subject` (+ `snippet`); tıklanınca `thread_id` açılır. Metinler düz metindir |
-| `unread` (v0.2) | `{"count": 12}` | Gelen kutusundaki okunmamış konuşma sayısı değişti | Sekme başlığı `(12) Kumru`, uygulama simgesi rozeti (`navigator.setAppBadge`) |
+| `unread` (v0.2) | `{"count": 12}` | Gelen kutusundaki okunmamış konuşma sayısı değişti | Kenar çubuğu sayısı (rozet için `badge` kullanın) |
+| `badge` (v0.6) | `{"count": 3}` | Rozet sayısı (`counts.badge`) değişti; `badge_scope` değişince de | Sekme başlığı `(3) Kumru`, uygulama simgesi rozeti (`navigator.setAppBadge`) |
 | `reminder` (v0.2) | `{"thread_ids": [64]}` | "Yanıt gelmezse hatırlat" süresi doldu, yanıt gelmedi | Gelen kutusunu yenile (konuşma `reminded: true` ile başta) |
 | `attachment` (v0.2) | `{"id": 9, "state": "downloading", "received": 262144, "size": 5242880}` → `{"id": 9, "state": "ready", "size": 5242880}` ya da `{"id": 9, "state": "failed", "error": "attachment_gone"}` | Tembel ek posta sunucusundan indiriliyor (§7) | İlerleme çubuğu / hata; `ready` olunca ek `state: "ready"` olur |
 | `accounts` | `{}` | Hesap eklendi/silindi/değişti | `/api/accounts` ve `/api/folders` yenile |
@@ -293,7 +296,7 @@ Hesap nesnesinde v0.6 `school_suggestion`: hesap Microsoft 365 ya da `.edu`/`.k1
   }
 }
 ```
-`counts.unread` (v0.2): gelen kutusundaki toplam okunmamış konuşma (sekme başlığı ve simge rozeti; değişince `unread` olayı gelir). Gmail hesabında "Tüm Postalar" (`role: "archive"`) yalnız başka klasörde olmayan postaları sayar; etiket klasörleri `synced: false` gelir ve içerikleri indirilmez. `counts.inbox`: sekme başına **okunmamış konuşma** sayısı (olmayan sekme anahtarı 0 sayılır). `screener`: onay bekleyen gönderici sayısı. `outbox`: kuyruktaki + başarısız gönderimler. `name` sunucudaki addır; rolü olan klasörlerin adını arayüz kendi dilinde göstermelidir.
+`counts.unread` (v0.2): gelen kutusundaki toplam okunmamış konuşma (değişince `unread` olayı gelir). `counts.badge` (v0.6): **simge ve sekme rozetinin tek kaynağı** (değişince `badge` olayı): gelen kutusundaki okunmamış konuşmalar, `badge_scope` `important` ise yalnız Önemli, `inbox` ise hepsi, `off` ise 0; spam, çöp, arşiv, ertelenmiş, onay bekleyen, engellenmiş ve sessize alınmış konuşma hiç sayılmaz. Gmail hesabında "Tüm Postalar" (`role: "archive"`) yalnız başka klasörde olmayan postaları sayar; etiket klasörleri `synced: false` gelir ve içerikleri indirilmez. `counts.inbox`: sekme başına **okunmamış konuşma** sayısı (olmayan sekme anahtarı 0 sayılır). `screener`: onay bekleyen gönderici sayısı. `outbox`: kuyruktaki + başarısız gönderimler. `name` sunucudaki addır; rolü olan klasörlerin adını arayüz kendi dilinde göstermelidir.
 
 ### `POST /api/folders/:id/older` - daha eski postaları indir
 İstek: `{"count": 500}` (isteğe bağlı; varsayılan `sync_limit` ayarı). Yanıt: `{"loaded": 120}` (0 = daha eski posta yok). İlk eşitleme klasör başına son `sync_limit` (500) postayı alır; liste sonuna gelindiğinde "daha eskileri getir" düğmesi bunu çağırır.
@@ -626,6 +629,10 @@ Hatalar: `400 no_unsubscribe`, `no_one_click`, `no_mailto`; `502 blocked_address
 | `attachment_lazy_bytes` (v0.2) | 0-104857600. Bundan büyük ekler istenince indirilir (§7); `0` = bütün ekler hemen indirilir |
 | `images_auto` | Varsayılan `false`. `true` ise uzak görseller her postada, bir kerelik/gönderici izni beklenmeden görsel vekili üzerinden yüklenir (`images_shown: true`); gönderen postayı açtığını görebilir |
 | `notify` (v0.2) | `false` ise sunucu `new_mail` olayı yaymaz (yeni Önemli posta bildirimi kapalı). Tarayıcı bildirim iznini arayüz ayrıca ister |
+| `notify_scope` (v0.6) | Varsayılan `important`. Hangi yeni postalar bildirilir (tarayıcı `new_mail` ve telefon push'u ortak): `important` yalnız Önemli, `approved` yalnız onaylı göndericiler (screener'da kabul edilen ya da kullanıcının yazdığı adres; kategori fark etmez), `school` Önemli + Okul, `all` gelen kutusuna düşen hepsi, `off` hiçbiri. Engellenen, onay bekleyen ve sessize alınmış konuşma hiçbir kapsamda bildirilmez; aynı konuşmadan 10 dk içinde art arda gelenler tek bildirim olur |
+| `quiet_hours` (v0.6) | Varsayılan `""` (kapalı). `"SS:DD-SS:DD"` (gece yarısını aşabilir, ör. `"23:00-07:00"`): bu aralıkta bildirim gitmez (posta gelir, rozet sayar) |
+| `quiet_tz_offset` (v0.6) | Varsayılan `-180` (Türkiye). Sessiz saatlerin saat dilimi, JS `Date.getTimezoneOffset()` değeri (-840..840); arayüz `quiet_hours` ile birlikte cihazınkini yazar |
+| `badge_scope` (v0.6) | Varsayılan `important`. Rozet kapsamı: `important`, `inbox`, `off` (§5 `counts.badge`) |
 | `ai_provider` | `null` (AI kapalı), `anthropic`, `openai` (OpenAI uyumlu uç), `openrouter` (adres sabit `https://openrouter.ai/api/v1`, `ai_base_url` yok sayılır), `ollama`, `mock` (demo) |
 | `ai_model` | Boşsa Anthropic'te `claude-haiku-5-5`; `openai`, `openrouter` ve `ollama` için zorunlu |
 | `ai_base_url` | `openai` için zorunlu (ör. `https://sunucu/v1`); `ollama` için isteğe bağlı (varsayılan `http://127.0.0.1:11434`) |
@@ -873,9 +880,9 @@ curl -s -b cj -H "Origin: $B" -H 'content-type: application/json' -d '{"thread_i
 Node motoru bu uçlara `501 not_implemented` döner. Yeni hata kodları: `401 bad_pair_code`, `400 consent_required`, `400 sealed_required`, `400 bad_sealed`, `403 lan_only`,
 `401 stale_request`, `401 replayed_request`, `409 too_many_devices`, `409 ai_budget_exceeded`. Telefon tarafında (sunucu dönmez) `bad_server_sig`: sunucu kimliği doğrulanamadı. Yeni SSE olayı: `ai_budget` `{"exceeded": true, "limit_usd": 2, "spent_usd": 2.01}`.
 
-Amaç: telefon kapalıyken de yeni **Önemli** posta bildirimi. Ev sunucusu eşleşen hesapları izler (olağan hesap olarak eklenir, IMAP IDLE)
+Amaç: telefon kapalıyken de yeni **Önemli** posta bildirimi (v0.6: hangi postaların gideceği `notify_scope` / `quiet_hours` ayarlarıyla, §12). Ev sunucusu eşleşen hesapları izler (olağan hesap olarak eklenir, IMAP IDLE; IDLE koparsa üstel beklemeyle yeniden bağlanır, kopukken gelen kutusu 2 dk'da bir yoklanır; ölçülen gecikme GreenMail'de yeni posta -> Expo isteği ~0,55 sn, `tests/bildirim_greenmail.rs`)
 ve yeni Önemli postada Expo Push API'ye (`https://exp.host/--/api/v2/push/send`, başka adrese değil) istek atar. Bildirim, `notify`
-ayarından (tarayıcı/masaüstü bildirimi) bağımsızdır; koşullar `new_mail` olayıyla aynıdır (sessize alınmış, kuralla arşivlenen/okunan,
+ayarından (tarayıcı/masaüstü bildirimi) bağımsızdır; koşullar `new_mail` olayıyla aynıdır (kapsam, sessiz saatler, konuşma toplama dahil) (sessize alınmış, kuralla arşivlenen/okunan,
 screener'daki postada gitmez). Cihaz başına dakikada en çok 5 bildirim (fazlası düşer), aynı posta bir cihaza bir kez. Expo
 `DeviceNotRegistered` derse cihaz pasif olur (`active: false`); telefon yeni belirteçle `PATCH /api/pair` yapınca yeniden etkinleşir.
 Cihaz kayıtları (belirteç dahil) diskte şifreli durur; belirteç, cihaz sırrı ve hesap bilgisi hiçbir yanıtta ve günlükte görünmez.

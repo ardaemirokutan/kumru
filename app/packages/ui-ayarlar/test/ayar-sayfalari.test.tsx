@@ -68,3 +68,14 @@ it('hesap sihirbazı ve AI araçları ekranları adsız öğe içermez', async (
   await new Promise((r) => setTimeout(r, 30));
   expect(adsiz(b.container)).toEqual([]);
 });
+
+it('Bildirimler: kapsam, sessiz saatler (cihaz saat dilimiyle) ve rozet kapsamı kaydedilir', async () => {
+  const { api, calls } = mkApi();
+  render(<SettingsScreen api={api} theme={lightTheme} t={t} initialPage="notify" />);
+  fireEvent.click(await screen.findByText(t('nscope.approved')));
+  fireEvent.click(await screen.findByText('23:00-07:00'));
+  fireEvent.click(await screen.findByText(t('bscope.inbox')));
+  await waitFor(() => expect(calls.filter((c) => c[0] === 'PATCH').map((c) => c[2])).toEqual([
+    { notify_scope: 'approved' }, { quiet_hours: '23:00-07:00', quiet_tz_offset: new Date().getTimezoneOffset() }, { badge_scope: 'inbox' },
+  ]));
+});

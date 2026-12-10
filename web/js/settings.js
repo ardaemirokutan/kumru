@@ -29,10 +29,17 @@ function reauth(a, kind, refresh) {
   fl = runFlow(box, kind, { account_id: a.id }, { onBack: () => dd.close(), onDone: async () => { dd.close(); await cmd.loadMeta(); toast({ text: t('oauth.reauth.done'), duration: 4000 }); refresh(); } });
 }
 let provHelp = null;   // sağlayıcı yardım adımları (kimlik hatasında hesap satırında gösterilir)
-// Bildirim: sunucu ayarı (notify) + bu tarayıcının izni ayrı ayrı gösterilir.
+// Bildirim: sunucu ayarı (notify) + bu tarayıcının izni ayrı ayrı gösterilir; altında kapsam, sessiz saatler ve rozet.
+const QUIETS = ['', '22:00-07:00', '23:00-07:00', '00:00-08:00'];
+const pick = (label, value, opts, on, hint) => field(label, h('select', { class: 'inp narrow', onchange: (e) => on(e.target.value) },
+  opts.map(([v, l]) => h('option', { value: v, selected: v === value }, l))), hint);
 function notifyBlock(refresh) {
-  const st = cmd.notifyState();
+  const st = cmd.notifyState(), s = S.settings;
   return h('section', { class: 'stack tight' },
+    pick(t('set.nscope'), s.notify_scope || 'important', ['important', 'approved', 'school', 'all', 'off'].map((k) => [k, t(`nscope.${k}`)]), (v) => save({ notify_scope: v }), t('set.nscope.h')),
+    pick(t('set.quiet'), s.quiet_hours || '', [...new Set([...QUIETS, s.quiet_hours || ''])].map((q) => [q, q || t('set.off')]),
+      (v) => save({ quiet_hours: v, quiet_tz_offset: new Date().getTimezoneOffset() }), t('set.quiet.h')),
+    pick(t('set.badge'), s.badge_scope || 'important', ['important', 'inbox', 'off'].map((k) => [k, t(`bscope.${k}`)]), (v) => save({ badge_scope: v }), t('set.badge.h')),
     toggle(t('set.notify'), S.settings.notify, async (v) => { if (await save({ notify: v })) { if (v && cmd.notifyState() === 'default') await cmd.notifyRequest(); refresh(); cmd.renderNotice(); } }, t('set.notify.h')),
     !S.settings.notify ? null
       : st === 'granted' ? h('p', { class: 'note' }, icon('check', 16), t('notify.granted'))

@@ -214,7 +214,7 @@ export function KumruApp({ engine, platform, device, store }: KumruAppProps) {
     refreshMeta().catch(() => {});
     setTimeout(() => { refreshMeta().catch(() => {}); }, 4000);
   }, [client, accounts, refreshMeta]);
-  const unread = counts.inbox?.important || 0;   // sekme ve simge rozeti: Önemli'deki okunmamışlar
+  const unread = counts.badge ?? counts.inbox?.important ?? 0;   // sekme ve simge rozeti: motorun tek sayısı (badge_scope); eski motorda Önemli
   useEffect(() => { device?.setBadge(unread); }, [device, unread]);
 
   // at: "Sonra gönder" zamanı (yoksa olağan geri alma süresiyle hemen kuyrukta).

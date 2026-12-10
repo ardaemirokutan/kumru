@@ -326,12 +326,23 @@ export function listFolders(app) {
   counts.outbox = db.prepare("SELECT COUNT(*) n FROM outbox WHERE status IN ('queued','failed')").get().n;
   counts.drafts = db.prepare('SELECT COUNT(*) n FROM drafts').get().n;
   counts.unread = unreadCount(db);
+  counts.badge = badgeCount(db, app.settings.get().badge_scope);
   return { folders: folders.map((f) => ({ ...f, synced: !!f.synced })), counts };
 }
 
 /** Gelen kutusundaki okunmamış konuşma sayısı (sekme başlığı ve uygulama simgesi rozeti için). */
 export function unreadCount(db) {
   return db.prepare(`SELECT COUNT(DISTINCT m.thread_id) n FROM messages m JOIN folders f ON f.id = m.folder_id WHERE ${BOX.inbox} AND m.seen = 0`).get().n;
+}
+
+/**
+ * Uygulama simgesi ve sekme rozeti (tek kaynak): gelen kutusundaki okunmamış konuşmalar; scope 'important' yalnız Önemli,
+ * 'inbox' bütün sekmeler, 'off' 0. Spam/çöp/arşiv (klasör), ertelenmiş, onay bekleyen/engellenmiş ve sessize alınmış konuşma sayılmaz.
+ */
+export function badgeCount(db, scope) {
+  if (scope === 'off') return 0;
+  return db.prepare(`SELECT COUNT(DISTINCT m.thread_id) n FROM messages m JOIN folders f ON f.id = m.folder_id JOIN threads t ON t.id = m.thread_id
+    WHERE f.role = 'inbox' AND m.seen = 0 AND m.snoozed_until IS NULL AND m.screen IS NULL AND t.muted = 0${scope === 'inbox' ? '' : " AND m.category = 'important'"}`).get().n;
 }
 
 // Alıcı önerisi: yazdığım kişiler (ağırlıklı) ve bana yazan gerçek kişiler; otomatik göndericiler ve onaysızlar hariç.

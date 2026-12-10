@@ -5,7 +5,7 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { openDb } from './db.js';
 import { loadKey } from './secret.js';
-import { unreadCount } from './store.js';
+import { unreadCount, badgeCount } from './store.js';
 import { createSettings } from './settings.js';
 import { wakeSnoozed, fireReminders } from './mail.js';
 import { processOutbox } from './outbox.js';
@@ -48,10 +48,14 @@ export async function createApp(opts = {}) {
   if (demo) await seedDemo(app);
   attachAutoClassify(app);
   // Okunmamış sayacı: posta durumunu değiştiren her olaydan sonra sayı değiştiyse "unread" olayı (sekme başlığı / simge rozeti).
-  let lastUnread = null;
+  // Rozet (badge_scope'a göre) ayrı "badge" olayıyla; kapsam ayarı değişince de yeniden hesaplanır.
+  let lastUnread = null, lastBadge = null;
   app.on(({ type }) => {
-    if (!['mail', 'snooze', 'reminder', 'accounts'].includes(type)) return;
-    try { const n = unreadCount(app.db); if (n !== lastUnread) { lastUnread = n; app.emit('unread', { count: n }); } } catch { /* veritabanı kapanırken */ }
+    if (!['mail', 'snooze', 'reminder', 'accounts', 'settings'].includes(type)) return;
+    try {
+      const n = unreadCount(app.db); if (n !== lastUnread) { lastUnread = n; app.emit('unread', { count: n }); }
+      const b = badgeCount(app.db, app.settings.get().badge_scope); if (b !== lastBadge) { lastBadge = b; app.emit('badge', { count: b }); }
+    } catch { /* veritabanı kapanırken */ }
   });
 
   let timer = null, ticking = null, closed = false, prunedAt = 0;

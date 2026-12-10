@@ -66,6 +66,8 @@ pub fn patch(app: &App, db: &Connection, body: &Obj) -> Res<J> {
             "language" => Some(vec![json!("auto"), json!("tr"), json!("en")]),
             "theme" => Some(vec![json!("auto"), json!("light"), json!("dark")]),
             "ai_provider" => Some(vec![J::Null, json!("anthropic"), json!("openai"), json!("openrouter"), json!("ollama"), json!("mock")]),
+            "notify_scope" => Some(["important", "approved", "school", "all", "off"].map(|x| json!(x)).to_vec()),
+            "badge_scope" => Some(["important", "inbox", "off"].map(|x| json!(x)).to_vec()),
             _ => None,
         };
         if let Some(e) = enums {
@@ -84,6 +86,8 @@ pub fn patch(app: &App, db: &Connection, body: &Obj) -> Res<J> {
         if k == "attachment_lazy_bytes" && !int_in(v, 0, 100 * 1024 * 1024) { return Err(bad("attachment_lazy_bytes 0-104857600 olmalı")); }
         if k == "attachment_keep_days" && !int_in(v, 0, 3650) { return Err(bad("attachment_keep_days 0-3650 olmalı")); }
         let sv = v.as_str().unwrap_or("");
+        if k == "quiet_hours" && !sv.is_empty() && !crate::re!(r"^(?:[01]\d|2[0-3]):[0-5]\d-(?:[01]\d|2[0-3]):[0-5]\d$").is_match(sv) { return Err(bad("quiet_hours \"\" ya da \"SS:DD-SS:DD\" olmalı")); }
+        if k == "quiet_tz_offset" && !int_in(v, -840, 840) { return Err(bad("quiet_tz_offset -840..840 olmalı")); }
         if k == "ai_base_url" && !sv.is_empty() && !crate::re!(r"^https?://[^\s]+$").is_match(sv) { return Err(bad("ai_base_url http(s) adresi olmalı")); }
         if k.starts_with("oauth_") && !crate::re!(r"^[A-Za-z0-9_.-]{0,200}$").is_match(sv) { return Err(bad(format!("{k} geçersiz (harf, rakam, nokta, tire)"))); }
         let val = if k == "ai_features" {

@@ -45,6 +45,8 @@ pub struct Push {
     /// "cihaz.nonce" -> görülme anı; 2 x SKEW_MS sonra unutulur (o zamana dek aynı damga zaten pencere dışıdır).
     // shortcut: bellekte; yeniden başlatmadan sonraki 5 dk içinde eski istek tekrar oynatılabilir. Gerekirse db'ye yazılır.
     nonces: Mutex<HashMap<String, i64>>,
+    /// Bildirim toplama (mail::should_notify): konuşma -> son posta anı. Tarayıcı ve telefon bildirimi için ortak.
+    pub(crate) threads: Mutex<HashMap<i64, i64>>,
 }
 
 // ---- kalıcı kayıt (şifreli JSON dizisi) ----
