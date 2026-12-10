@@ -12,6 +12,8 @@ export const S = {
 // Modüller birbirini içe aktarmadan çağırabilsin diye: cmd.openCompose(...) vb.
 export const cmd = { tools: {} };   // tools: liste sütununda açılan araç ekranları (tools.js kaydeder)
 export const CATS = ['important', 'other', 'newsletter', 'notification', 'invoice', 'school'];
+// Okul sekmesi (yerel uygulamayla aynı kural): okul alan adı tanımlıysa, okunmamış okul postası varsa ya da gelen kutusunda hiç okul postası varsa (S.schoolSeen) görünür.
+export const tabCats = () => CATS.filter((c) => c !== 'school' || S.settings?.school_domains?.length || S.counts.inbox?.school || S.schoolSeen || S.route.tab === 'school');
 export const aiOn = (f) => !!(S.ai.configured && S.ai.features[f]);
 export const account = (id) => S.accounts.find((a) => a.id === id);
 // Hesap durumu (API.md §4): düzey + ne oldu + ne yapmalı.

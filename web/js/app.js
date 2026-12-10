@@ -3,7 +3,7 @@ import { h, add, clear, $, $$, debounce } from './dom.js';
 import { icon } from './icons.js';
 import { get, post, qs, ApiError } from './api.js';
 import { t, setLang, lang, errText } from './i18n.js';
-import { S, cmd, CATS, aiOn, account, accStatus, firstSync, myEmails, fmtShort, fmtWhen, nameOf, avatarColor, initials } from './store.js';
+import { S, cmd, CATS, tabCats, aiOn, account, accStatus, firstSync, myEmails, fmtShort, fmtWhen, nameOf, avatarColor, initials } from './store.js';
 import { toast, toastErr, iconBtn, menu } from './ui.js';
 import './actions.js';
 import './thread.js';
@@ -85,6 +85,7 @@ function onRoute() {
 export async function loadMeta() {
   const [f, a] = await Promise.all([get('/api/folders'), get('/api/accounts')]);
   S.folders = f.folders; S.counts = f.counts; S.accounts = a.accounts;
+  if (!S.schoolSeen) get('/api/threads?box=inbox&tab=school&limit=1').then((d) => { if (d.threads.length) { S.schoolSeen = true; renderTabs(); } }, () => {});
   renderSidebar(); renderTabs(); renderNotice(); cmd.showUnread();
 }
 // Kayıtlı aramalar ve hazır yanıtlar (kenar çubuğu ve yazma penceresi için).
@@ -317,7 +318,7 @@ function renderTabs() {
   if (el.hidden) return;
   const cur = r.tab || 'important';
   const tabs = tt ? tt().map(([k, label]) => h('a', { class: `tab ${(r.tab || '') === k ? 'on' : ''}`, role: 'tab', 'aria-selected': String((r.tab || '') === k), href: href({ ...r, tab: k || null, t: null }) }, label))
-    : CATS.map((c) => h('a', { class: `tab ${cur === c ? 'on' : ''}`, role: 'tab', 'aria-selected': String(cur === c), href: href({ ...r, tab: c, t: null }) },
+    : tabCats().map((c) => h('a', { class: `tab ${cur === c ? 'on' : ''}`, role: 'tab', 'aria-selected': String(cur === c), href: href({ ...r, tab: c, t: null }) },
       t(`cat.${c}`), S.counts.inbox?.[c] ? h('span', { class: 'tab-c' }, S.counts.inbox[c]) : null));
   // Gösterge öğesi yerinde kalır, yalnız sekmeler yenilenir: seçili sekmenin hapı eski yerinden yenisine kayar.
   for (const x of $$('.tab', el)) x.remove();
@@ -605,6 +606,7 @@ async function start() {
     try { const [s, tp] = await Promise.all([get('/api/searches'), get('/api/templates')]); S.searches = s.searches; S.templates = tp.templates; } catch { /* eski sunucu: görünümler boş kalır */ }
     const [f, a] = await Promise.all([get('/api/folders'), get('/api/accounts')]);
     S.folders = f.folders; S.counts = f.counts; S.accounts = a.accounts;
+    S.schoolSeen = (await get('/api/threads?box=inbox&tab=school&limit=1').catch(() => ({ threads: [] }))).threads.length > 0;
   } catch (e) { if (e.code === 'offline') return showOffline(); if (e.status === 401) return; throw e; }
   applyPrefs();
   shown = snapshot();
