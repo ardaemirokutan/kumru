@@ -11,7 +11,7 @@ export const S = {
 };
 // Modüller birbirini içe aktarmadan çağırabilsin diye: cmd.openCompose(...) vb.
 export const cmd = { tools: {} };   // tools: liste sütununda açılan araç ekranları (tools.js kaydeder)
-export const CATS = ['important', 'other', 'newsletter', 'notification', 'invoice'];
+export const CATS = ['important', 'other', 'newsletter', 'notification', 'invoice', 'school'];
 export const aiOn = (f) => !!(S.ai.configured && S.ai.features[f]);
 export const account = (id) => S.accounts.find((a) => a.id === id);
 // Hesap durumu (API.md §4): düzey + ne oldu + ne yapmalı.
