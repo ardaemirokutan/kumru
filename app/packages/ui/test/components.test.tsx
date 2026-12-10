@@ -287,7 +287,8 @@ test('cihaz tercihi: dosyada; bozuk ya da okunamayan dosya kilitli, anahtarlık 
   expect(readPrefs({ get: fail, set: () => {} }, () => null)).toEqual({ prefs: { lock: true, badge: false }, failed: true });   // tercih açık + okunamaz: kapak
   // Anahtarlık hatası + tercih yok: kilit yok; dosyaya yazılmaz, taşıma sonra yeniden denenir.
   const empty = file(null);
-  expect(readPrefs(empty, fail)).toEqual(off);
+  expect(readPrefs(empty, fail)).toEqual({ prefs: { lock: true, badge: false }, failed: true });   // gerçek cihaz: anahtarlık okunamaz -> kapak
+  expect(readPrefs(empty, fail, true)).toEqual(off);   // demo/simülatör: kilitsiz
   expect(empty.v).toBeNull();
   // Hiç tercih yok: kilitsiz, varsayılan dosyaya yazılır (anahtarlığa bir daha bakılmaz).
   const fresh = file(null), never = jest.fn(() => null);

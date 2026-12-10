@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { requireOptionalNativeModule } from 'expo';
 import { File, Paths } from 'expo-file-system';
+import Constants from 'expo-constants';
 import { lockStep, readPrefs, type DeviceKit } from '@kumru/ui';
 import { phone } from './telefon';
 
@@ -29,7 +30,7 @@ export function useDevice(): DeviceKit | null {
   // Açılışta eşzamanlı okunur: kilit açıksa ilk karede bile içerik görünmez.
   const [prefs, setPrefs] = useState<Prefs | null>(() => {
     if (!Store) return null;
-    return readPrefs(file, () => Store.getItem(KEY)).prefs;   // dosya okunamazsa kilitli başlar (kimlik doğrulanınca açılır)
+    return readPrefs(file, () => Store.getItem(KEY), Constants.expoConfig?.extra?.demo === true).prefs;   // dosya okunamazsa kilitli başlar (kimlik doğrulanınca açılır)
   });
   const [locked, setLockedState] = useState(!!prefs?.lock);
   const [cover, setCoverState] = useState(false);   // gizlilik kapağı: uygulama değiştirici görüntüsü için ('inactive')
