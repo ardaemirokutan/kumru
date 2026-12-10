@@ -616,6 +616,15 @@ pub async fn draft_reply(app: &Arc<App>, body: &Obj) -> Res<J> {
     Ok(json!({ "text": text, "truncated": truncated }))
 }
 
+/// Kimlik listesini SQLite değişken sınırını aşmayacak partilerle okur (500'lük).
+fn by_ids(db: &rusqlite::Connection, ids: &[i64], and: &str, order: &str) -> Res<Vec<Obj>> {
+    let mut out = Vec::new();
+    for part in ids.chunks(500) {
+        out.extend(rows(db, &format!("SELECT * FROM messages WHERE id IN ({}){and}{order}", ph(part.len())), params_from_iter(part.iter()))?);
+    }
+    Ok(out)
+}
+
 /// message_ids verilmezse: gelen kutusunda henüz kural tabanlı etiketi olan en yeni postalar. Yalnız yerel etiketi değiştirir.
 pub async fn classify_messages(app: &Arc<App>, body: &J) -> Res<J> {
     let (cx, all) = {
@@ -625,7 +634,7 @@ pub async fn classify_messages(app: &Arc<App>, body: &J) -> Res<J> {
         // Okul alanı ayarı kullanıcının kararıdır: AI ezmez, posta modele gitmez.
         let domains = crate::store::school_domains(app, &db)?;
         let all = if !ids.is_empty() {
-            rows(&db, &format!("SELECT * FROM messages WHERE id IN ({}) AND category_source IN ('rule','ai')", ph(ids.len())), params_from_iter(ids.iter()))?
+            by_ids(&db, &ids, " AND category_source IN ('rule','ai')", "")?
         } else {
             // Eleme sınırdan önce: en yeni postalar okuldan olsa da sıradaki uygun postalara geçilir (<= 0: sınırsız, SQLite LIMIT gibi).
             let limit = safe_int(&body["limit"]).filter(|n| *n != 0).unwrap_or(30).min(200);
@@ -638,9 +647,7 @@ pub async fn classify_messages(app: &Arc<App>, body: &J) -> Res<J> {
                 pick.push(id);
                 if limit > 0 && pick.len() as i64 >= limit { break; }
             }
-            if pick.is_empty() { Vec::new() } else {
-                rows(&db, &format!("SELECT * FROM messages WHERE id IN ({}) ORDER BY date DESC", ph(pick.len())), params_from_iter(pick.iter()))?
-            }
+            by_ids(&db, &pick, "", " ORDER BY date DESC")?
         };
         let all: Vec<Obj> = all.into_iter().filter(|r| !crate::classify::school_domain(gs(r, "from_email"), &domains)).collect();
         (cx, all)
