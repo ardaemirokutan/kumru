@@ -16,6 +16,8 @@ import { ACCENT_NAMES, DENSITIES, STYLES, ThemeContext as UiTheme, defaultLook, 
 import { sysColors } from '@kumru/ui/src/sysColors';
 import { SHORTCUTS } from '@kumru/ui/src/keys';
 import { ago } from '@kumru/ui/src/format';
+import { entryText, errLog } from '@kumru/ui/src/guard';
+import { copyText } from '@kumru/ui/src/clipboard';
 
 export interface SettingsProps extends ScreenProps {
   look?: Look;                                       // stil, vurgu, yoğunluk (bu cihazda saklanır, sunucuda değil)
@@ -147,7 +149,14 @@ function Settings({ onClose, look = defaultLook, onLookChange, onSettingsChange,
         </Section>
         <Section><Row icon={['download', 'blue']} label={t('st.title')} chevron onPress={() => push('storage')} /></Section>
         {phone?.pair ? <Section hint={t('pair.row.h')}><Row icon={['all', 'teal']} label={t('pair.t')} value={phone.pair.load() ? t('pair.on') : undefined} chevron onPress={() => push('pair')} /></Section> : null}
+        <Section><Row icon={['alert', 'red']} label={t('errlog.title')} value={errLog().length ? String(errLog().length) : undefined} chevron onPress={() => push('errlog')} /></Section>
       </>));
+    if (page === 'errlog') return sub(t('errlog.title'), (
+      <Section hint={t('errlog.h')}>
+        {errLog().length ? errLog().map((e) => <Row key={e.at + e.where + e.message} label={e.message} sub={`${new Date(e.at).toLocaleString(lang)} · ${e.where}\n${e.stack}`} />)
+          : <Row label={t('errlog.empty')} />}
+        {errLog().length ? <Btn label={t('errlog.copy')} onPress={() => { copyText(errLog().map(entryText).join('\n\n')); }} /> : null}
+      </Section>), t('set.advanced'));
 
     // Kök: hesaplar (resimli), yapay zekâ, genel ayarlar, bu telefon, gelişmiş. Her satır bir alt sayfa (yığına itilir).
     const ai = settings.ai_enabled === false ? t('ai.off') : settings.ai_provider ? PROVIDER[settings.ai_provider] || settings.ai_provider : t('ai.off');

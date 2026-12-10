@@ -13,7 +13,8 @@ import { qs, type Addr, type KumruClient } from '../api';
 export type Notify = (s: string, action?: { label: string; run: () => void }) => void;
 export const TOOL_BOXES = ['subs', 'files'];
 
-export type Sub = { email: string; name: string; count: number; latest_date: number; in_inbox: number; unread: number; unsubscribe: Unsub; newsletter_rule_id: number | null };
+// unsubscribe: API.md "null olmaz" der ama motor çıkış başlığını ayrıştıramazsa (köşeli parantezsiz adres, bozuk mailto) null döner.
+export type Sub = { email: string; name: string; count: number; latest_date: number | null; in_inbox: number; unread: number; unsubscribe: Unsub | null; newsletter_rule_id: number | null };
 export type FileItem = { id: number; filename: string; size: number; type: string; state?: string; thread_id: number; subject: string; from: Addr; date: number };
 export type Pending = { email: string; name: string; count: number; latest_date: number; latest_subject: string };
 export type OutboxItem = { id: number; send_at: number; status: 'queued' | 'sending' | 'failed'; error: string | null; to: Addr[]; subject: string };
@@ -39,7 +40,8 @@ export const hostOf = (u?: string | null) => safeHttps(u)?.host || '';
 
 export type Unsub = { message_id: number; one_click: boolean; url: string | null; mailto: { to: string } | null };
 /** Çıkış sorusu (onaydan önce gösterilir). Yalnız güvensiz bağlantı varsa null: düğme gösterilmez. */
-export function unsubQuestion(u: Unsub, who: string): string | null {
+export function unsubQuestion(u: Unsub | null | undefined, who: string): string | null {
+  if (!u) return null;
   if (u.one_click) return t('unsub.oneclick', { who });
   if (u.mailto) return t('unsub.mailto.any', { who, to: u.mailto.to || '' });
   return safeHttps(u.url) ? t('unsub.link', { who, host: hostOf(u.url) }) : null;
@@ -130,7 +132,7 @@ export function ToolList({ client, box, phone, notify, onOpen, onChanged, onMenu
   const title = t(`box.${box}`);
   useNavHeader(native ? { title, large: true } : null);
 
-  const leave = (s: Sub) => { setAsk(null); unsubscribe(client, s.unsubscribe, s.name || s.email, notify); };
+  const leave = (s: Sub) => { setAsk(null); if (s.unsubscribe) unsubscribe(client, s.unsubscribe, s.name || s.email, notify); };
   const archiveAll = async (s: Sub) => {
     try {
       const r = await client.request<{ affected: number; undo_token: string | null }>('POST', '/api/subscriptions/archive', { email: s.email });
@@ -199,7 +201,7 @@ function SubRow({ s, asking, onAsk, onCancel, onLeave, onArchive }: { s: Sub; as
           <View accessibilityLiveRegion="polite" style={{ marginTop: space.s, padding: space.m, gap: space.s, borderRadius: 12, backgroundColor: c.surface2 }}>
             <Text style={{ fontSize: font.sub, color: c.text }}>{question}</Text>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.s }}>
-              <Pill primary label={t(!u.one_click && !u.mailto ? 'unsub.open' : 'unsub.ok')} onPress={onLeave} />
+              <Pill primary label={t(!u?.one_click && !u?.mailto ? 'unsub.open' : 'unsub.ok')} onPress={onLeave} />
               <Pill label={t('cancel')} onPress={onCancel} />
             </View>
           </View>

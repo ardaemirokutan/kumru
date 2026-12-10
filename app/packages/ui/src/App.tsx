@@ -18,6 +18,7 @@ import { Compose, type ComposeReq } from './screens/Compose';
 import { ToolList, TOOL_BOXES } from './screens/Tools';
 import { LockCover, OptionSheet, Peek, PhoneSettings, TabBar, snoozeTimes, type DeviceKit, type Option, type Tab } from './screens/Mobile';
 import { fmtFull, fmtShort, nameOf, people } from './format';
+import { Guard, catchGlobal, setErrStore } from './guard';
 import type { AiAct, AiState } from './screens/Ai';
 
 export type Platform = 'ios' | 'android' | 'windows' | 'macos';
@@ -30,7 +31,13 @@ export const CATS: Category[] = ['important', 'other', 'newsletter', 'notificati
 
 const LOOK_KEY = 'kumru.gorunum';   // {"style","accent","density"}
 
-export function KumruApp({ engine, platform, device, store }: KumruAppProps) {
+/** Kök: son çare sınırı (bir ekranın hatası uygulamayı kapatmasın) + hata günlüğünün kalıcı deposu. */
+export function KumruApp(p: KumruAppProps) {
+  useState(() => { setErrStore(p.store); catchGlobal(); });
+  return <Guard name="app" retry><KumruAppBody {...p} /></Guard>;
+}
+
+function KumruAppBody({ engine, platform, device, store }: KumruAppProps) {
   const client = useMemo(() => new KumruClient(engine), [engine.baseUrl, engine.token]);
   const sys = useColorScheme();
   const { width } = useWindowDimensions();
@@ -311,7 +318,7 @@ export function KumruApp({ engine, platform, device, store }: KumruAppProps) {
       ...extraOptions(th),
     ];
     const onChanged = () => { refreshMeta().catch(() => {}); };
-    const list = TOOL_BOXES.includes(route.box) ? (
+    const list = <Guard key={`list-${route.box}`} name={route.box} onBack={() => go({ box: 'inbox', q: '' })}>{TOOL_BOXES.includes(route.box) ? (
       <ToolList key={route.box} client={client} box={route.box} phone={phone} notify={show} onOpen={(id) => { setPanel(null); setOpenId(id); }} onChanged={onChanged} reloadKey={reloadKey} onThreads={(ids) => { listIds.current = ids; }}
         onMenu={layout === 'wide' || tabMode ? undefined : () => setNavOpen(true)} native={nativeChrome && tabMode}
         onBoxes={tabMode && !nativeChrome && tab !== 'search' ? () => setNavOpen(true) : undefined} />
@@ -322,12 +329,12 @@ export function KumruApp({ engine, platform, device, store }: KumruAppProps) {
         onThreads={(ids) => { listIds.current = ids; }} views={searches} onViews={onChanged}
         tabs={tabMode ? { search: tab === 'search', onBoxes: tab === 'search' || nativeChrome ? undefined : () => setNavOpen(true), onPeek: setPeek, onCompose: () => setCompose({ mode: 'new' }),
           onSnooze: (id) => setSheet({ kind: 'snooze', th: { id } as Thread }) } : undefined} />
-    );
+    )}</Guard>;
     const close = layout === 'wide' ? undefined : phone ? popReader : () => setPanel(null);
     // Ayar kaydedilince AI durumu da yeniden okunur: anahtar eklenince AI öğeleri yeniden açılışı beklemeden görünür.
     const onSettingsChange = (st: { language?: string; theme?: string; undo_send_seconds?: number; school_domains?: string[] }) => { setLang(st.language); setThemePref(st.theme || 'auto'); setUndoSec(st.undo_send_seconds ?? 10); setSchoolDomains(st.school_domains?.length || 0); setLangTick((x) => x + 1); refreshMeta().catch(() => {}); };
     const common = { api, theme: ayarTheme, t: (k: string, v?: Record<string, string | number>) => t(k, v), lang: curLang(), onClose: close };
-    const reader = settings ? (
+    const readerNode = settings ? (
       <SettingsScreen key={setPage.n} initialPage={setPage.page} {...common} look={look} onLookChange={setLook} phone={device?.phone} keys={RNPlatform.OS !== 'ios'}
         onSettingsChange={onSettingsChange} />
     ) : panel === 'ai' ? <AiToolsScreen key={aiTab} {...common} initialTab={aiTab} onOpenThread={(id) => { setPanel(null); setOpenId(id); }} />
@@ -342,6 +349,7 @@ export function KumruApp({ engine, platform, device, store }: KumruAppProps) {
           })() : undefined}
           onReply={(mode, m: Message) => setCompose({ mode, messageId: m.id })} />
       ) : phone ? null : <Greeting c={c} counts={counts} />;
+    const reader = readerNode ? <Guard key={settings ? 'settings' : panel === 'ai' ? `ai-${aiTab}` : `th-${openId}`} name={settings ? 'settings' : panel === 'ai' ? 'ai' : openId != null ? 'thread' : 'greeting'} onBack={popReader}>{readerNode}</Guard> : null;
     // iOS telefon: yeni posta düğmesi sistem üst çubuğunda; iPad sütun düzeninde (sekme yok) yüzen düğme gerekir.
     fabOn = (!nativeChrome || !tabMode) && (phone || layout === 'mid') && !compose && !peek && !sheet && !(phone && (openId != null || panel)) && !(tabMode && (tab === 'today' || tab === 'settings'));
     const fab = fabOn ? (
@@ -352,10 +360,10 @@ export function KumruApp({ engine, platform, device, store }: KumruAppProps) {
         <Icon name="compose" size={24} color={c.onAccent} />
       </Press>
     ) : null;
-    const composer = compose ? (
+    const composer = compose ? <Guard name="compose" onBack={() => setCompose(null)}>{(
       <Compose client={client} req={compose} accounts={accounts} onClose={() => { setCompose(null); setReloadKey((k) => k + 1); refreshMeta().catch(() => {}); }}
         onSent={onSent} notify={notify} ai={aiState} closeRef={composeClose} />
-    ) : null;
+    )}</Guard> : null;
     let phoneBody: React.ReactNode = null;
     if (tabMode) {
       // Telefon (iOS: sistem sekme çubuğu + her sekmede yerel yığın; Android/Jest: düz yığın). Sayfalar etkin sekmenin yığınında.
@@ -415,7 +423,7 @@ export function KumruApp({ engine, platform, device, store }: KumruAppProps) {
           ...(boxesTop ? [] : [listScreen(k)]),
         ] : [listScreen(k)])
           : k === 'search' ? [listScreen(k)]
-          : k === 'today' ? [{ id: 'today', bg: c.bg, header: { hidden: true }, node: <AiToolsScreen key="today" {...common} onClose={undefined} initialTab="today" onOpenThread={(id) => { setPanel(null); setOpenId(id); }} /> }]
+          : k === 'today' ? [{ id: 'today', bg: c.bg, header: { hidden: true }, node: <Guard name="today" onBack={() => setTab('inbox')}><AiToolsScreen key="today" {...common} onClose={undefined} initialTab="today" onOpenThread={(id) => { setPanel(null); setOpenId(id); }} /></Guard> }]
           : [];
         const top: NavScreen[] = [];
         if (k === tab) {
@@ -426,12 +434,13 @@ export function KumruApp({ engine, platform, device, store }: KumruAppProps) {
         // Ayarlar: her alt ayar yığına itilen ayrı ekran (iOS'ta sistem başlığı, geri adı ve kenardan geri jesti).
         if (k === 'settings') {
           return (
-            <SettingsScreen key={setPage.n} initialPage={setPage.page} {...common} onClose={undefined} look={look} onLookChange={setLook} onSettingsChange={onSettingsChange} phone={device?.phone}
+            <Guard key={`set-${setPage.n}`} name="settings" onBack={() => setTab('inbox')}><SettingsScreen key={setPage.n} initialPage={setPage.page} {...common} onClose={undefined} look={look} onLookChange={setLook} onSettingsChange={onSettingsChange} phone={device?.phone}
               extra={device ? <PhoneSettings device={device} /> : undefined} native={nativeChrome}
               renderStack={(pages, pop) => (
                 <NavStack onPop={(id) => (id.startsWith('set-') ? pop(id) : onPop(id))}
-                  screens={[...pages.map((pg): NavScreen => ({ id: pg.id, bg: c.bg, node: pg.node, scroll: !pg.own, header: pg.own ? { hidden: true } : undefined })), ...top]} />
-              )} />
+                  screens={[...pages.map((pg, i): NavScreen => ({ id: pg.id, bg: c.bg, scroll: !pg.own, header: pg.own ? { hidden: true } : undefined,
+                    node: <Guard name={pg.id} onBack={i ? () => pop(pg.id) : () => setTab('inbox')}>{pg.node}</Guard> })), ...top]} />
+              )} /></Guard>
           );
         }
         return <NavStack screens={[...roots, ...top]} onPop={onPop} />;
