@@ -57,6 +57,7 @@ function Item({ s, onPop }: { s: NavScreen; onPop: (id: string) => void }) {
           hidden: h.hidden ?? (sheet || modal),
           title: h.title ?? '',
           largeTitle: h.large,
+          backgroundColor: sheet ? undefined : s.bg,   // üst çubuk içerikle aynı renk (koyuda siyah/gri ayrışıyordu)
           hideShadow: true,   // ayırıcı çizgi yok: iOS 26'da kaydırma kenarı efekti ayırır
           backTitle: h.backTitle,
           color: PlatformColor('link'),
