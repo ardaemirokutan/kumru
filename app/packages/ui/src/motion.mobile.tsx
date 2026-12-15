@@ -6,7 +6,7 @@
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useState } from 'react';
 import { AccessibilityInfo, FlatList, Modal, Pressable, View, useWindowDimensions, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, {
-  Easing, FadeIn, FadeOut, LinearTransition, ReduceMotion, cancelAnimation,
+  Easing, FadeIn, FadeInDown, FadeOut, LinearTransition, ReduceMotion, cancelAnimation,
   useAnimatedReaction, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming, type SharedValue,
 } from 'react-native-reanimated';
 import { requireOptionalNativeModule } from 'expo';
@@ -31,6 +31,14 @@ export function MotionRoot({ children }: Kids) {
 // Takılıp çıkan katman (yatay ekranda çekmece/perde, geniş düzende yazma): seyrek, yalnız kısa solma; yönlü kayma yok.
 export function Appear({ children, style, pointerEvents }: Kids & { from: AppearFrom; style?: StyleProp<ViewStyle>; pointerEvents?: 'box-none' | 'auto' }) {
   return <Animated.View pointerEvents={pointerEvents} entering={FadeIn.duration(motion.enter)} exiting={FadeOut.duration(motion.exit)} style={style}>{children}</Animated.View>;
+}
+
+// Liste öğesi girişi (Pano giris): 250 ms, 40 ms kademe, ilk 8 öğe, 10 pt aşağıdan; azaltılmış harekette yalnız solma.
+export function Rise({ children, style, i }: Kids & { i: number; style?: StyleProp<ViewStyle> }) {
+  const reduced = useReducedMotion();
+  const enter = reduced ? FadeIn.duration(motion.enter)
+    : FadeInDown.duration(motion.enter).delay(Math.min(i, motion.staggerMax) * motion.stagger).easing(EASE_OUT).withInitialValues({ opacity: 0, transform: [{ translateY: motion.rise }] });
+  return <Animated.View entering={enter} style={style}>{children}</Animated.View>;
 }
 
 export type PushHandle = { close: () => void };
@@ -184,5 +192,5 @@ export function Pager({ children, onPrev, onNext }: Kids & { onPrev?: () => void
 }
 
 // İki sürüm aynı arayüzü vermeli (motion.tsx).
-const _ayni: typeof Flat = { MotionRoot, Appear, Sheet, Blur, List, Dot, Press, haptic, SWIPE, swipePick, SwipeRow, Pager };
+const _ayni: typeof Flat = { MotionRoot, Appear, Rise, Sheet, Blur, List, Dot, Press, haptic, SWIPE, swipePick, SwipeRow, Pager };
 void _ayni;

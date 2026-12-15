@@ -7,7 +7,7 @@ import { useTheme, accDot, card, hair, radius, rowShape, screenBg, size, space, 
 import { ago, fmtShort, freshOtp, nameOf, people } from '../format';
 import { Avatar, Chip, Empty, Haps, Icon, IconButton, Segment, Stat } from '../ui';
 import { copyText } from '../clipboard';
-import { Blur, Dot, List, SwipeRow, haptic, type SwipeAct } from '../motion';
+import { Blur, Dot, List, Rise, SwipeRow, haptic, type SwipeAct } from '../motion';
 import { nativeChrome, useNavHeader } from '../nav';
 import { ApiError, type Account, type Counts, type Draft, type Folder, type KumruClient, type SavedSearch, type SearchFilter, type Thread } from '../api';
 import { CATS, type Route } from '../App';
@@ -316,11 +316,11 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
         data={gone.size ? threads.filter((x) => !gone.has(x.id)) : threads} keyExtractor={(x) => String(x.id)} ListHeaderComponent={selMode ? undefined : <>{native && !offline && !(route.box === 'inbox' && !route.q) && !tabs?.search && !route.q ? null : header}{senders.length && route.box === 'screener' ? <ScreenerSenders senders={senders} decide={decide} /> : null}</>} ListFooterComponent={footer ?? undefined}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); setPulls((n) => n + 1); setPulled(true); onSync?.(); load(false); }} tintColor={c.text3} />}
         onEndReachedThreshold={0.5} onEndReached={() => { if (cursor && !loading) load(true); }}
-        renderItem={({ item }) => (
-          <Row th={item} route={route} terms={route.q ? meta?.terms : undefined} mine={mine} accounts={accounts} phone={phone} open={openId === item.id} picked={sel.has(item.id)} selMode={selMode}
+        renderItem={({ item, index }) => (
+          <Rise i={index}><Row th={item} route={route} terms={route.q ? meta?.terms : undefined} mine={mine} accounts={accounts} phone={phone} open={openId === item.id} picked={sel.has(item.id)} selMode={selMode}
             swipe={touch && !selMode} notify={notify}
             onPress={() => (selMode ? toggle(item.id) : onOpen(item.id))} onLongPress={() => (tabs && !selMode ? tabs.onPeek(item) : toggle(item.id))}
-            onSwipe={(k) => swiped(item, k)} />
+            onSwipe={(k) => swiped(item, k)} /></Rise>
         )} />
     </View>
   );

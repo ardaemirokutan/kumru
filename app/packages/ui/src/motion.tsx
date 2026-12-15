@@ -19,6 +19,9 @@ export function Appear({ children, style }: Kids & { from: AppearFrom; style?: S
 }
 
 export type PushHandle = { close: () => void };
+/** Liste öğesi ilk görünüşte 40 ms arayla hafifçe aşağıdan belirir (ilk 8 öğe; telefonda). Düz sürümde hareketsiz. */
+export function Rise({ children, style }: Kids & { i: number; style?: StyleProp<ViewStyle> }) { return <View style={style}>{children}</View>; }
+
 /** Alt sayfa (ayarlardaki model seçici): perde + alttan panel. Telefonda sistemin sayfası (pageSheet). close() sonra onClosed. */
 export const Sheet = forwardRef<PushHandle, Kids & { onClosed: () => void; scrim: string; style?: StyleProp<ViewStyle> }>(
   function Sheet({ children, onClosed, scrim, style }, ref) {
