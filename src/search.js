@@ -26,6 +26,9 @@ function day(s, now = Date.now()) {
   return Number.isFinite(t) ? t : null;
 }
 
+/** Önemli göndericiler (ayar vip_senders) SQL alt sorgusu olarak: parametresiz, iki motorda aynı metin. */
+export const VIP_SQL = "(SELECT value FROM json_each(COALESCE((SELECT value FROM settings WHERE key = 'vip_senders'), '[]')))";
+
 /** Sayfa boyu: tam sayı, 1..max (kesirli değer aşağı yuvarlanır, 1'in altı 1 olur; sayı değilse varsayılan). */
 export function pageSize(v, def = 50, max = 200) {
   const n = Number(v);
@@ -50,6 +53,7 @@ export function parseQuery(q, now = Date.now()) {
     else if (key === 'is' && /^(unread|okunmamış|okunmamis)$/.test(lv)) where.push('m.seen = 0');
     else if (key === 'is' && /^(read|okunmuş|okunmus)$/.test(lv)) where.push('m.seen = 1');
     else if (key === 'is' && /^(starred|yıldızlı|yildizli)$/.test(lv)) where.push('m.flagged = 1');
+    else if (key === 'is' && /^(vip|önemli|onemli)$/.test(lv)) where.push(`m.from_email IN ${VIP_SQL}`);
     else if (key === 'in' && ROLES.includes(lv)) { where.push('f.role = ?'); params.push(lv); }
     // Rol değilse klasör adı ya da yolu (ör. in:"Okul/Duyurular").
     else if (key === 'in') { where.push(`(${trLowerSql('f.name')} = ? OR ${trLowerSql('f.path')} = ?)`); params.push(v, v); }

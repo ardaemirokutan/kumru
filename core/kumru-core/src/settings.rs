@@ -66,7 +66,7 @@ pub fn patch(app: &App, db: &Connection, body: &Obj) -> Res<J> {
             "language" => Some(vec![json!("auto"), json!("tr"), json!("en")]),
             "theme" => Some(vec![json!("auto"), json!("light"), json!("dark")]),
             "ai_provider" => Some(vec![J::Null, json!("anthropic"), json!("openai"), json!("openrouter"), json!("ollama"), json!("mock")]),
-            "notify_scope" => Some(["important", "approved", "school", "all", "off"].map(|x| json!(x)).to_vec()),
+            "notify_scope" => Some(["important", "approved", "school", "vip", "all", "off"].map(|x| json!(x)).to_vec()),
             "badge_scope" => Some(["important", "inbox", "off"].map(|x| json!(x)).to_vec()),
             _ => None,
         };
@@ -78,6 +78,9 @@ pub fn patch(app: &App, db: &Connection, body: &Obj) -> Res<J> {
         } else if k == "school_domains" {
             let ok = v.as_array().is_some_and(|a| a.len() <= 50 && a.iter().all(|d| d.as_str().is_some_and(|d| crate::re!(r"(?i)^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$").is_match(d.strip_prefix('@').unwrap_or(d)))));
             if !ok { return Err(bad("school_domains alan adı listesi olmalı (ör. \"okul.example.com\", en çok 50)")); }
+        } else if k == "vip_senders" {
+            let ok = v.as_array().is_some_and(|a| a.len() <= 500 && a.iter().all(|e| e.as_str().is_some_and(|e| crate::re!(r#"^[^@\s<>"]+@[^@\s<>"]+\.[^@\s<>"]+$"#).is_match(e.trim()))));
+            if !ok { return Err(bad("vip_senders e-posta adresi listesi olmalı (en çok 500)")); }
         } else if js_type(v) != js_type(def) {
             return Err(bad(format!("{k} türü yanlış")));
         }
@@ -101,6 +104,13 @@ pub fn patch(app: &App, db: &Connection, body: &Obj) -> Res<J> {
                 if !out.contains(&d) { out.push(d); }
             }
             json!(out)
+        } else if k == "vip_senders" {
+            let mut out: Vec<String> = Vec::new();
+            for e in v.as_array().into_iter().flatten().filter_map(|e| e.as_str()) {
+                let e = e.trim().to_lowercase();
+                if !out.contains(&e) { out.push(e); }
+            }
+            json!(out)
         } else {
             v.clone()
         };
@@ -116,7 +126,16 @@ pub fn patch(app: &App, db: &Connection, body: &Obj) -> Res<J> {
     // Yeni okul alanından önceden gelmiş postalar da Okul'a geçer (kullanıcının elle verdiği kategoriye dokunulmaz).
     // shortcut: alan listeden çıkarılınca eski postalar Okul'da kalır (başlıklar saklanmadığı için yeniden sınıflandırılamaz).
     for d in next.get("school_domains").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|d| d.as_str()) {
-        exec(db, "UPDATE messages SET category = 'school', needs_reply = 0 WHERE category_source IN ('rule','ai') AND (lower(from_email) LIKE ? OR lower(from_email) LIKE ?)", [format!("%@{d}"), format!("%.{d}")])?;
+        // Önemli gönderen (vip_senders) Okul'a geçmez: yeni postası da Önemli'ye düşer.
+        exec(db, &format!("UPDATE messages SET category = 'school', needs_reply = 0 WHERE category_source IN ('rule','ai') AND (lower(from_email) LIKE ? OR lower(from_email) LIKE ?)
+          AND from_email NOT IN {}", crate::search::VIP_SQL), [format!("%@{d}"), format!("%.{d}")])?;
+    }
+    // Önemli gönderenin önceden gelmiş postaları da Önemli'ye geçer (elle verilen ya da kullanıcı kuralının kategorisine dokunulmaz).
+    // shortcut: listeden çıkarılan göndericinin postaları Önemli'de kalır (school_domains ile aynı).
+    for e in next.get("vip_senders").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|e| e.as_str()) {
+        exec(db, "UPDATE messages SET category = 'important' WHERE category_source IN ('rule','ai') AND from_email = ?", [e])?;
+        // Onay bekleyen postaları da serbest kalır (screener atlanır); engellenenlere (screen = 'blocked') dokunulmaz.
+        exec(db, "UPDATE messages SET screen = NULL WHERE screen = 'pending' AND from_email = ?", [e])?;
     }
     // Anahtar, kaydedildiği sağlayıcı ve adrese bağlıdır: biri değişirse eski anahtar yeni adrese gitmesin diye silinir.
     if ["ai_provider", "ai_base_url"].iter().any(|k| next.get(*k).is_some_and(|v| v != g(&cur, k))) {

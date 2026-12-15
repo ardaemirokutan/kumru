@@ -1,6 +1,7 @@
 // Ayarlar: settings tablosunda anahtar -> JSON. Sırlar (AI anahtarı, parola özeti) ayrı anahtarlarda durur, get() ile dönmez.
 import { encrypt, decrypt } from './secret.js';
 import { HttpError } from './http-error.js';
+import { VIP_SQL } from './search.js';
 
 export const DEFAULTS = {
   language: 'auto', // auto | tr | en
@@ -12,6 +13,7 @@ export const DEFAULTS = {
   sync_limit: 500,
   attachment_lazy_bytes: 1048576, // bundan büyük ekler ilk eşitlemede indirilmez (0 = hepsi hemen indirilir)
   attachment_keep_days: 0, // >0: bundan eski postaların yeniden indirilebilir ekleri yerelden silinir (storage.js); 0 = hep sakla
+  vip_senders: [], // önemli göndericiler (adres): postaları Önemli'ye düşer, bildirimi her kapsamda (off hariç) gelir, listede vip: true
   school_domains: [], // okul postası alan adları (ör. "okul.example.com"): bu alanlardan gelenler "Okul" sekmesine düşer
   notify: true, // yeni "Önemli" posta bildirimi (arayüz ayrıca tarayıcı izni ister)
   // Bildirim kuralları (tarayıcı/masaüstü new_mail ve telefon push'u ortak): hangi postalar, sessiz saatler (yerel saatle).
@@ -36,7 +38,8 @@ export const DEFAULTS = {
 };
 const DOMAIN = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i;
 const ENUMS = { language: ['auto', 'tr', 'en'], theme: ['auto', 'light', 'dark'], ai_provider: [null, 'anthropic', 'openai', 'openrouter', 'ollama', 'mock'],
-  notify_scope: ['important', 'approved', 'school', 'all', 'off'], badge_scope: ['important', 'inbox', 'off'] };
+  notify_scope: ['important', 'approved', 'school', 'vip', 'all', 'off'], badge_scope: ['important', 'inbox', 'off'] };
+const VIP_EMAIL = /^[^@\s<>"]+@[^@\s<>"]+\.[^@\s<>"]+$/;
 const QUIET = /^(?:[01]\d|2[0-3]):[0-5]\d-(?:[01]\d|2[0-3]):[0-5]\d$/;
 
 export function createSettings(db, key) {
@@ -67,6 +70,8 @@ export function createSettings(db, key) {
           if (!v || typeof v !== 'object' || Object.entries(v).some(([f, on]) => !(f in DEFAULTS.ai_features) || typeof on !== 'boolean')) throw new HttpError(400, 'bad_request', 'ai_features geçersiz');
         } else if (k === 'school_domains') {
           if (!Array.isArray(v) || v.length > 50 || v.some((d) => typeof d !== 'string' || !DOMAIN.test(d.replace(/^@/, '')))) throw new HttpError(400, 'bad_request', 'school_domains alan adı listesi olmalı (ör. "okul.example.com", en çok 50)');
+        } else if (k === 'vip_senders') {
+          if (!Array.isArray(v) || v.length > 500 || v.some((e) => typeof e !== 'string' || !VIP_EMAIL.test(e.trim()))) throw new HttpError(400, 'bad_request', 'vip_senders e-posta adresi listesi olmalı (en çok 500)');
         } else if (typeof v !== typeof DEFAULTS[k]) throw new HttpError(400, 'bad_request', `${k} türü yanlış`);
         if (k === 'undo_send_seconds' && !(Number.isInteger(v) && v >= 0 && v <= 120)) throw new HttpError(400, 'bad_request', 'undo_send_seconds 0-120 olmalı');
         if (k === 'sync_limit' && !(Number.isInteger(v) && v >= 10 && v <= 5000)) throw new HttpError(400, 'bad_request', 'sync_limit 10-5000 olmalı');
@@ -76,7 +81,8 @@ export function createSettings(db, key) {
         if (k === 'quiet_tz_offset' && !(Number.isInteger(v) && v >= -840 && v <= 840)) throw new HttpError(400, 'bad_request', 'quiet_tz_offset -840..840 olmalı');
         if (k === 'ai_base_url' && v && !/^https?:\/\/[^\s]+$/.test(v)) throw new HttpError(400, 'bad_request', 'ai_base_url http(s) adresi olmalı');
         if (k.startsWith('oauth_') && !/^[\w.-]{0,200}$/.test(v)) throw new HttpError(400, 'bad_request', `${k} geçersiz (harf, rakam, nokta, tire)`);
-        next[k] = k === 'ai_features' ? { ...cur.ai_features, ...v } : k === 'school_domains' ? [...new Set(v.map((d) => d.replace(/^@/, '').toLowerCase()))] : v;
+        next[k] = k === 'ai_features' ? { ...cur.ai_features, ...v } : k === 'school_domains' ? [...new Set(v.map((d) => d.replace(/^@/, '').toLowerCase()))]
+          : k === 'vip_senders' ? [...new Set(v.map((e) => e.trim().toLowerCase()))] : v;
       }
       // Screener açılırken eski postalar onaya düşmesin diye başlangıç anı yazılır.
       if (next.screener === true && !cur.screener && !('screener_since' in next)) next.screener_since = Date.now();
@@ -84,7 +90,16 @@ export function createSettings(db, key) {
       // Yeni okul alanından önceden gelmiş postalar da Okul'a geçer (kullanıcının elle verdiği kategoriye dokunulmaz).
       // shortcut: alan listeden çıkarılınca eski postalar Okul'da kalır (başlıklar saklanmadığı için yeniden sınıflandırılamaz).
       for (const d of next.school_domains || []) {
-        db.prepare("UPDATE messages SET category = 'school', needs_reply = 0 WHERE category_source IN ('rule','ai') AND (lower(from_email) LIKE ? OR lower(from_email) LIKE ?)").run(`%@${d}`, `%.${d}`);
+        // Önemli gönderen (vip_senders) Okul'a geçmez: yeni postası da Önemli'ye düşer.
+        db.prepare(`UPDATE messages SET category = 'school', needs_reply = 0 WHERE category_source IN ('rule','ai') AND (lower(from_email) LIKE ? OR lower(from_email) LIKE ?)
+          AND from_email NOT IN ${VIP_SQL}`).run(`%@${d}`, `%.${d}`);
+      }
+      // Önemli gönderenin önceden gelmiş postaları da Önemli'ye geçer (elle verilen ya da kullanıcı kuralının kategorisine dokunulmaz).
+      // shortcut: listeden çıkarılan göndericinin postaları Önemli'de kalır (school_domains ile aynı).
+      // Onay bekleyen postaları da serbest kalır (screener atlanır); engellenenlere (screen = 'blocked') dokunulmaz.
+      for (const e of next.vip_senders || []) {
+        db.prepare("UPDATE messages SET category = 'important' WHERE category_source IN ('rule','ai') AND from_email = ?").run(e);
+        db.prepare("UPDATE messages SET screen = NULL WHERE screen = 'pending' AND from_email = ?").run(e);
       }
       // Anahtar, kaydedildiği sağlayıcı ve adrese bağlıdır: biri değişirse eski anahtar yeni adrese gitmesin diye silinir.
       if (['ai_provider', 'ai_base_url'].some((k) => k in next && next[k] !== cur[k])) db.prepare("DELETE FROM settings WHERE key = 'ai_key_enc'").run();

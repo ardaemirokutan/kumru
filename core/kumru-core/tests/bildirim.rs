@@ -146,7 +146,7 @@ async fn bildirim_kurallari() {
     patch(&app, json!({ "notify_scope": "off" })).unwrap();
     gelsin("elif@example.net", "Kapalıyken", "important", "a10", &[]).await;
     assert_eq!(got(&mut rx), [json!("Bülten 3")]);
-    assert!(patch(&app, json!({ "notify_scope": "vip" })).is_err());
+    assert!(patch(&app, json!({ "notify_scope": "hepsi" })).is_err());
 
     // Engellenen gönderici "Hepsi"nde bile bildirilmez. (Sessize alınmış konuşmanın postası arşive gider, bildirim çıkmaz: arşiv
     // sunucu ister, burada arka uç yok; Node testi ve kenar GreenMail testleri sınıyor.)

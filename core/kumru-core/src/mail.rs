@@ -302,11 +302,13 @@ pub const GROUP_MS: i64 = 10 * 60 * 1000;
 fn should_notify(app: &App, db: &Connection, m: &Obj) -> Res<bool> {
     let s = settings::get(app, db)?;
     let cat = gs(m, "category");
-    let ok = match gs(&s, "notify_scope") {
+    // Önemli gönderen (vip_senders) her kapsamda bildirilir (off hariç); 'vip' kapsamında yalnız onlar.
+    let vip = crate::store::is_vip(app, db, gs(m, "from_email"))?;
+    let ok = (vip && gs(&s, "notify_scope") != "off") || match gs(&s, "notify_scope") {
         "all" => true,
         "school" => cat == "important" || cat == "school",
         "approved" => exists(db, "SELECT 1 FROM contacts WHERE email = ? AND (sent_to = 1 OR screen = 'accepted')", [gs(m, "from_email")])?,
-        "off" => false,
+        "off" | "vip" => false,
         _ => cat == "important",
     };
     let now = app.now();
@@ -626,5 +628,40 @@ pub async fn unsubscribe(app: &App, body: &Obj) -> Res<J> {
             Ok(json!({ "ok": true, "method": "mailto", "outbox_id": r["id"], "to": mt["to"], "subject": subject, "send_at": r["send_at"] }))
         }
         _ => Err(bad("method 'one_click' ya da 'mailto' olmalı (bağlantı için arayüz url'i açar)")),
+    }
+}
+
+/// Takvim davetine yanıt (yalnız kullanıcı düğmeye basınca): düzenleyene METHOD:REPLY .ics ekli posta, olağan geri alma süresiyle
+/// kuyruğa (src/mail.js respondInvite).
+pub fn respond_invite(app: &App, db: &Connection, body: &Obj) -> Res<J> {
+    let response = gs(body, "response");
+    if crate::ics::partstat(response).is_none() {
+        return Err(bad("response 'accepted', 'tentative' ya da 'declined' olmalı"));
+    }
+    let m = row(db, "SELECT * FROM messages WHERE id = ?", [Sql::from(safe_int(g(body, "message_id")))])?.ok_or_else(|| err(404, "not_found", "posta yok"))?;
+    let a = blob(db, "SELECT content FROM attachments WHERE message_id = ? AND content IS NOT NULL AND (lower(mime) LIKE 'text/calendar%' OR lower(filename) LIKE '%.ics') ORDER BY id LIMIT 1", [gi(&m, "id")])?;
+    let cal = a.map(|c| crate::ics::parse_ics(&String::from_utf8_lossy(&c))).unwrap_or(J::Null);
+    let org = cal["organizer"]["email"].as_str().unwrap_or("").to_string();
+    if cal["method"].as_str() != Some("REQUEST") || cal["cancelled"] == J::Bool(true) || cal["uid"].is_null() || org.is_empty() {
+        return Err(err(400, "no_invite", "Bu postada yanıtlanabilir takvim daveti yok"));
+    }
+    let acc = row(db, "SELECT name, email FROM accounts WHERE id = ?", [gi(&m, "account_id")])?.unwrap_or_default();
+    let ics = crate::ics::reply_ics(&cal, gs(&acc, "name"), &gs(&acc, "email").to_lowercase(), response, now_ms());
+    // RFC 5545 §3.7.2: MIME method parametresi takvimin METHOD'uyla aynı olmalı (istemciler yanıtı bununla tanır).
+    let up = crate::outbox::save_upload(db, Some("invite.ics"), "text/calendar; method=REPLY", ics.as_bytes())?;
+    let label = match (gs(&settings::get(app, db)?, "language") == "en", response) {
+        (true, "accepted") => "Accepted", (true, "tentative") => "Tentative", (true, _) => "Declined",
+        (false, "accepted") => "Kabul edildi", (false, "tentative") => "Belki", (false, _) => "Reddedildi",
+    };
+    let summary = re!(r"\s+").replace_all(cal["summary"].as_str().unwrap_or(""), " ").trim().to_string();
+    let subject = if summary.is_empty() { label.to_string() } else { format!("{label}: {summary}") };
+    let p = json!({ "account_id": m["account_id"], "to": [{ "name": cal["organizer"]["name"], "email": org }], "subject": subject, "text": subject,
+        "attachments": [up["id"]], "reply_to_message_id": m["id"] });
+    match crate::outbox::queue_send(app, db, p.as_object().unwrap_or(&Obj::new())) {
+        Ok(r) => Ok(json!({ "ok": true, "response": response, "outbox_id": r["id"], "to": org, "subject": subject, "send_at": r["send_at"] })),
+        Err(e) => {
+            exec(db, "DELETE FROM uploads WHERE id = ?", [gi(up.as_object().unwrap_or(&Obj::new()), "id")])?;
+            Err(e)
+        }
     }
 }

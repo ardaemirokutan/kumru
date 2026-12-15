@@ -145,7 +145,9 @@ pub fn build(m: &Outgoing) -> Vec<u8> {
     if !m.files.is_empty() {
         let mut parts = vec![body];
         for f in &m.files {
-            let mime = if f.mime.is_ascii() && f.mime.contains('/') && !f.mime.contains(['\r', '\n', ' ', ';']) { f.mime.as_str() } else { "application/octet-stream" };
+            // Tür ve isteğe bağlı basit parametreler (ör. "text/calendar; method=REPLY"); başka her şey octet-stream.
+            let ok = crate::re!(r"^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+(; ?[A-Za-z0-9_-]+=[A-Za-z0-9_.-]+)*$").is_match(&f.mime);
+            let mime = if ok { f.mime.as_str() } else { "application/octet-stream" };
             // ASCII ad düz, değilse yalnız RFC 2231 biçimi (ikisi birlikte verilince bazı ayrıştırıcılar ASCII yedeği seçiyor).
             let safe = f.filename.replace(['\r', '\n'], " ");
             let name = if safe.bytes().all(|b| (0x20..0x7f).contains(&b) && b != b'"' && b != b'\\') { format!("filename=\"{safe}\"") } else { format!("filename*=UTF-8''{}", enc_uri(&safe)) };
@@ -187,6 +189,23 @@ mod tests {
         assert_eq!(p.date_ms, Some(1_700_000_000_000));
         let a = &p.attachments[0];
         assert_eq!((a.filename.as_str(), a.content.as_deref()), ("yıllık rapor.bin", Some(&[0u8, 159, 255, 10, 13][..])));
+    }
+
+    #[test]
+    fn mime_parameters_kept_only_when_simple() {
+        let one = |mime: &str| {
+            let raw = build(&Outgoing {
+                from: Addr { name: String::new(), email: "a@example.com".into() }, to: &[Addr { name: String::new(), email: "b@example.net".into() }], cc: &[],
+                subject: "s", text: "t", html: None, message_id: "<m@example.com>", in_reply_to: None, references: &[], date_ms: 1_700_000_000_000,
+                files: vec![File { filename: "invite.ics".into(), mime: mime.into(), content: b"BEGIN:VCALENDAR".to_vec() }],
+            });
+            String::from_utf8(raw).unwrap()
+        };
+        // RSVP: method parametresi takvimin METHOD'uyla aynı olmalı (RFC 5545 §3.7.2).
+        assert!(one("text/calendar; method=REPLY").contains("\r\nContent-Type: text/calendar; method=REPLY\r\n"));
+        for bad in ["text/calendar; method=REPLY\r\nX-Evil: 1", "text/calendar; a=\"b\"", "text calendar", "text/calendar;method"] {
+            assert!(one(bad).contains("\r\nContent-Type: application/octet-stream\r\n"), "{bad}");
+        }
     }
 
     #[test]

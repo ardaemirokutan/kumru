@@ -72,7 +72,7 @@ const htmls = [hostile, ...new Set(tables.messages.map((m) => m.html).filter(Boo
 ];
 const cid = (c) => (c === 'logo@x' ? 'data:image/png;base64,AAAA' : null);
 const proxy = (u) => `http://127.0.0.1:7878/img?u=${encodeURIComponent(u)}`;
-const queries = ['from:"Ali Veli" has:attachment is:unread fatura "son ödeme" in:inbox x\' OR 1=1 --', '', 'to:deniz subject:Rapor category:invoice is:starred is:read has:ek in:yok bilinmeyen:deger', 'is:okunmamış is:yıldızlı "tırnak içi" a"b', 'from:ELIF kahvaltı', 'from:İREM to:ÇAĞLA subject:"Işık Deneyi" in:"Okul/Duyurular" in:İNBOX "Son Ödeme" ılık after:2026-1-5 IS:UNREAD'];
+const queries = ['is:vip is:önemli fatura', 'from:"Ali Veli" has:attachment is:unread fatura "son ödeme" in:inbox x\' OR 1=1 --', '', 'to:deniz subject:Rapor category:invoice is:starred is:read has:ek in:yok bilinmeyen:deger', 'is:okunmamış is:yıldızlı "tırnak içi" a"b', 'from:ELIF kahvaltı', 'from:İREM to:ÇAĞLA subject:"Işık Deneyi" in:"Okul/Duyurular" in:İNBOX "Son Ödeme" ılık after:2026-1-5 IS:UNREAD'];
 const otp = [
   ['Doğrulama kodunuz', 'Merhaba, doğrulama kodunuz: 482913. Kimseyle paylaşmayın.'], ['', 'Your verification code is 771 204'], ['', '123456 is your Example verification code'],
   ['482913 doğrulama kodunuz', ''], ['', 'G-482913 is your Google verification code.'], ['', 'Giriş kodu 9912 (10 dakika geçerli)'], ['', 'Tek kullanımlık şifreniz 55667788, 3 dakika geçerlidir.'],
@@ -98,6 +98,10 @@ const warn = [['Elif Kaya', 'elif@example.net', AR_PASS], ['Elif Kaya', 'elif@ex
   ['Ali (Google Cloud ekibinden)', 'ali@example.net', null], ['Applegate Çiftliği', 'x@example.org', null], ['destek@banka.example.com', 'x@baska.example.net', null], ['ali@example.net', 'ali@posta.example.net', null],
   ['PayPal', 'x@kotu.example.net', 'mx.example.com; dmarc=fail'], ['İş Bankası', 'x@kotu.example.net', null], ['İŞ BANKASI, Şube', 'bilgi@isbank.com.tr', null], ['ＰａｙＰａｌ', 'x@kotu.example.net', null], ['Yapı Kredi', 'x@yapikredi.com.tr', null], ['', '', null]];
 const icsList = [
+  ['BEGIN:VCALENDAR', 'METHOD:REQUEST', 'BEGIN:VEVENT', 'UID:abc-123@takvim.example.com', 'SEQUENCE:2', 'DTSTART:20261220T100000Z', 'ORGANIZER:mailto:o@example.com',
+    'ATTENDEE;CN=Ben;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:ben@example.com', 'ATTENDEE;PARTSTAT=accepted;CN="Can, Y":MAILTO:Can@example.net', 'ATTENDEE:mailto:d@example.net', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n'),
+  ['BEGIN:VCALENDAR', 'BEGIN:VEVENT', 'DTSTART:20261220', 'SEQUENCE:x', ...Array.from({ length: 55 }, (_, i) => `ATTENDEE:mailto:k${i}@example.com`), 'END:VEVENT', 'END:VCALENDAR'].join('\n'),
+  'BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:20261220\nSEQUENCE:99999999\nUID: u1 \nEND:VEVENT\nEND:VCALENDAR',
   ['BEGIN:VCALENDAR', 'METHOD:REQUEST', 'BEGIN:VEVENT', 'SUMMARY:Proje toplantısı\\, 2. tur', 'LOCATION:Oda 3\\nKat 2', 'DTSTART;TZID=Europe/Istanbul:20261215T140000', 'DTEND;TZID=Europe/Istanbul:20261215T150000',
     'ORGANIZER;CN="Selin Aydın":MAILTO:Selin@Sirket.example.com', 'ATTENDEE:mailto:a@example.com', 'ATTENDEE:mailto:b@example.com', 'BEGIN:VALARM', 'SUMMARY:alarm', 'ATTENDEE:mailto:x@example.com', 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n'),
   'BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART;VALUE=DATE:20261224\nSTATUS:CANCELLED\nEND:VEVENT\nEND:VCALENDAR', 'BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:20261224T090000Z\nEND:VEVENT', 'saçma', 'BEGIN:VEVENT\nSUMMARY:tarihsiz\nEND:VEVENT',

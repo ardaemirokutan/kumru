@@ -1,5 +1,12 @@
 # Kumru API sözleşmesi (v0.4)
 
+## v0.7 motor (2026-12-15) - arayüz için özet
+Node ve Rust motorunda aynı; hepsi ekleme, eski arayüz bozulmaz. Şema değişmedi (yeni ayar `settings` tablosunda).
+- **Önemli göndericiler (VIP)** (§12, §6): ayar `vip_senders` (adres listesi); bu adreslerin postası Önemli'ye düşer (eskiler de), screener'a takılmaz, bildirimi her kapsamda (`off` hariç) gelir; yeni `notify_scope: "vip"` yalnız onları bildirir. Liste öğesinde `vip`, aramada `is:vip` (`is:önemli`).
+- **Kişi kartı** (§9): `GET /api/contacts/:email`.
+- **Takvim daveti** (§7): `calendar` içinde `attendee_list`, `uid`, `sequence`; davete yanıt `POST /api/calendar/respond`.
+- **Listenin tamamını seç** (§8): `POST /api/actions` kimlik yerine `query` alabilir; yanıtta `more`.
+
 ## v0.6 motor (2026-12-10) - arayüz için özet
 Node ve Rust motorunda aynı; hepsi ekleme, eski arayüz bozulmaz. Davranışı değişen yer **[DAVRANIŞ]** ile işaretli.
 - **Arama** (§6): yeni `GET /api/search` (uygulanan süzgeçler + `sort=relevance`); `in:<klasör adı/yolu>`, `before:/after:` için `bugün`/`dün`/`hafta`; **[DAVRANIŞ]** tırnaklı ifade artık tam ifade (önek değil); Türkçe ı/İ ve büyük harf eşdeğerliği (`from:İREM` = `irem`, `isik` = `ışık`). Şema göçü 4 arama dizinini yeniden kurar.
@@ -325,7 +332,7 @@ Yanıt:
      "date": 1796667497000, "sort_date": 1796667497000,
      "category": "important", "needs_reply": true,
      "snoozed_until": null, "woke": false, "folder_roles": ["inbox", "sent"],
-     "muted": false, "reminded": false, "otp": null}
+     "muted": false, "reminded": false, "otp": null, "vip": false}
   ],
   "next_cursor": "1796401690000:19"
 }
@@ -334,6 +341,7 @@ Yanıt:
 - `next_cursor` `null` ise son sayfadır. Sonsuz kaydırmada aynı parametreler + `cursor` ile çağırın.
 - `needs_reply`: "yanıt bekliyor" işareti: son gelen posta Önemli; bir kişiden (otomatik/no-reply/bülten başlıklı ya da rol adresi, ör. `satis@`, `destek@`, `bilgi@`, `siparis@` değil); kullanıcı **Kime**'de (yalnız Bilgi'de değil); takvim daveti değil (`Davet:`/`Invitation:` konusu ya da `.ics` eki); alıntı dışı metinde gerçek soru/istek var (bağlantılardaki `?` sayılmaz; "lütfen", "could you" gibi istekler sayılır); yanıtlanmamış ve konuşmada son postayı kullanıcı yazmamış. AI sınıflandırması bu işareti yalnız bu koşulları sağlayan postaya koyabilir; Bugün özetinde `kind: "waiting"` de yalnız böyle postada çıkar. `count`: konuşmadaki posta sayısı. `folder_roles`: konuşmanın postalarının bulunduğu klasör rolleri.
 - v0.2 alanları: `otp` → `null` ya da `{"code": "482913", "message_id": 58, "date": 1796660890000}`: konuşmadaki en yeni doğrulama kodu (yerelde, AI'sız algılanır). Satırda "Kodu kopyala" düğmesi gösterin (`navigator.clipboard.writeText(code)`); eski kodu (ör. `date` 1 saatten eski) göstermemek arayüzün kararıdır. `muted`: konuşma sessize alınmış (§17.3). `reminded`: "yanıt gelmedi" hatırlatması doldu; konuşma gelen kutusunda en başta durur ("Yanıt gelmedi" rozeti; kapatmak için §17.6).
+- `vip` (v0.7): konuşmada önemli göndericiden (`vip_senders`, §12) posta var. Satırda yıldız/rozet için.
 - `box=inbox` ertelenmiş, onay bekleyen (screener) ve reddedilmiş göndericilerin postalarını **içermez**. `box=all` çöp ve spam dışındaki her şeydir.
 - Yerel taslaklar ayrı uçtadır (`/api/drafts`); `box=drafts` yalnız sunucudaki Taslaklar klasörünü gösterir.
 
@@ -345,6 +353,7 @@ Boşlukla ayrılan her parça VE ile birleşir. Düz sözcükler gönderen, konu
 | `from:elif`, `to:can`, `subject:fatura`, `subject:"q4 raporu"` | Alanda geçen metin |
 | `has:attachment` (ya da `has:ek`) | Eki olanlar |
 | `is:unread`, `is:read`, `is:starred` (Türkçe: `okunmamış`, `okunmuş`, `yıldızlı`) | Durum |
+| `is:vip` (ya da `is:önemli`, v0.7) | Önemli göndericilerden (`vip_senders`) gelenler |
 | `in:inbox` / `sent` / `drafts` / `archive` / `trash` / `spam` | Klasör rolü |
 | `category:invoice` | Kategori |
 | `after:2026-12-01`, `before:2026-12-31` | Tarih (yerel gün). v0.6: `bugün`/`today`, `dün`/`yesterday`, `hafta`/`week` (yerel gün başı; `hafta` = 7 gün önce). Örnek: `after:hafta`, `before:bugün` |
@@ -436,9 +445,16 @@ Kullanıcının kendi adresinden geliyormuş gibi görünen **gelen** postada da
 {"summary": "Ürün yol haritası toplantısı", "location": "Toplantı odası 2 (3. kat)",
  "start": {"date": "2026-12-11", "time": "11:00", "all_day": false, "utc": true, "tzid": null, "epoch": 1796986800000},
  "end": {"date": "2026-12-11", "time": "12:00", "all_day": false, "utc": true, "tzid": null, "epoch": 1796990400000},
- "organizer": {"name": "Selin Aydın", "email": "selin@sirket.example.com"}, "attendees": 2, "method": "REQUEST", "cancelled": false}
+ "organizer": {"name": "Selin Aydın", "email": "selin@sirket.example.com"}, "attendees": 2,
+ "attendee_list": [{"name": "Deniz", "email": "deniz@example.com", "status": "needs-action"}, {"name": "", "email": "can@example.net", "status": "accepted"}],
+ "uid": "abc-123@takvim.example.com", "sequence": 0, "method": "REQUEST", "cancelled": false}
 ```
-`start.utc: true` ise `epoch` kesin andır: kullanıcının saat dilimine çevirip gösterin. `utc: false` ise `date`/`time` etkinliğin kendi yerel saatidir (`tzid` doluysa yanına yazın, ör. "14:00 (Europe/Istanbul)"); sunucu saat dilimi çevirmez. Tüm gün etkinlikte yalnız `{"date", "all_day": true}` gelir. `end`, `location`, `organizer` `null` olabilir. `cancelled: true` ise "İptal edildi" yazın. Yalnız özet gösterilir; davete yanıt gönderme yoktur. Yinelenen etkinliklerde yalnız ilk tarih gelir.
+`start.utc: true` ise `epoch` kesin andır: kullanıcının saat dilimine çevirip gösterin. `utc: false` ise `date`/`time` etkinliğin kendi yerel saatidir (`tzid` doluysa yanına yazın, ör. "14:00 (Europe/Istanbul)"); sunucu saat dilimi çevirmez. Tüm gün etkinlikte yalnız `{"date", "all_day": true}` gelir. `end`, `location`, `organizer` `null` olabilir. `cancelled: true` ise "İptal edildi" yazın. v0.7: `attendee_list` katılımcılar (en çok 50; `attendees` toplam sayıdır), `status` davetteki yanıt durumu (`needs-action`, `accepted`, `tentative`, `declined`, küçük harf; davet gönderildiği andaki durumdur, sonradan güncellenmez). `uid` (yoksa `null`) ve `sequence` (yoksa 0) yanıt için. Yinelenen etkinliklerde yalnız ilk tarih gelir.
+
+##### `POST /api/calendar/respond` - davete yanıt (v0.7)
+İstek: `{"message_id": 25, "response": "accepted" | "tentative" | "declined"}`. Yalnız kullanıcı düğmeye basınca çağrılır. Düğmeleri `calendar.method === "REQUEST"`, `cancelled: false` ve `uid` doluyken gösterin.
+Yanıt: `{"ok": true, "response": "accepted", "outbox_id": 9, "to": "selin@sirket.example.com", "subject": "Kabul edildi: Ürün yol haritası toplantısı", "send_at": 1796671700683}`.
+Düzenleyene (`organizer`) `METHOD:REPLY` içeren `invite.ics` ekli (`text/calendar; method=REPLY`; kuyruk/taslakta `attachment_files[].mime` da böyle görünür) bir posta, olağan geri alma süresiyle (§9 `undo_send_seconds`) kuyruğa girer; "Geri al" için `DELETE /api/outbox/:id` (taslağa döner). Konu `language` ayarı `en` ise İngilizce (`Accepted`/`Tentative`/`Declined`), değilse Türkçe (`Kabul edildi`/`Belki`/`Reddedildi`). Gidince asıl posta `answered` olur. Kullanıcının takvimine etkinlik eklenmez (Kumru takvim tutmaz). Hatalar: `400 bad_request` (`response` bu üç metinden biri değil), `404 not_found`, `400 no_invite` (postada yanıtlanabilir davet yok: `.ics` yok/indirilmemiş, `METHOD:REQUEST` değil, iptal edilmiş, `UID` ya da düzenleyen yok).
 
 #### Büyük ekler (tembel indirme, v0.2)
 `attachment_lazy_bytes` ayarından (varsayılan 1 MB) büyük ekler ilk eşitlemede indirilmez; ek nesnesi `state: "remote"` ile gelir. Kullanıcı eki açınca/indirince `GET /api/attachments/:id` eki posta sunucusundan çeker, yerelde saklar ve döndürür (sonraki isteklerde hazırdır). İndirme sürerken `attachment` olayları yayılır (§3). Hatalar: `409 attachment_unavailable` (posta az önce taşındı, eşitlemeden sonra yeniden deneyin), `502 attachment_download_failed` (sunucuya ulaşılamadı ya da ek sunucudan silinmiş). `state: "remote"` olan gömülü görseller (`inline: true`) `html_view` içinde gösterilmez. İletilen (`forward_attachment_ids`) uzak ekler gönderim sırasında kendiliğinden indirilir.
@@ -491,6 +507,8 @@ Yalnız `html_view` içindeki hazır adreslerle kullanılır; arayüz bu adresi 
 | `spam` / `not_spam` | Spam'e taşır / gelen kutusuna geri alır |
 | `inbox` | Gelen kutusuna taşır (arşivden çıkar) |
 | `move` | `"folder_id": 7` klasörüne taşır (aynı hesabın klasörü olmalı) |
+
+**Listenin tamamını seç (v0.7):** kimlik yerine `query` verilebilir: `{"action": "read", "query": {"box": "inbox", "tab": "newsletter"}}`. `query` alanları `GET /api/threads` parametreleriyle aynıdır (`box`, `tab`, `folder_id`, `account_id`, `q`); eşleşen konuşmalardan en çok 1000'i işlenir. Yanıt olağan yanıta ek olarak `"more": true | false` ve `"next_cursor": "..." | null` taşır; `more: true` ise kalanlar için aynı istek `"cursor": <next_cursor>` eklenerek yeniden gönderilir. İmleç liste sırasındaki konumdur: eylem konuşmaları listeden düşürse de (arşiv) düşürmese de (okundu, yıldız) kalanlara ilerler, aynı konuşmalar yeniden seçilmez. Her çağrı kendi `undo_token`'ını döner. `move` için hedef üst düzeyde `folder_id` ile verilir (`query.folder_id` kaynak klasördür): `{"action": "move", "query": {"box": "inbox", "tab": "newsletter"}, "folder_id": 7}`. Eşleşen yoksa `{"ok": true, "affected": 0, "undo_token": null, "more": false, "next_cursor": null}`. `query` ile `thread_ids`/`message_ids` birlikte verilirse, `query` nesne değilse, `cursor` metin değilse ya da `box` geçersizse `400`.
 
 Yanıt:
 ```json
@@ -572,6 +590,14 @@ Alıcı kutusuna yazarken öneri için. Önce kullanıcının kendisinin posta y
 {"contacts": [{"name": "Elif Kaya", "email": "elif@example.net"}]}
 ```
 
+### `GET /api/contacts/:email` - kişi kartı (v0.7)
+Adres URL kodlanır (`/api/contacts/elif%40example.net`); büyük/küçük harf duyarsız.
+```json
+{"contact": {"email": "elif@example.net", "name": "Elif Kaya", "vip": false, "sender_status": null, "images": false,
+  "received": 12, "sent": 4, "first_date": 1790000000000, "last_received": 1796671690683, "last_sent": 1796600000000}}
+```
+`received`: bu adresten gelen posta (çöp/spam hariç; Gmail etiket kopyaları bir sayılır). `sent`: Gönderilenler'deki, Kime/Bilgi'de bu adres olan posta. `name`: en son postadaki görünen ad (yoksa `""`). `sender_status`: postadaki alanla aynı (`accepted`, `blocked` ya da `null`). `images`: "görselleri hep göster" (§11). `vip`: `vip_senders` içinde mi (değiştirmek için `PATCH /api/settings`). Tarihler yoksa `null`. Hiç postası ve kaydı olmayan adres `404 not_found`. Yazışmaların listesi için `GET /api/search?q=from:<adres>`.
+
 ## 10. Erteleme (snooze)
 
 ### `POST /api/snooze`
@@ -615,7 +641,7 @@ Hatalar: `400 no_unsubscribe`, `no_one_click`, `no_mailto`; `502 blocked_address
  "screener": false, "screener_asked": false, "screener_since": 0, "sync_limit": 500,
  "attachment_lazy_bytes": 1048576, "notify": true, "images_auto": false,
  "ai_provider": null, "ai_model": "", "ai_base_url": "", "ai_mask": true,
- "ai_enabled": true, "attachment_keep_days": 0, "school_domains": [],
+ "ai_enabled": true, "attachment_keep_days": 0, "school_domains": [], "vip_senders": [],
  "ai_features": {"summary": true, "auto_summary": true, "draft": true, "classify": false, "ask": true, "rules": true, "today": true, "rewrite": true, "translate": true},
  "ai_has_key": false,
  "oauth_microsoft_client_id": "", "oauth_google_client_id": "", "oauth_google_has_secret": false}
@@ -629,7 +655,8 @@ Hatalar: `400 no_unsubscribe`, `no_one_click`, `no_mailto`; `502 blocked_address
 | `attachment_lazy_bytes` (v0.2) | 0-104857600. Bundan büyük ekler istenince indirilir (§7); `0` = bütün ekler hemen indirilir |
 | `images_auto` | Varsayılan `false`. `true` ise uzak görseller her postada, bir kerelik/gönderici izni beklenmeden görsel vekili üzerinden yüklenir (`images_shown: true`); gönderen postayı açtığını görebilir |
 | `notify` (v0.2) | `false` ise sunucu `new_mail` olayı yaymaz (yeni Önemli posta bildirimi kapalı). Tarayıcı bildirim iznini arayüz ayrıca ister |
-| `notify_scope` (v0.6) | Varsayılan `important`. Hangi yeni postalar bildirilir (tarayıcı `new_mail` ve telefon push'u ortak): `important` yalnız Önemli, `approved` yalnız onaylı göndericiler (screener'da kabul edilen ya da kullanıcının yazdığı adres; kategori fark etmez), `school` Önemli + Okul, `all` gelen kutusuna düşen hepsi, `off` hiçbiri. Engellenen, onay bekleyen ve sessize alınmış konuşma hiçbir kapsamda bildirilmez; aynı konuşmadan 10 dk içinde art arda gelenler tek bildirim olur |
+| `notify_scope` (v0.6) | Varsayılan `important`. Hangi yeni postalar bildirilir (tarayıcı `new_mail` ve telefon push'u ortak): `important` yalnız Önemli, `vip` (v0.7) yalnız önemli göndericiler (`vip_senders`), `approved` yalnız onaylı göndericiler (screener'da kabul edilen ya da kullanıcının yazdığı adres; kategori fark etmez), `school` Önemli + Okul, `all` gelen kutusuna düşen hepsi, `off` hiçbiri. Engellenen, onay bekleyen ve sessize alınmış konuşma hiçbir kapsamda bildirilmez; aynı konuşmadan 10 dk içinde art arda gelenler tek bildirim olur |
+| `vip_senders` (v0.7) | Varsayılan `[]`. Önemli göndericiler (e-posta adresi listesi, en çok 500; boşluk ve büyük harf temizlenir, tekrar atılır). Bu adreslerden gelen posta Önemli sekmesine düşer (eklenince var olan postaları da taşınır ve onay bekleyenler gelen kutusuna girer, engellenenler engelli kalır; sonradan eklenen `school_domains` bu göndericileri Okul'a taşımaz; elle verilen ya da kullanıcı kuralının kategorisine dokunulmaz; listeden çıkarılanın eski postaları Önemli'de kalır), screener açıkken onay beklemez ve `notify_scope` `off` değilse her kapsamda bildirilir. Liste öğesinde `vip: true`, aramada `is:vip` |
 | `quiet_hours` (v0.6) | Varsayılan `""` (kapalı). `"SS:DD-SS:DD"` (gece yarısını aşabilir, ör. `"23:00-07:00"`): bu aralıkta bildirim gitmez (posta gelir, rozet sayar) |
 | `quiet_tz_offset` (v0.6) | Varsayılan `-180` (Türkiye). Sessiz saatlerin saat dilimi, JS `Date.getTimezoneOffset()` değeri (-840..840); arayüz `quiet_hours` ile birlikte cihazınkini yazar |
 | `badge_scope` (v0.6) | Varsayılan `important`. Rozet kapsamı: `important`, `inbox`, `off` (§5 `counts.badge`) |
