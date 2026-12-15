@@ -1,66 +1,79 @@
-/* Kumru tasarım tokenları: "yerli" görünüm. Saf beyaz / gerçek siyah zemin, gruplanmış gri yüzeyler, tek canlı vurgu (mavi). */
-/* Sistem yazı tipi olmayan cihazlar (Linux vb.) için yedek: Inter 4.1, SIL OFL 1.1 (web/fonts/Inter-LICENSE.txt). */
-@font-face { font-family: "Kumru Inter"; src: url("/fonts/InterVariable.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
+/* Kumru tasarım tokenları: "modern Iconly" dili (yerel uygulamayla aynı aile, app/packages/ui/src/theme.ts).
+   Açık: #EFEFF1 zemin + beyaz büyük yuvarlak kartlar + çok hafif gölge. Koyu: sıcak siyah + cam kart. Birincil düğme ve seçili öğe siyah dolu. */
+/* Plus Jakarta Sans, SIL OFL 1.1 (web/fonts/PlusJakartaSans-OFL.txt). Latin + Latin-Ek-A (Türkçe dahil) alt kümesi, yerel dosya; dış CDN yok. */
+@font-face { font-family: "Kumru Jakarta"; src: url("/fonts/PlusJakartaSans-Regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "Kumru Jakarta"; src: url("/fonts/PlusJakartaSans-Medium.woff2") format("woff2"); font-weight: 500; font-style: normal; font-display: swap; }
+@font-face { font-family: "Kumru Jakarta"; src: url("/fonts/PlusJakartaSans-SemiBold.woff2") format("woff2"); font-weight: 600; font-style: normal; font-display: swap; }
+@font-face { font-family: "Kumru Jakarta"; src: url("/fonts/PlusJakartaSans-Bold.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: "Kumru Jakarta"; src: url("/fonts/PlusJakartaSans-ExtraBold.woff2") format("woff2"); font-weight: 800 900; font-style: normal; font-display: swap; }
 :root {
-  --font: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", Roboto, "Kumru Inter", system-ui, "Helvetica Neue", Arial, sans-serif;
-  --font-display: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", Roboto, "Kumru Inter", system-ui, "Helvetica Neue", Arial, sans-serif;
+  --font: "Kumru Jakarta", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, "Helvetica Neue", Arial, sans-serif;
+  --font-display: var(--font);
   --font-serif: var(--font-display);   /* eski ad; serif kullanılmıyor */
   --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, Menlo, monospace;
 
-  --base: #ffffff;        /* düz liste zemini */
-  --bg: #f2f2f7;          /* gruplanmış zemin: okuma bölmesi, sayfalar */
+  --base: #efeff1;        /* zemin: kenar çubuğu, liste ve okuma aynı gri; kartlar üstünde durur */
+  --bg: #efeff1;
   --surface: #ffffff;     /* kart, hücre, kutu */
   --raised: #ffffff;      /* menü, sayfa (sheet), pencere */
-  --side: rgba(244, 244, 248, .86);   /* kenar çubuğu malzemesi */
-  --bar: rgba(255, 255, 255, .78);    /* liste üstü çubuk malzemesi */
-  --bar-bg: rgba(242, 242, 247, .8);  /* gruplanmış zemin üstü çubuk */
-  --glass: rgba(250, 250, 252, .82);  /* yüzen çubuk, menü */
-  --surface-2: rgba(118, 118, 128, .12);  /* dolgu: arama alanı, gri düğme */
-  --fill-2: rgba(118, 118, 128, .2);      /* basılı / üzerine gelme */
-  --line: rgba(60, 60, 67, .16);
-  --line-strong: rgba(60, 60, 67, .3);
-  --text: #0a0a0c;
-  --text-2: #45454d;
-  --text-3: #68686e;
-  --accent: #0060df;
-  --accent-fill: #0060df;
-  --accent-hover: #0052c2;
-  --accent-soft: rgba(0, 96, 223, .12);
+  --side: transparent;
+  --bar: rgba(239, 239, 241, .86);    /* kayan çubuk malzemesi */
+  --bar-bg: rgba(239, 239, 241, .86);
+  --glass: rgba(255, 255, 255, .88);  /* yüzen çubuk, menü */
+  --surface-2: rgba(17, 17, 20, .06);  /* dolgu: gri düğme, iz */
+  --fill-2: rgba(17, 17, 20, .1);      /* basılı / üzerine gelme */
+  --line: rgba(17, 17, 20, .1);
+  --line-strong: rgba(17, 17, 20, .3);
+  --text: #111114;
+  --text-2: #3e3e45;
+  --text-3: #66666e;
+  --accent: #4450e0;
+  --accent-fill: #4450e0;
+  --accent-hover: #3541c9;
+  --accent-soft: rgba(68, 80, 224, .12);
   --on-accent: #ffffff;
-  --slate: #68686e;
+  --ink: #111114;         /* birincil düğme, seçili hap: siyah dolu */
+  --on-ink: #ffffff;
+  --ink-hover: #2a2a30;
+  --tile: #f3f3f6;        /* kart içi karo */
+  --slate: #66666e;
   --ok: #17753a;
-  --ok-fill: #30b955;     /* anahtar (switch) */
+  --ok-fill: #2fb672;     /* anahtar (switch) */
   --warn: #9a5200;
-  --warn-soft: rgba(255, 149, 0, .16);
-  --danger: #d1001f;
+  --warn-soft: rgba(237, 173, 76, .22);
+  --danger: #c42b21;
   --danger-fill: #d1001f;
-  --danger-soft: rgba(255, 59, 48, .12);
-  --sw-snooze: #ff9f0a; --sw-snooze-ink: #2e1a00;
-  --sw-archive: #0060df; --sw-archive-ink: #ffffff;
-  --focus: #0060df;
-  --inv-bg: rgba(38, 38, 42, .88); --inv-text: #ffffff; --inv-accent: #7dbbff;
+  --danger-soft: rgba(238, 83, 73, .12);
+  --sw-snooze: #edad4c; --sw-snooze-ink: #2e1a00;
+  --sw-archive: #4450e0; --sw-archive-ink: #ffffff;
+  --focus: #4450e0;
+  --inv-bg: rgba(17, 17, 20, .94); --inv-text: #ffffff; --inv-accent: #9098ff;
   --paper: #ffffff;       /* e-posta HTML'i her temada açık kâğıt üstünde */
-  --shadow-1: 0 1px 2px rgba(0, 0, 0, .06), 0 2px 8px rgba(0, 0, 0, .06);
-  --shadow: 0 0 0 .5px rgba(0, 0, 0, .08), 0 8px 24px rgba(0, 0, 0, .12), 0 24px 64px rgba(0, 0, 0, .16);
-  --scrim: rgba(0, 0, 0, .28);
+  --edge: rgba(17, 17, 20, .04);   /* kart kenarı */
+  --gloss: none;                    /* koyu temada kart üstü-sol parlaması */
+  --shadow-1: 0 2px 12px rgba(17, 17, 20, .06);   /* kart gölgesi (satır aralığına sığar) */
+  --shadow-btn: 0 2px 10px rgba(17, 17, 20, .08);
+  --shadow: 0 0 0 .5px rgba(17, 17, 20, .06), 0 8px 24px rgba(17, 17, 20, .12), 0 24px 64px rgba(17, 17, 20, .14);
+  --scrim: rgba(17, 17, 20, .35);
   --blur: saturate(180%) blur(22px);
 
-  --r-s: 8px; --r-m: 12px; --r-l: 18px; --r-xl: 24px;
+  --r-s: 12px; --r-m: 18px; --r-l: 26px; --r-xl: 36px;   /* çip < karo < kart < blok (yerel uygulamayla aynı) */
   /* Biçim değişkenleri: stiller (data-style) yalnız bunları ve renkleri değiştirir. */
-  --r-btn: 99px; --r-chip: 99px; --r-av: 50%; --r-item: 9px; --r-row: 12px; --r-field: 11px; --r-pop: 14px; --r-sheet: 22px; --r-float: 99px; --r-fab: 50%;
-  --title-w: 700; --title-ls: -.022em; --title-phone: 34px;
+  --r-btn: 99px; --r-chip: 99px; --r-av: 50%; --r-item: 14px; --r-row: 26px; --r-field: 99px; --r-pop: 22px; --r-sheet: 30px; --r-float: 99px; --r-fab: 50%;
+  --title-w: 800; --title-ls: -.02em; --title-phone: 34px;
   --label-tt: none; --label-ls: 0;
   --font-date: inherit;
-  --row-py: 10px; --row-line: var(--line);
-  --dot-w: 10px; --dot-h: 10px; --dot-r: 50%; --dot-mt: 15px; --dot-ml: 3px;
-  --av-ink: #ffffff; --av-over: linear-gradient(180deg, rgba(255, 255, 255, .2), rgba(255, 255, 255, 0) 70%);
+  --row-py: 14px; --row-line: transparent;
+  --dot-w: 10px; --dot-h: 10px; --dot-r: 50%; --dot-mt: 8px; --dot-ml: 3px;
+  --av-ink: #ffffff; --av-over: none;
   /* Seçili öğe (kenar çubuğu, liste satırı, menü): zemin, yazı, ikincil yazı, vurgu. */
-  --sel-bg: var(--accent-fill); --sel-ink: var(--on-accent); --sel-ink-2: var(--on-accent); --sel-ink-3: var(--on-accent); --sel-accent: var(--on-accent); --sel-soft: rgba(255, 255, 255, .22); --sel-warn: var(--on-accent);
+  --sel-bg: var(--ink); --sel-ink: var(--on-ink); --sel-ink-2: rgba(255, 255, 255, .82); --sel-ink-3: rgba(255, 255, 255, .72); --sel-accent: var(--on-ink); --sel-soft: rgba(255, 255, 255, .2); --sel-warn: var(--on-ink);
   --hit: 36px;            /* dokunmatikte 44px olur */
   --hit-s: 30px;          /* küçük denetimler; dokunmatikte yine 44px */
   --side-w: 264px;
   --bar-h: 52px;
   --hair: .5px;
+  --gap: 12px;            /* masaüstünde sütunlar ve kartlar arası */
   /* Yay eğrileri: sönümlü (taşmasız) ve hafif taşmalı; süreleri eğriyle birlikte hesaplandı. */
   --spring: cubic-bezier(.2, .9, .25, 1); --spring-t: .5s;
   --bounce: cubic-bezier(.2, 1.15, .3, 1); --bounce-t: .55s;
@@ -73,46 +86,52 @@
   }
 }
 :root[data-theme="dark"] {
-  --base: #000000;
-  --bg: #000000;
-  --surface: #1c1c1e;
-  --raised: #242426;
-  --side: rgba(22, 22, 24, .86);
-  --bar: rgba(0, 0, 0, .72);
-  --bar-bg: rgba(0, 0, 0, .72);
-  --glass: rgba(44, 44, 48, .8);
-  --surface-2: rgba(120, 120, 128, .24);
-  --fill-2: rgba(120, 120, 128, .36);
-  --line: rgba(84, 84, 88, .55);
-  --line-strong: rgba(110, 110, 116, .7);
-  --text: #ffffff;
-  --text-2: #d0d0d6;
-  --text-3: #9c9ca4;
-  --accent: #4aa3ff;
-  --accent-fill: #0a6af0;
-  --accent-hover: #2b7ff5;
-  --accent-soft: rgba(10, 132, 255, .22);
+  --base: #1c1917;        /* sıcak siyah */
+  --bg: #1c1917;
+  --surface: #2a2522;     /* cam kartın opak karşılığı (kaydırma eylemi altta kalır); .row-main/.msg üstüne parlama eklenir */
+  --raised: #2a2522;
+  --side: transparent;
+  --bar: rgba(28, 25, 23, .82);
+  --bar-bg: rgba(28, 25, 23, .82);
+  --glass: rgba(42, 37, 34, .86);
+  --surface-2: rgba(255, 255, 255, .08);
+  --fill-2: rgba(255, 255, 255, .14);
+  --line: rgba(255, 255, 255, .12);
+  --line-strong: rgba(255, 255, 255, .3);
+  --text: #f6f4f1;
+  --text-2: #cfcac4;
+  --text-3: #a39d96;
+  --accent: #9098ff;
+  --accent-fill: #4450e0;
+  --accent-hover: #5a65ee;
+  --accent-soft: rgba(144, 152, 255, .2);
   --on-accent: #ffffff;
-  --slate: #9c9ca4;
-  --ok: #3ddc6c;
-  --ok-fill: #30d158;
-  --warn: #ffb648;
-  --warn-soft: rgba(255, 159, 10, .2);
-  --danger: #ff6b63;
+  --ink: #f6f4f1; --on-ink: #141210; --ink-hover: #dedad5;
+  --tile: rgba(255, 255, 255, .07);
+  --slate: #a39d96;
+  --ok: #4cd38a;
+  --ok-fill: #2fb672;
+  --warn: #f2b45c;
+  --warn-soft: rgba(237, 173, 76, .2);
+  --danger: #ff7b72;
   --danger-fill: #d9202b;
-  --danger-soft: rgba(255, 69, 58, .2);
-  --sw-archive: #0a6af0;
-  --focus: #4aa3ff;
-  --inv-bg: rgba(62, 62, 66, .9); --inv-text: #ffffff; --inv-accent: #7dbbff;
-  --shadow-1: 0 1px 2px rgba(0, 0, 0, .5);
-  --shadow: 0 0 0 .5px rgba(255, 255, 255, .12), 0 10px 30px rgba(0, 0, 0, .5), 0 30px 80px rgba(0, 0, 0, .6);
-  --scrim: rgba(0, 0, 0, .52);
+  --danger-soft: rgba(238, 83, 73, .2);
+  --sw-archive: #4450e0;
+  --focus: #9098ff;
+  --inv-bg: rgba(246, 244, 241, .96); --inv-text: #141210; --inv-accent: #4450e0;
+  --edge: rgba(255, 255, 255, .12);
+  --gloss: linear-gradient(135deg, rgba(255, 255, 255, .1) 0%, rgba(255, 255, 255, 0) 55%);
+  --shadow-1: 0 6px 24px rgba(0, 0, 0, .25);
+  --shadow-btn: none;
+  --shadow: 0 0 0 .5px rgba(255, 255, 255, .14), 0 10px 30px rgba(0, 0, 0, .5), 0 30px 80px rgba(0, 0, 0, .6);
+  --scrim: rgba(0, 0, 0, .6);
+  --sel-ink-2: rgba(20, 18, 16, .8); --sel-ink-3: rgba(20, 18, 16, .7); --sel-soft: rgba(20, 18, 16, .14);
 }
 @media (pointer: coarse), (max-width: 820px) { :root { --hit: 44px; --hit-s: 44px; --bar-h: 44px; } }
 /* Saydamlığı azalt / kontrastı artır: malzemeler opak olur. */
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  :root { --side: #f2f2f7; --bar: #ffffff; --bar-bg: #f2f2f7; --glass: #ffffff; --inv-bg: #26262a; --blur: none; }
-  :root[data-theme="dark"] { --side: #161618; --bar: #000000; --bar-bg: #000000; --glass: #2c2c30; --inv-bg: #3e3e42; }
+  :root { --bar: #efeff1; --bar-bg: #efeff1; --glass: #ffffff; --inv-bg: #111114; --blur: none; }
+  :root[data-theme="dark"] { --bar: #1c1917; --bar-bg: #1c1917; --glass: #2a2522; --inv-bg: #f6f4f1; }
 }
 @media (prefers-contrast: more) {
   :root { --line: rgba(60, 60, 67, .5); --text-3: #4a4a50; }
@@ -158,7 +177,7 @@
   --sw-archive: #224ed7; --slate: #5a6373;
   --shadow: 0 0 0 1px rgba(21, 25, 34, .12), 0 8px 24px rgba(21, 25, 34, .14);
   --r-s: 4px; --r-m: 6px; --r-l: 8px; --r-xl: 10px; --r-btn: 6px; --r-chip: 4px; --r-av: 6px; --r-item: 6px; --r-row: 6px; --r-field: 6px; --r-pop: 8px; --r-sheet: 10px; --r-float: 10px; --r-fab: 10px;
-  --title-w: 650; --title-ls: -.03em; --title-phone: 30px;
+  --title-w: 650; --title-ls: -.02em; --title-phone: 30px;
   --label-tt: uppercase; --label-ls: .06em;
   --font-date: var(--font-mono);
   --row-py: 7px;
