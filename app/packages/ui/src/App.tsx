@@ -161,7 +161,7 @@ function KumruAppBody({ engine, platform, device, store }: KumruAppProps) {
       if ((action === 'archive' || action === 'trash') && openId != null && ids.includes(openId)) { if (phone) popReader(); else setOpenId(null); }
       setReloadKey((k) => k + 1); refreshMeta().catch(() => {});
       const done = t(`done.${action}`, null, '');
-      if (['archive', 'trash', 'spam'].includes(action)) haptic.success();   // işin sonucu (kaydırmanın eşiği ayrı: selection)
+      if (['archive', 'trash', 'spam'].includes(action)) haptic.act(action);   // işin sonucu: arşiv success, çöp/istenmeyen warning (kaydırmanın eşiği ayrı: selection)
       if (done || ['archive', 'trash', 'spam'].includes(action)) {
         show(done || t('undo'), { label: t('undo'), run: () => {
           client.undo(r.undo_token).then(() => { show(t('undo.done')); setReloadKey((k) => k + 1); refreshMeta().catch(() => {}); })
@@ -202,7 +202,7 @@ function KumruAppBody({ engine, platform, device, store }: KumruAppProps) {
     const name = nameOf(who), again = () => { setReloadKey((k) => k + 1); refreshMeta().catch(() => {}); };
     try {
       await client.request('POST', '/api/senders/block', { email: who.email, blocked: true });
-      closeIf(id); again(); haptic.success();
+      closeIf(id); again(); haptic.act('block');
       show(t('block.done', { who: name }), { label: t('undo'), run: () => {
         client.request('POST', '/api/senders/block', { email: who.email, blocked: false }).then(() => { show(t('block.undone', { who: name })); again(); }, (e) => show(errText(e)));
       } });

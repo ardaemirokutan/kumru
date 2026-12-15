@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { Platform, Pressable, View } from 'react-native';
 import { Text } from '@kumru/ui/src/text';
 import { Avatar, Icon, IconButton, Stat } from '@kumru/ui/src/ui';
-import { SwipeRow, haptic } from '@kumru/ui/src/motion';
+import { Bar, Fade, Press, Roll, SwipeRow, haptic } from '@kumru/ui/src/motion';
 import { fmtShort, nameOf } from '@kumru/ui/src/format';
 import { card, radius, size, space, type } from '@kumru/ui/src/theme';
 import type { Addr } from '@kumru/ui/src/api';
@@ -89,8 +89,8 @@ function Today({ r, busy, retry, onOpenThread }: { r: any; busy: boolean; retry:
       {desk ? <IconButton name="undo" label={t('today.refresh')} onPress={retry} color={th.colors.text3} size={18} /> : null}
     </View>
   );
-  // Yapıldı işareti bir seçim değişimi: hafif tık (İzRota Chip selectionTick).
-  const toggle = (id: number) => { haptic.tick(); setDone((d) => (d.includes(id) ? d.filter((x) => x !== id) : [...d, id])); };
+  // Yapıldı: işin sonucu (success); geri almak seçim değişimi (tık).
+  const toggle = (id: number) => { if (done.includes(id)) haptic.tick(); else haptic.success(); setDone((d) => (d.includes(id) ? d.filter((x) => x !== id) : [...d, id])); };
   const body = <Brief summary={r.summary} items={items.filter((x) => !hidden.includes(x.thread_id))} done={done} toggle={toggle} hide={(id) => setHidden((h) => [...h, id])} open={open} />;
   return <View style={{ gap: space.xl }}>{body}{note}</View>;
 }
@@ -113,7 +113,7 @@ function Summary({ text, left, total }: { text?: string; left: number; total: nu
         </View>
         {/* İz koyuda bir kademe açık (fill2), dolgu siyah/açık mürekkep. */}
         <View accessibilityElementsHidden style={{ height: 10, borderRadius: 5, backgroundColor: c.fill2, overflow: 'hidden' }}>
-          <View style={{ width: `${Math.round(p * 100)}%`, height: '100%', borderRadius: 5, backgroundColor: c.ink }} />
+          <Bar p={p} style={{ height: '100%', borderRadius: 5, backgroundColor: c.ink }} />
         </View>
         <Text style={{ ...type.headline, color: c.text }}>{left ? t('today.todo.n', { n: left }) : t('today.todo.all')}</Text>
       </View>
@@ -143,18 +143,20 @@ function Brief({ summary, items, done, toggle, hide, open }: { summary?: string;
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.s, paddingHorizontal: space.xs }}>
               <Text accessibilityRole="header" style={{ ...type.title3, color: th.colors.text }}>{t(`today.g.${g}`)}</Text>
               <View style={{ minWidth: 26, height: 24, paddingHorizontal: space.s, borderRadius: radius.chip, ...card(th.colors, radius.chip), boxShadow: 'none', alignItems: 'center', justifyContent: 'center' }}>
-                <Text style={{ ...type.label, color: th.colors.text3, fontVariant: ['tabular-nums'] }}>{list.length}</Text>
+                <Roll value={list.length} style={{ ...type.label, color: th.colors.text3, fontVariant: ['tabular-nums'] }} />
               </View>
             </View>
             <View style={{ gap: space.s }}>
               {list.map((it) => {
                 const ok = done.includes(it.thread_id);
                 return (
-                  <View key={it.thread_id} style={{ ...card(th.colors, radius.card), overflow: 'hidden' }}>
+                  // Dışta gölge, içte kırpma, kart yüzeyi basılan parçada (basınca bütün kart 0.97 küçülür; MailList Row gibi).
+                  <View key={it.thread_id} style={{ borderRadius: radius.card, boxShadow: th.colors.shadow } as never}>
+                  <View style={{ borderRadius: radius.card, overflow: 'hidden', borderCurve: 'continuous' }}>
                     <SwipeRow enabled={touch} left={[{ color: th.colors.text3, label: t('today.hide'), remove: true, run: () => hide(it.thread_id), icon: <Icon name="eyeOff" size={22} color={th.colors.onAccent} /> }]}>
-                      <Pressable accessibilityRole="button" accessibilityLabel={`${nameOf(it.from)}, ${it.text}, ${time(it)}`}
+                      <Press accessibilityRole="button" accessibilityLabel={`${nameOf(it.from)}, ${it.text}, ${time(it)}`}
                         accessibilityActions={[{ name: 'hide', label: t('today.hide') }]} onAccessibilityAction={(e) => e.nativeEvent.actionName === 'hide' && hide(it.thread_id)}
-                        onPress={() => open(it)} style={({ pressed }) => ({ flexDirection: 'row', gap: space.m, paddingLeft: act ? space.xs : space.l, paddingRight: space.l, paddingVertical: space.m, backgroundColor: pressed ? th.colors.surface2 : 'transparent' })}>
+                        onPress={() => open(it)} style={{ ...card(th.colors, radius.card), boxShadow: 'none', flexDirection: 'row', gap: space.m, paddingLeft: act ? space.xs : space.l, paddingRight: space.l, paddingVertical: space.m } as never}>
                         {act ? (
                           <Pressable accessibilityRole="checkbox" accessibilityLabel={t('today.done')} accessibilityState={{ checked: ok }} onPress={() => toggle(it.thread_id)} hitSlop={8}
                             style={{ width: size.hit, height: size.hit, alignItems: 'center', justifyContent: 'center', marginRight: -space.s, marginLeft: -space.xs }}>   {/* 44 pt dokunma alanı */}
@@ -163,15 +165,16 @@ function Brief({ summary, items, done, toggle, hide, open }: { summary?: string;
                             </View>
                           </Pressable>
                         ) : null}
-                        <View style={{ flexDirection: 'row', gap: space.m, flex: 1, minWidth: 0, opacity: ok ? 0.45 : 1 }}>
+                        {/* Yapıldı: satır üstü çizilir ve solar (telefonda yumuşak). */}
+                        <Fade to={ok ? 0.45 : 1} style={{ flexDirection: 'row', gap: space.m, flex: 1, minWidth: 0 }}>
                           <Avatar who={it.from} size={size.iconS + 8} />
                           <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                             <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
-                              <Text numberOfLines={1} style={{ ...type.headline, flex: 1, color: th.colors.text }}>{nameOf(it.from)}</Text>
+                              <Text numberOfLines={1} style={{ ...type.headline, flex: 1, color: th.colors.text, textDecorationLine: ok ? 'line-through' : 'none' }}>{nameOf(it.from)}</Text>
                               <Text style={{ ...type.foot, color: th.colors.text3, fontVariant: ['tabular-nums'] }}>{time(it)}</Text>
                             </View>
                             <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: space.s }}>
-                              <Text numberOfLines={2} style={{ ...type.sub, flex: 1, color: th.colors.text2 }}>{it.text}</Text>
+                              <Text numberOfLines={2} style={{ ...type.sub, flex: 1, color: th.colors.text2, textDecorationLine: ok ? 'line-through' : 'none' }}>{it.text}</Text>
                               {act && !ok ? (
                                 <View style={{ paddingHorizontal: space.s, minHeight: 22, justifyContent: 'center', borderRadius: radius.chip, backgroundColor: g === 'reply' ? th.colors.warnSoft : th.colors.surface2 }}>
                                   <Text numberOfLines={1} maxFontSizeMultiplier={1.4} style={{ ...type.label, color: g === 'reply' ? th.colors.warn : th.colors.text2 }}>{act}</Text>
@@ -179,9 +182,10 @@ function Brief({ summary, items, done, toggle, hide, open }: { summary?: string;
                               ) : null}
                             </View>
                           </View>
-                        </View>
-                      </Pressable>
+                        </Fade>
+                      </Press>
                     </SwipeRow>
+                  </View>
                   </View>
                 );
               })}

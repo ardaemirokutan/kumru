@@ -4,7 +4,7 @@
 // geri bildirimi (0.97, yaylı; Pano useBasma), okunmadı noktası ve satır kapanması kalır. Azaltılmış hareket: ölçek düşer, solma kalır.
 // useAnimatedStyle bağımlılık dizileri yalnız Babel eklentisiz web önizlemesi için (telefonda eklenti var, zararsız).
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useState } from 'react';
-import { AccessibilityInfo, FlatList, Modal, Pressable, View, useWindowDimensions, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
+import { AccessibilityInfo, FlatList, Modal, Pressable, View, useWindowDimensions, type PressableProps, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import Animated, {
   Easing, FadeIn, FadeInDown, FadeOut, LinearTransition, ReduceMotion, cancelAnimation,
   useAnimatedReaction, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming, type SharedValue,
@@ -17,6 +17,8 @@ import type * as Flat from './motion';
 // Değerler './swipe'tan: telefonda './motion' bu dosyanın kendisine döner (motion.ios → motion.mobile), oradan yalnız tür alınır.
 import type { AppearFrom } from './motion';
 import { SWIPE, swipePick, type SwipeAct, type SwipeProps } from './swipe';
+import { actHaptic, digitSlots, tweenMs } from './motion-logic';
+import { Text } from './text';
 import { motion, press } from './theme';
 export { SWIPE, swipePick, type AppearFrom, type SwipeAct, type SwipeProps };
 
@@ -28,17 +30,66 @@ export function MotionRoot({ children }: Kids) {
   return <GestureHandlerRootView style={{ flex: 1 }}>{children}</GestureHandlerRootView>;
 }
 
+export const useReduced = useReducedMotion;
+
 // Takılıp çıkan katman (yatay ekranda çekmece/perde, geniş düzende yazma): seyrek, yalnız kısa solma; yönlü kayma yok.
-export function Appear({ children, style, pointerEvents }: Kids & { from: AppearFrom; style?: StyleProp<ViewStyle>; pointerEvents?: 'box-none' | 'auto' }) {
-  return <Animated.View pointerEvents={pointerEvents} entering={FadeIn.duration(motion.enter)} exiting={FadeOut.duration(motion.exit)} style={style}>{children}</Animated.View>;
+// toast: alttan 24 pt yükselip ödül yayıyla (hafif zıplama) oturur. Azaltılmış harekette anlık.
+const TOAST_IN = FadeInDown.springify().stiffness(motion.rewardSpring.stiffness).damping(motion.rewardSpring.damping).mass(motion.rewardSpring.mass)
+  .withInitialValues({ opacity: 0, transform: [{ translateY: motion.toastRise }] }).reduceMotion(SYS);
+export function Appear({ children, style, pointerEvents, from }: Kids & { from: AppearFrom; style?: StyleProp<ViewStyle>; pointerEvents?: 'box-none' | 'auto' }) {
+  return <Animated.View pointerEvents={pointerEvents} entering={from === 'toast' ? TOAST_IN : FadeIn.duration(motion.enter).reduceMotion(SYS)} exiting={FadeOut.duration(motion.exit).reduceMotion(SYS)} style={style}>{children}</Animated.View>;
 }
 
-// Liste öğesi girişi (Pano giris): 250 ms, 40 ms kademe, ilk 8 öğe, 10 pt aşağıdan; azaltılmış harekette yalnız solma.
-export function Rise({ children, style, i }: Kids & { i: number; style?: StyleProp<ViewStyle> }) {
+// Liste öğesi girişi (Pano giris): 250 ms, 40 ms kademe, ilk 8 öğe, 10 pt aşağıdan. top: liste açıkken gelen yeni öğe üstten iner.
+// Çıkarken kısa solar (kalanlar List'in yerleşim animasyonuyla kayar). Azaltılmış harekette giriş/çıkış yok (anlık son hâl).
+const RISE_OUT = FadeOut.duration(motion.exit).easing(EASE_OUT).reduceMotion(SYS);
+export function Rise({ children, style, i, top }: Kids & { i: number; top?: boolean; style?: StyleProp<ViewStyle> }) {
   const reduced = useReducedMotion();
-  const enter = reduced ? FadeIn.duration(motion.enter)
-    : FadeInDown.duration(motion.enter).delay(Math.min(i, motion.staggerMax) * motion.stagger).easing(EASE_OUT).withInitialValues({ opacity: 0, transform: [{ translateY: motion.rise }] });
-  return <Animated.View entering={enter} style={style}>{children}</Animated.View>;
+  const enter = reduced ? undefined
+    : FadeInDown.duration(motion.enter).delay(top ? 0 : Math.min(i, motion.staggerMax) * motion.stagger).easing(EASE_OUT)
+      .withInitialValues({ opacity: 0, transform: [{ translateY: top ? -motion.rise * 2 : motion.rise }] });
+  return <Animated.View entering={enter} exiting={RISE_OUT} style={style}>{children}</Animated.View>;
+}
+
+// Sayı kayması (Pano KayanSayi): her basamak 0-9 sütununda yeni rakamına kayar, ilk çizimde değil. Satır yüksekliği ölçülür
+// (Dynamic Type). Azaltılmış harekette ve ölçüm öncesinde düz metin.
+export function Roll({ value, style }: { value: string | number; style?: StyleProp<TextStyle> }) {
+  const reduced = useReducedMotion();
+  const [h, setH] = useState(0);
+  const text = String(value);
+  if (!h || reduced) return <Text onLayout={(e) => setH(e.nativeEvent.layout.height)} style={style}>{text}</Text>;
+  return (
+    <View style={{ flexDirection: 'row' }} accessible accessibilityRole="text" accessibilityLabel={text}>
+      {digitSlots(text).map((s) => (s.d === null ? <Text key={s.key} style={style}>{s.ch}</Text> : <Digit key={s.key} d={s.d} h={h} style={style} />))}
+    </View>
+  );
+}
+const DIGITS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+function Digit({ d, h, style }: { d: number; h: number; style?: StyleProp<TextStyle> }) {
+  const y = useSharedValue(-d * h);
+  useEffect(() => { y.set(withTiming(-d * h, { duration: motion.digit, easing: EASE_OUT })); }, [d, h, y]);
+  const a = useAnimatedStyle(() => ({ transform: [{ translateY: y.get() }] }), [y]);
+  return (
+    <View style={{ height: h, overflow: 'hidden' }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      <Animated.View style={a}>{DIGITS.map((n) => <Text key={n} style={[style, { height: h }]}>{n}</Text>)}</Animated.View>
+    </View>
+  );
+}
+
+// Doluluk çubuğu ve opaklık: değer değişince yerleşim süresiyle ease-out (ilk çizimde değil); azaltılmış harekette anlık.
+export function Bar({ p, style }: { p: number; style?: StyleProp<ViewStyle> }) {
+  const reduced = useReducedMotion();
+  const v = useSharedValue(p);
+  useEffect(() => { v.set(withTiming(p, { duration: tweenMs(motion.layout, reduced), easing: EASE_OUT })); }, [p, reduced, v]);
+  const a = useAnimatedStyle(() => ({ width: `${Math.round(v.get() * 1000) / 10}%` as `${number}%` }), [v]);
+  return <Animated.View style={[style, a]} />;
+}
+export function Fade({ to, style, children }: Kids & { to: number; style?: StyleProp<ViewStyle> }) {
+  const reduced = useReducedMotion();
+  const v = useSharedValue(to);
+  useEffect(() => { v.set(withTiming(to, { duration: tweenMs(motion.layout, reduced), easing: EASE_OUT })); }, [to, reduced, v]);
+  const a = useAnimatedStyle(() => ({ opacity: v.get() }), [v]);
+  return <Animated.View style={[style, a]}>{children}</Animated.View>;
 }
 
 export type PushHandle = { close: () => void };
@@ -73,7 +124,7 @@ export function Blur({ children, style, dark, fallback }: Kids & { style?: Style
 }
 
 // Kaydırarak arşivlenen/silinen satırın boşluğu kapanır (kaydırma eyleminin sonu; UITableView silmesindeki gibi).
-const LIST_MOVE = LinearTransition.duration(240).easing(EASE_OUT).reduceMotion(SYS);
+const LIST_MOVE = LinearTransition.duration(motion.layout).easing(EASE_OUT).reduceMotion(SYS);
 export const List = ((props: React.ComponentProps<typeof FlatList>) => <Animated.FlatList {...(props as React.ComponentProps<typeof Animated.FlatList>)} itemLayoutAnimation={LIST_MOVE} />) as unknown as typeof FlatList;
 
 export function Dot({ style }: { style: StyleProp<ViewStyle> }) {
@@ -92,11 +143,14 @@ export function Press({ style, onPressIn, onPressOut, ...p }: Omit<PressableProp
   );
 }
 
-// Yalnız anlamlı olay (tasarim.md §4): eşik geçişi = selection, işin sonucu = notification. Sekme/sistem kontrolü/dokunuş: yok.
+// Yalnız anlamlı olay (tasarim.md §4): seçim/eşik geçişi = selection, başarılı iş = success, silme/engelle = warning, hata = error.
+// Eylem adından seçim tek yerde: haptic.act (motion-logic actHaptic). Sekme/sistem kontrolü/dokunuş: yok.
 export const haptic = {
   tick: () => { Haptics.selectionAsync().catch(() => {}); },
   success: () => { Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {}); },
+  warn: () => { Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {}); },
   error: () => { Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {}); },
+  act: (action: string) => { haptic[actHaptic(action)](); },
 };
 
 // Renkli kaydırma eylemleri: kısa/uzun çekiş farklı eylem; eşik geçilince seçim tıkı (dokunsal). Zemin rengi eylemin rengi,
@@ -192,5 +246,5 @@ export function Pager({ children, onPrev, onNext }: Kids & { onPrev?: () => void
 }
 
 // İki sürüm aynı arayüzü vermeli (motion.tsx).
-const _ayni: typeof Flat = { MotionRoot, Appear, Rise, Sheet, Blur, List, Dot, Press, haptic, SWIPE, swipePick, SwipeRow, Pager };
+const _ayni: typeof Flat = { MotionRoot, Appear, Rise, Roll, Bar, Fade, useReduced, Sheet, Blur, List, Dot, Press, haptic, SWIPE, swipePick, SwipeRow, Pager };
 void _ayni;

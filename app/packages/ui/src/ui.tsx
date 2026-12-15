@@ -1,14 +1,14 @@
 // Ortak küçük bileşenler (Iconly dili, Pano ui.tsx'ten uyarlandı): simge, avatar, daire düğme, çip, durum noktası, büyük sayı,
 // hap/segment seçici (kayan gösterge), birincil siyah düğme, bildirim (toast), boş durum. Değerler yalnız theme.ts'ten.
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Animated, Image, Pressable, ScrollView, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
+import { ActivityIndicator, Animated, Image, Pressable, ScrollView, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
 import { Text } from './text';
 import { SvgXml } from 'react-native-svg';
 import { P } from './iconPaths';
-import { card, motion, press, radius, rowShape, size, space, type, useTheme } from './theme';
+import { card, motion, radius, rowShape, size, space, type, useTheme } from './theme';
 import { avatarColor, initials } from './format';
 import type { Addr } from './api';
-import { Appear, Press, haptic } from './motion';
+import { Appear, Press, Roll, haptic, useReduced } from './motion';
 
 export function Icon({ name, size: sz = 20, color, filled }: { name: string; size?: number; color?: string; filled?: boolean }) {
   const { c } = useTheme();
@@ -76,7 +76,7 @@ export function Stat({ n, unit, big, label }: { n: number | string; unit?: strin
   const { c } = useTheme();
   return (
     <View accessible accessibilityLabel={label ?? `${n} ${unit || ''}`} style={{ flexDirection: 'row', alignItems: 'baseline', gap: space.xs }}>
-      <Text style={{ ...(big ? type.hero : type.number), color: c.text }}>{n}</Text>
+      <Roll value={n} style={{ ...(big ? type.hero : type.number), color: c.text }} />
       {unit ? <Text style={{ ...type.unit, color: c.text3 }}>{unit}</Text> : null}
     </View>
   );
@@ -111,33 +111,26 @@ export function Button({ label, onPress, kind = 'primary', small, disabled, busy
   );
 }
 
-// "Hareketi azalt" açıksa gösterge kaymaz, yerinde belirir.
-function useReduceMotion() {
-  const [on, setOn] = useState(false);
-  useEffect(() => {
-    let live = true;
-    AccessibilityInfo.isReduceMotionEnabled?.().then((v) => { if (live) setOn(v); }, () => {});
-    const sub = AccessibilityInfo.addEventListener?.('reduceMotionChanged', setOn);
-    return () => { live = false; sub?.remove(); };
-  }, []);
-  return on;
-}
 type Box = { x: number; y: number; w: number; h: number };
-/** Seçicilerin kayan göstergesi: seçili parçanın arkasındaki zemin yeni seçime yayla kayar (Pano useGosterge). */
+/** Seçicilerin kayan göstergesi: seçili parçanın arkasındaki zemin yeni seçime yayla kayar ve kayarken yatayda %12 esner, merkezden
+ *  (Pano useGosterge). "Hareketi azalt" açıksa yerinde belirir. */
 function useSlider(value: string) {
-  const reduce = useReduceMotion();
+  const reduce = useReduced();
   const [boxes, setBoxes] = useState<Record<string, Box>>({});
-  const x = useRef(new Animated.Value(0)).current, w = useRef(new Animated.Value(0)).current;
+  const x = useRef(new Animated.Value(0)).current, w = useRef(new Animated.Value(0)).current, st = useRef(new Animated.Value(1)).current;
   const first = useRef(true);
   const b = boxes[value];
   useEffect(() => {
     if (!b) return;
     if (first.current || reduce) { x.setValue(b.x); w.setValue(b.w); first.current = false; return; }
     const sp = { ...motion.spring, useNativeDriver: false };
-    Animated.parallel([Animated.spring(x, { toValue: b.x, ...sp }), Animated.spring(w, { toValue: b.w, ...sp })]).start();
+    Animated.parallel([Animated.spring(x, { toValue: b.x, ...sp }), Animated.spring(w, { toValue: b.w, ...sp }),
+      Animated.sequence([Animated.timing(st, { toValue: 1 + motion.stretch, duration: motion.press, useNativeDriver: false }), Animated.spring(st, { toValue: 1, ...sp })])]).start();
   }, [b?.x, b?.w, reduce]);   // eslint-disable-line react-hooks/exhaustive-deps
   const measure = (k: string) => (e: LayoutChangeEvent) => { const l = e.nativeEvent.layout; setBoxes((o) => ({ ...o, [k]: { x: l.x, y: l.y, w: l.width, h: l.height } })); };
-  const style = { position: 'absolute' as const, left: 0, top: b?.y ?? 0, height: b?.h ?? 0, width: w, transform: [{ translateX: x }], opacity: b ? 1 : 0, borderRadius: radius.full };
+  // Esneme: genişlik w*st, sola (st-1)/2*w kayar ki merkez yerinde kalsın.
+  const width = Animated.multiply(w, st), shift = Animated.multiply(w, st.interpolate({ inputRange: [1, 2], outputRange: [0, 0.5] }));
+  const style = { position: 'absolute' as const, left: 0, top: b?.y ?? 0, height: b?.h ?? 0, width, transform: [{ translateX: Animated.subtract(x, shift) }], opacity: b ? 1 : 0, borderRadius: radius.full };
   return { measure, style, ready: !!b };
 }
 
@@ -152,13 +145,13 @@ export function Haps<T extends string>({ options, value, onChange, label, scroll
       {options.map((o) => {
         const on = o.key === value;
         return (
-          <Pressable key={o.key} onLayout={sl.measure(o.key)} accessibilityRole={role} accessibilityState={{ selected: on, checked: role === 'radio' ? on : undefined }}
+          <Press key={o.key} onLayout={sl.measure(o.key)} accessibilityRole={role} accessibilityState={{ selected: on, checked: role === 'radio' ? on : undefined }}
             accessibilityLabel={o.count ? `${o.label}, ${o.count}` : o.label} onPress={() => { if (!on) { haptic.tick(); onChange(o.key); } }} hitSlop={space.xs}
-            style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 40, paddingHorizontal: space.l, borderRadius: radius.full, transform: [{ scale: pressed ? press.scale : 1 }] },
+            style={[{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 40, paddingHorizontal: space.l, borderRadius: radius.full },
               on ? (sl.ready ? null : { backgroundColor: c.ink }) : card(c, radius.full)]}>
             <Text style={{ ...type.headline, fontSize: type.sub.fontSize + 1, color: on ? c.onInk : c.text }}>{o.label}</Text>
-            {o.count ? <Text style={{ ...type.label, ...tabNums, color: on ? c.onInk : c.text3, opacity: on ? 0.7 : 1 }}>{o.count}</Text> : null}
-          </Pressable>
+            {o.count ? <Roll value={o.count} style={{ ...type.label, ...tabNums, color: on ? c.onInk : c.text3, opacity: on ? 0.7 : 1 }} /> : null}
+          </Press>
         );
       })}
     </>
@@ -194,12 +187,12 @@ export function Segment<T extends string>({ options, value, onChange, label, sma
 }
 
 export type ToastMsg = { text: string; action?: { label: string; run: () => void }; id: number };
-/** Bildirim: siyah hap (koyuda açık), alttan solarak gelir. */
+/** Bildirim: siyah hap (koyuda açık), alttan yükselip hafif zıplayarak oturur (telefonda). */
 export function Toast({ msg, bottom = 24 }: { msg: ToastMsg | null; bottom?: number }) {
   const { c } = useTheme();
   if (!msg) return null;
   return (
-    <Appear key={msg.id} from="fade" pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom, alignItems: 'center', zIndex: 60 }}>
+    <Appear key={msg.id} from="toast" pointerEvents="box-none" style={{ position: 'absolute', left: 0, right: 0, bottom, alignItems: 'center', zIndex: 60 }}>
       <View accessibilityLiveRegion="polite" style={{ flexDirection: 'row', alignItems: 'center', gap: space.m, maxWidth: 480, marginHorizontal: space.l, paddingVertical: space.m, paddingHorizontal: space.edge, borderRadius: radius.full, backgroundColor: c.invBg, boxShadow: c.shadow } as ViewStyle}>
         <Text style={{ ...type.body, color: c.invText, flexShrink: 1 }}>{msg.text}</Text>
         {msg.action ? (

@@ -7,7 +7,7 @@ import { Section, Toggle, Note, type PhoneKit } from '@kumru/ui-ayarlar';
 import { t, errText, lang } from '../i18n';
 import { useTheme, card, hair, radius, size, space, type } from '../theme';
 import { fmtShort, fmtFull, nameOf, people } from '../format';
-import { Blur, Press } from '../motion';
+import { Blur, Press, Roll } from '../motion';
 import { nativeChrome } from '../nav';
 import { Avatar, Button, Icon, IconDot } from '../ui';
 import type { KumruClient, Message, Thread } from '../api';
@@ -89,7 +89,7 @@ export function TabBar({ tab, onTab, today, badge }: { tab: Tab; onTab: (t: Tab)
                 <Icon name={ic} size={22} color={on ? c.onInk : c.text3} />
                 {k === 'inbox' && badge ? (
                   <View style={{ position: 'absolute', top: -6, left: 14, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 5, backgroundColor: c.dangerFill, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: on ? c.ink : c.surface }}>
-                    <Text style={{ ...type.tiny, ...{ fontVariant: ['tabular-nums'] }, color: c.onAccent }}>{badge > 99 ? '99+' : badge}</Text>
+                    <Roll value={badge > 99 ? '99+' : badge} style={{ ...type.tiny, ...{ fontVariant: ['tabular-nums'] }, color: c.onAccent }} />
                   </View>
                 ) : null}
               </View>

@@ -1,9 +1,11 @@
 // Hareket katmanı, DÜZ sürüm: masaüstü (Windows/macOS), dev-web ve Jest bunu kullanır; animasyon yok, davranış aynı.
 // iOS/Android'de Metro motion.ios.tsx / motion.android.tsx'i seçer (Reanimated + Gesture Handler: motion.mobile.tsx).
 // İki sürümün dışa aktarımları aynı olmalı (motion.mobile.tsx sonunda tür denetimi var).
-import React, { forwardRef, useImperativeHandle, useRef, useState } from 'react';
-import { Animated, FlatList, PanResponder, Pressable, View, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
+import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { AccessibilityInfo, Animated, FlatList, PanResponder, Pressable, View, type PressableProps, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 import { SWIPE, swipePick, type SwipeAct, type SwipeProps } from './swipe';
+import { actHaptic } from './motion-logic';
+import { Text } from './text';
 export { SWIPE, swipePick, type SwipeAct, type SwipeProps };
 
 type Kids = { children?: React.ReactNode };
@@ -12,15 +14,38 @@ const FILL = { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 } as c
 /** Kökü sarar (telefonda hareket tanıyıcı kökü). */
 export function MotionRoot({ children }: Kids) { return <>{children}</>; }
 
-export type AppearFrom = 'bottom' | 'left' | 'right' | 'fade' | 'pop';
+/** "Hareketi azalt" açık mı (telefonda Reanimated useReducedMotion; burada sistem ayarı). Açıksa her geçiş anlık son hâle atlar. */
+export function useReduced() {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    let live = true;
+    AccessibilityInfo.isReduceMotionEnabled?.().then((v) => { if (live) setOn(v); }, () => {});
+    const sub = AccessibilityInfo.addEventListener?.('reduceMotionChanged', setOn);
+    return () => { live = false; sub?.remove(); };
+  }, []);
+  return on;
+}
+
+/** toast: alttan yükselip zıplayarak oturur (telefonda). */
+export type AppearFrom = 'bottom' | 'left' | 'right' | 'fade' | 'pop' | 'toast';
 /** Takılıp çıkan katman: yazma penceresi (alttan), çekmece (soldan), perde (solma), sihirbaz adımı (sağdan), önizleme (pop). */
 export function Appear({ children, style }: Kids & { from: AppearFrom; style?: StyleProp<ViewStyle>; pointerEvents?: 'box-none' | 'auto' }) {
   return <View style={style}>{children}</View>;
 }
 
 export type PushHandle = { close: () => void };
-/** Liste öğesi ilk görünüşte 40 ms arayla hafifçe aşağıdan belirir (ilk 8 öğe; telefonda). Düz sürümde hareketsiz. */
-export function Rise({ children, style }: Kids & { i: number; style?: StyleProp<ViewStyle> }) { return <View style={style}>{children}</View>; }
+/** Liste öğesi ilk görünüşte 40 ms arayla hafifçe aşağıdan belirir (ilk 8 öğe); top: sonradan gelen yeni öğe üstten iner;
+ *  çıkarken solar (telefonda). Düz sürümde hareketsiz. */
+export function Rise({ children, style }: Kids & { i: number; top?: boolean; style?: StyleProp<ViewStyle> }) { return <View style={style}>{children}</View>; }
+
+/** Sayı kayması: değer değişince her basamak yeni rakamına kayar (telefonda). Düz sürümde düz metin. */
+export function Roll({ value, style }: { value: string | number; style?: StyleProp<TextStyle> }) { return <Text style={style}>{String(value)}</Text>; }
+
+/** Doluluk çubuğu: p (0-1) değişince genişlik yumuşak büyür (telefonda). */
+export function Bar({ p, style }: { p: number; style?: StyleProp<ViewStyle> }) { return <View style={[style, { width: `${Math.round(p * 100)}%` }]} />; }
+
+/** Opaklık geçişi: to değişince yumuşak solar (telefonda). */
+export function Fade({ to, style, children }: Kids & { to: number; style?: StyleProp<ViewStyle> }) { return <View style={[style, { opacity: to }]}>{children}</View>; }
 
 /** Alt sayfa (ayarlardaki model seçici): perde + alttan panel. Telefonda sistemin sayfası (pageSheet). close() sonra onClosed. */
 export const Sheet = forwardRef<PushHandle, Kids & { onClosed: () => void; scrim: string; style?: StyleProp<ViewStyle> }>(
@@ -51,7 +76,7 @@ export function Press({ style, ...p }: Omit<PressableProps, 'style'> & { style?:
 }
 
 /** Dokunsal geri bildirim (telefonda). */
-export const haptic = { success: () => {}, error: () => {}, tick: () => {} };
+export const haptic = { success: () => {}, error: () => {}, tick: () => {}, warn: () => {}, act: (action: string) => { haptic[actHaptic(action)](); } };
 
 /** Düz sürüm: PanResponder (dev-web'de fareyle). Eylem rengi zemin olur, simge zeminle görünür. */
 export function SwipeRow({ enabled, right, left, children }: SwipeProps) {

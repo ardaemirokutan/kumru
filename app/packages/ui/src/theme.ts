@@ -85,7 +85,10 @@ export const font = { body: type.body.fontSize, sub: type.sub.fontSize };
 // Hareket dili (Pano tema.ts `hareket`, tek kaynak). Süreler ms; çıkış hızlı, giriş biraz uzun, hepsi ease-out.
 export const motion = {
   press: 120, color: 200, enter: 250, exit: 150, layout: 400, stagger: 40, staggerMax: 8, rise: 10, stretch: 0.12,
+  digit: 450,   // sayı kayması (basamak sütunu)
+  toastRise: 24,   // toast alttan bu kadar (pt) yükselip ödül yayıyla oturur
   spring: { stiffness: 815, damping: 50, mass: 1 },        // gösterge, hap: sıkı, zıplamasız
+  rewardSpring: { stiffness: 685, damping: 29, mass: 1 },  // zıplamalı oturma (toast); yalnız nadir an
   pressSpring: { stiffness: 420, damping: 20, mass: 0.6 }, // basma
   ease: [0.23, 1, 0.32, 1] as const,
 };

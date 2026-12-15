@@ -7,7 +7,8 @@ import { useTheme, card, hair, radius, rowShape, screenBg, size, space, type } f
 import { ago, fmtShort, freshOtp, nameOf, people } from '../format';
 import { Avatar, Button, Chip, Empty, Haps, Icon, IconButton, Segment } from '../ui';
 import { copyText } from '../clipboard';
-import { Blur, Dot, List, Rise, SwipeRow, haptic, type SwipeAct } from '../motion';
+import { Blur, Dot, List, Press, Rise, Roll, SwipeRow, haptic, type SwipeAct } from '../motion';
+import { freshHead } from '../motion-logic';
 import { nativeChrome, useNavHeader } from '../nav';
 import { ApiError, type Account, type Counts, type Draft, type Folder, type KumruClient, type SavedSearch, type SearchFilter, type Thread } from '../api';
 import { CATS, type Route } from '../App';
@@ -50,6 +51,9 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
   const { c, dark, look } = useTheme();
   const sh = rowShape(look, phone);
   const [threads, setThreads] = useState<Thread[]>([]);
+  // Görülmüş satırlar: liste açıkken başa gelen yeni posta üstten iner (motion-logic freshHead).
+  const seen = useRef(new Set<number>());
+  useEffect(() => { for (const x of threads) seen.current.add(x.id); }, [threads]);
   const [drafts, setDrafts] = useState<Draft[] | null>(null);
   const [outbox, setOutbox] = useState<OutboxItem[] | null>(null);
   const [senders, setSenders] = useState<Pending[]>([]);   // Onay bekleyenler: ilk kez yazan göndericiler
@@ -152,7 +156,7 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
         n += r.affected; if (r.undo_token) tokens.push(r.undo_token);
         setWork(n); cur = r.more ? r.next_cursor : null;
       } while (cur);
-      haptic.success();
+      haptic.act(a);
       notify(t('done.n', { n, what: t(`done.${a}`, null, a) }), tokens.length ? undoAll : undefined);
     } catch (e) {
       haptic.error();
@@ -213,9 +217,11 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
         style={{ ...(phone ? type.large : type.title1), color: c.text, paddingHorizontal: space.edge, paddingBottom: inboxTop ? 0 : space.s }}>{bigTitle}</Text>}
       {/* Başlığın hemen altında tek satır: kalın sayı + soluk birim · tarih (her sekmede başlık aynı yükseklikte kalsın). */}
       {inboxTop ? (
-        <Text accessibilityLabel={`${t('n.unread', { n: unreadN })}, ${today}`} numberOfLines={1} style={{ ...type.headline, color: c.text3, paddingHorizontal: space.edge, paddingBottom: space.m }}>
-          <Text style={{ ...type.title3, color: c.text }}>{unreadN}</Text>{` ${t('unit.unread')} · `}<Text style={{ textTransform: 'capitalize' }}>{today}</Text>
-        </Text>
+        // Satır View: sayı kayması (Roll) iç içe Text'te ölçülemez, ayrı parça olmalı.
+        <View accessible accessibilityLabel={`${t('n.unread', { n: unreadN })}, ${today}`} style={{ flexDirection: 'row', alignItems: 'baseline', paddingHorizontal: space.edge, paddingBottom: space.m }}>
+          <Roll value={unreadN} style={{ ...type.title3, color: c.text }} />
+          <Text numberOfLines={1} style={{ ...type.headline, color: c.text3, flexShrink: 1 }}>{` ${t('unit.unread')} · `}<Text style={{ textTransform: 'capitalize' }}>{today}</Text></Text>
+        </View>
       ) : null}
       {showFind ? <View style={[card(c, radius.full), { marginHorizontal: space.l, marginBottom: space.m, flexDirection: 'row', alignItems: 'center', gap: space.s, paddingHorizontal: space.l }] as never}>
         <Icon name="search" size={18} color={c.text3} />
@@ -359,6 +365,8 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
     if (k === 'archive' || k === 'trash') setGone((g) => new Set(g).add(th.id));
     act(k, [th.id]);
   };
+  const rows = gone.size ? threads.filter((x) => !gone.has(x.id)) : threads;
+  const fresh = freshHead(rows.map((x) => x.id), seen.current);
   return (
     <View style={{ flex: 1, ...screenBg(c) }}>
       {bulkBar}
@@ -366,11 +374,11 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
       <List
         onScroll={onScroll} scrollEventThrottle={16} keyboardDismissMode="on-drag" contentInsetAdjustmentBehavior={native ? 'automatic' : undefined}
         contentContainerStyle={{ paddingBottom: phone ? size.fab + space.xl : space.xl }}   // yüzen yazma düğmesi son satırı örtmesin
-        data={gone.size ? threads.filter((x) => !gone.has(x.id)) : threads} keyExtractor={(x) => String(x.id)} ListHeaderComponent={selMode ? undefined : <>{native && !offline && !(route.box === 'inbox' && !route.q) && !tabs?.search && !route.q ? null : header}{senders.length && route.box === 'screener' ? <ScreenerSenders senders={senders} decide={decide} /> : null}</>} ListFooterComponent={footer ?? undefined}
+        data={rows} keyExtractor={(x) => String(x.id)} ListHeaderComponent={selMode ? undefined : <>{native && !offline && !(route.box === 'inbox' && !route.q) && !tabs?.search && !route.q ? null : header}{senders.length && route.box === 'screener' ? <ScreenerSenders senders={senders} decide={decide} /> : null}</>} ListFooterComponent={footer ?? undefined}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); setPulls((n) => n + 1); setPulled(true); onSync?.(); load(false); }} tintColor={c.text3} />}
         onEndReachedThreshold={0.5} onEndReached={() => { if (cursor && !loading && !all) load(true); }}   // tümü seçiliyken sayfa yüklenmez: görünen seçim = yüklü satırlar
         renderItem={({ item, index }) => (
-          <Rise i={index}><Row th={item} route={route} terms={route.q ? meta?.terms : undefined} mine={mine} accounts={accounts} phone={phone} open={openId === item.id} picked={all || sel.has(item.id)} selMode={selMode}
+          <Rise i={index} top={index < fresh}><Row th={item} route={route} terms={route.q ? meta?.terms : undefined} mine={mine} accounts={accounts} phone={phone} open={openId === item.id} picked={all || sel.has(item.id)} selMode={selMode}
             swipe={touch && !selMode} notify={notify}
             onPress={() => (selMode ? toggle(item.id) : onOpen(item.id))} onLongPress={() => (tabs && !selMode ? tabs.onPeek(item) : toggle(item.id))}
             onSwipe={(k) => swiped(item, k)} /></Rise>
@@ -513,9 +521,8 @@ export function Row({ th, route, terms, mine, accounts, phone, open, picked, sel
     <View style={{ marginHorizontal: phone ? space.l : space.s, marginBottom: space.s, borderRadius: sh.radius, boxShadow: hl ? 'none' : c.shadow } as never}>
       <View style={{ borderRadius: sh.radius, overflow: 'hidden', borderCurve: 'continuous' }}>
         <SwipeRow enabled={swipe} right={right} left={left}>
-          <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: picked }} onPress={onPress} onLongPress={onLongPress} delayLongPress={480}
-            style={({ pressed }) => [card(c, sh.radius), { boxShadow: 'none', flexDirection: 'row', gap: space.m, paddingVertical: sh.padV, paddingLeft: space.m, paddingRight: space.l,
-              transform: [{ scale: pressed && !selMode ? 0.985 : 1 }] },
+          <Press accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: picked }} onPress={onPress} onLongPress={onLongPress} delayLongPress={480}
+            style={[card(c, sh.radius), { boxShadow: 'none', flexDirection: 'row', gap: space.m, paddingVertical: sh.padV, paddingLeft: space.m, paddingRight: space.l },
               hl ? { backgroundColor: c.selBg, borderColor: c.selBg } : picked ? { backgroundColor: c.tile } : null] as never}>
             {selMode ? (
               <View style={{ width: sh.avatar, height: sh.avatar, alignItems: 'center', justifyContent: 'center' }}>
@@ -551,7 +558,7 @@ export function Row({ th, route, terms, mine, accounts, phone, open, picked, sel
                 </View>
               ) : null}
             </View>
-          </Pressable>
+          </Press>
         </SwipeRow>
       </View>
     </View>
