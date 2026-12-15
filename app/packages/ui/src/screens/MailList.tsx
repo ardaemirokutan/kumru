@@ -61,6 +61,7 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
   // "Tümünü seç": yüklü sayfalar değil, sorguya uyan hepsi (API.md §8 v0.7, actQuery + next_cursor). work: işlenen sayısı.
   const [all, setAll] = useState(false);
   const [work, setWork] = useState<number | null>(null);
+  const running = useRef(false);
   // Kaydırarak arşivlenen/silinen satır sunucu yanıtını beklemeden düşer; liste yeniden yüklenince sıfırlanır.
   const [gone, setGone] = useState<Set<number>>(new Set());
   // Arama = yazılan metin (q) + süzgeç çiplerinin eklediği işleçler (ft). Ayrı tutulur: iOS'ta metin sistem çubuğunda,
@@ -132,9 +133,15 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
   const bulkAll = async (a: string) => {
     const query = { box: route.box, tab: route.box === 'inbox' && !route.q ? route.tab : undefined, q: route.q || undefined,
       folder_id: route.box === 'folder' ? route.folderId : undefined, account_id: route.accountId };
+    if (running.current) return;   // sürerken ikinci toplu eylem başlamaz (aynı sorgu değişiyor)
+    running.current = true;
     const tokens: string[] = [];
     let n = 0, cur: string | null = null;
     setWork(0);
+    // Tamamlanan partilerin hepsi tek "Geri al"la geri alınır (hata olsa da).
+    const undoAll = { label: t('undo'), run: () => {
+      Promise.all(tokens.map((x) => client.undo(x))).then(() => { notify(t('undo.done')); load(false); onChanged?.(); }, () => notify(t('undo.expired')));
+    } };
     try {
       do {
         const r = await client.actQuery(a, query, { cursor: cur });
@@ -142,15 +149,16 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
         setWork(n); cur = r.more ? r.next_cursor : null;
       } while (cur);
       haptic.success();
-      notify(t('done.n', { n, what: t(`done.${a}`, null, a) }), tokens.length ? { label: t('undo'), run: () => {
-        Promise.all(tokens.map((x) => client.undo(x))).then(() => { notify(t('undo.done')); load(false); onChanged?.(); }, () => notify(t('undo.expired')));
-      } } : undefined);
+      notify(t('done.n', { n, what: t(`done.${a}`, null, a) }), tokens.length ? undoAll : undefined);
     } catch (e) {
       haptic.error();
-      if (e instanceof ApiError && (e.status === 400 || e.status === 404)) { noQueryAct = true; notify(t('sel.unsupported')); } else notify(errText(e as Error));
-    } finally { setWork(null); endSel(); load(false); onChanged?.(); }
+      if (!n && e instanceof ApiError && (e.status === 400 || e.status === 404)) { noQueryAct = true; notify(t('sel.unsupported')); }
+      // Kısmi sonuç: yapılan partiler işlenmiş durumda; sayı + hata söylenir, Geri al onları geri alır.
+      else if (n || tokens.length) notify(t('sel.partial', { n, err: errText(e as Error) }), tokens.length ? undoAll : undefined);
+      else notify(errText(e as Error));
+    } finally { running.current = false; setWork(null); endSel(); load(false); onChanged?.(); }
   };
-  const bulk = (a: string) => { if (all) { bulkAll(a); return; } const ids = [...sel]; setSel(new Set()); setPicking(false); act(a, ids); };
+  const bulk = (a: string) => { if (running.current) return; if (all) { bulkAll(a); return; } const ids = [...sel]; setSel(new Set()); setPicking(false); act(a, ids); };
   const selMode = sel.size > 0 || picking || all;
   const endSel = () => { setSel(new Set()); setPicking(false); setAll(false); };
   const selectAll = () => { setSel(new Set(threads.map((x) => x.id))); if (cursor && !noQueryAct) setAll(true); };
@@ -249,7 +257,7 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
           <Text style={{ ...type.sub, color: c.text2 }}>{t('sel.working', { n: work })}</Text>
         </View>
       ) : null}
-      <View style={{ flexDirection: 'row', justifyContent: 'space-around', paddingBottom: space.xs }}>
+      <View pointerEvents={work !== null ? 'none' : 'auto'} accessibilityState={{ disabled: work !== null }} style={{ flexDirection: 'row', justifyContent: 'space-around', paddingBottom: space.xs, opacity: work !== null ? 0.4 : 1 }}>
         {route.box === 'inbox' ? <IconButton circle name="archive" label={t('act.archive')} onPress={() => bulk('archive')} /> : null}
         {route.box !== 'trash' ? <IconButton circle name="trash" label={t('act.trash')} onPress={() => bulk('trash')} color={c.danger} /> : null}
         <IconButton circle name={anyUnread ? 'mailOpen' : 'mail'} label={t(anyUnread ? 'act.read' : 'act.unread')} onPress={() => bulk(anyUnread ? 'read' : 'unread')} />
@@ -348,9 +356,9 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
         onScroll={onScroll} scrollEventThrottle={16} keyboardDismissMode="on-drag" contentInsetAdjustmentBehavior={native ? 'automatic' : undefined}
         data={gone.size ? threads.filter((x) => !gone.has(x.id)) : threads} keyExtractor={(x) => String(x.id)} ListHeaderComponent={selMode ? undefined : <>{native && !offline && !(route.box === 'inbox' && !route.q) && !tabs?.search && !route.q ? null : header}{senders.length && route.box === 'screener' ? <ScreenerSenders senders={senders} decide={decide} /> : null}</>} ListFooterComponent={footer ?? undefined}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); setPulls((n) => n + 1); setPulled(true); onSync?.(); load(false); }} tintColor={c.text3} />}
-        onEndReachedThreshold={0.5} onEndReached={() => { if (cursor && !loading) load(true); }}
+        onEndReachedThreshold={0.5} onEndReached={() => { if (cursor && !loading && !all) load(true); }}   // tümü seçiliyken sayfa yüklenmez: görünen seçim = yüklü satırlar
         renderItem={({ item, index }) => (
-          <Rise i={index}><Row th={item} route={route} terms={route.q ? meta?.terms : undefined} mine={mine} accounts={accounts} phone={phone} open={openId === item.id} picked={sel.has(item.id)} selMode={selMode}
+          <Rise i={index}><Row th={item} route={route} terms={route.q ? meta?.terms : undefined} mine={mine} accounts={accounts} phone={phone} open={openId === item.id} picked={all || sel.has(item.id)} selMode={selMode}
             swipe={touch && !selMode} notify={notify}
             onPress={() => (selMode ? toggle(item.id) : onOpen(item.id))} onLongPress={() => (tabs && !selMode ? tabs.onPeek(item) : toggle(item.id))}
             onSwipe={(k) => swiped(item, k)} /></Rise>

@@ -13,7 +13,7 @@ export const D: Record<string, [string, string]> = {
   'inv.sent.accepted': ['Kabul yanıtı gönderiliyor', 'Sending acceptance'], 'inv.sent.tentative': ['"Belki" yanıtı gönderiliyor', 'Sending maybe'], 'inv.sent.declined': ['Ret yanıtı gönderiliyor', 'Sending decline'],
   'inv.undone': ['Yanıt geri alındı', 'Reply cancelled'],
   'sel.everything': ['Tümünü seç ({n})', 'Select all ({n})'], 'sel.everything.on': ['Listenin tamamı seçili', 'Whole list selected'], 'sel.working': ['{n} konuşma işlendi', '{n} conversations done'],
-  'sel.unsupported': ['Bu motor listenin tamamını desteklemiyor.', 'This engine cannot act on the whole list.'],
+  'sel.partial': ['{n} konuşma işlendi, kalanı yapılamadı: {err}', '{n} done, the rest failed: {err}'], 'sel.unsupported': ['Bu motor listenin tamamını desteklemiyor.', 'This engine cannot act on the whole list.'],
   'nscope.vip': ['Yalnız önemli kişiler', 'Important people only'], 'set.vips': ['Önemli kişiler', 'Important people'],
   'set.vips.h': ['Postaları Önemli sekmesine düşer ve her zaman bildirilir.', 'Their mail goes to Important and is always notified.'], 'set.vips.add': ['Adres ekle', 'Add address'],
   'set.vips.none': ['Henüz önemli kişi yok.', 'No important people yet.'], 'set.vips.remove': ['Çıkar', 'Remove'], 'today.done.unit': ['yapıldı', 'done'], 'compose.suggest.pick': ['Ekle', 'Add'], 'nosubject': ['(konu yok)', '(no subject)'],

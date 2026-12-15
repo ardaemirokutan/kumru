@@ -102,3 +102,47 @@ test('tema: cihazda seçim yoksa motorun "auto"su açık sayılır; seçim yapı
   expect(effectiveTheme('dark', false)).toBe('dark');
   expect(effectiveTheme('auto', true)).toBe('auto');
 });
+
+// Codex bulguları (P1/P2): kısmi hata, yeniden giriş, düzenleyensiz davet.
+const listTh = { id: 1, account_id: 1, subject: 'Bülten', snippet: '', participants: [{ name: 'A', email: 'a@example.org' }], count: 1, unread: false, flagged: false, has_attachments: false,
+  date: Date.now(), sort_date: Date.now(), category: 'important', needs_reply: false, snoozed_until: null, woke: false, folder_roles: ['inbox'], muted: false, reminded: false, otp: null };
+function selectAllList(client: any, notify: jest.Mock) {
+  render(<MailList client={client} route={{ box: 'inbox', tab: 'important', q: '' }} go={jest.fn()} counts={{ inbox: {} }} accounts={[{ id: 1, email: 'deniz@example.com' }]}
+    openId={null} onOpen={jest.fn()} onOpenDraft={jest.fn()} act={jest.fn()} reloadKey={0} touch={false} phone notify={notify} onChanged={jest.fn()}
+    tabs={{ search: false, onPeek: jest.fn(), onSnooze: jest.fn() }} />);
+}
+test('Tümünü seç: ikinci parti düşerse yapılan sayı söylenir ve Geri al tamamlanan partiyi geri alır', async () => {
+  const actQuery = jest.fn()
+    .mockResolvedValueOnce({ ok: true, affected: 1000, undo_token: 'u1', more: true, next_cursor: 'n1' })
+    .mockRejectedValueOnce(new ApiError(500, 'internal', 'bozuk'));
+  const undo = jest.fn(async () => ({}));
+  const notify = jest.fn();
+  selectAllList({ threads: async () => ({ threads: [listTh], next_cursor: 'c1' }), actQuery, undo, request: async () => ({}) }, notify);
+  fireEvent.click(await screen.findByRole('button', { name: t('m.select') }));
+  fireEvent.click(screen.getByRole('button', { name: t('sel.everything', { n: '1+' }) }));
+  fireEvent.click(screen.getByRole('button', { name: t('act.trash') }));
+  await waitFor(() => expect(notify).toHaveBeenCalledWith(expect.stringContaining('1000'), expect.objectContaining({ label: t('undo') })));
+  notify.mock.lastCall[1].run();
+  await waitFor(() => expect(undo).toHaveBeenCalledWith('u1'));
+});
+test('Tümünü seç: eylem sürerken ikinci dokunuş yeni eylem başlatmaz', async () => {
+  let finish: (v: any) => void = () => {};
+  const actQuery = jest.fn(() => new Promise((r) => { finish = r; }));
+  const notify = jest.fn();
+  selectAllList({ threads: async () => ({ threads: [listTh], next_cursor: 'c1' }), actQuery, undo: jest.fn(), request: async () => ({}) }, notify);
+  fireEvent.click(await screen.findByRole('button', { name: t('m.select') }));
+  fireEvent.click(screen.getByRole('button', { name: t('sel.everything', { n: '1+' }) }));
+  fireEvent.click(screen.getByRole('button', { name: t('act.archive') }));
+  fireEvent.click(screen.getByRole('button', { name: t('act.trash') }));
+  await waitFor(() => expect(actQuery).toHaveBeenCalledTimes(1));
+  finish({ ok: true, affected: 1, undo_token: 'u', more: false, next_cursor: null });
+  await waitFor(() => expect(notify).toHaveBeenCalled());
+  expect(actQuery).toHaveBeenCalledTimes(1);
+});
+test('davet: düzenleyen adresi yoksa yanıt düğmeleri gösterilmez', () => {
+  const cal: any = { summary: 'Toplantı', location: null, start: { date: '2026-12-20', time: '14:00', all_day: false }, end: null,
+    organizer: null, attendees: 0, uid: 'u1', sequence: 0, method: 'REQUEST', cancelled: false };
+  render(<InviteCard client={{} as any} messageId={1} cal={cal} notify={jest.fn()} />);
+  expect(screen.getByText('Toplantı')).toBeTruthy();
+  expect(screen.queryByRole('radio', { name: t('inv.accepted') })).toBeNull();
+});

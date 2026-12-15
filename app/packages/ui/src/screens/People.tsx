@@ -116,7 +116,7 @@ export function InviteCard({ client, messageId, cal, notify }: { client: KumruCl
   const { c } = useTheme();
   const [resp, setResp] = useState<Resp | ''>('');
   const [busy, setBusy] = useState(false);
-  const canReply = cal.method === 'REQUEST' && !cal.cancelled && !!cal.uid;
+  const canReply = cal.method === 'REQUEST' && !cal.cancelled && !!cal.uid && !!cal.organizer?.email;   // yanıt düzenleyene gider
   const answer = async (r: Resp) => {
     if (busy) return;
     setBusy(true); setResp(r);
