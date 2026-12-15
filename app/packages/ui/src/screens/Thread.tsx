@@ -70,7 +70,8 @@ export function ThreadView({ client, id, phone, accounts, backLabel, onBack, act
   const tools = th ? [
     th.folder_roles.includes('inbox') ? { icon: 'archive', label: t('act.archive'), run: () => act('archive', [id]) } : null,
     { icon: 'trash', label: t('act.trash'), run: () => act('trash', [id]) },
-    { icon: 'mail', label: t('act.unread'), run: () => act('unread', [id]) },
+    // Telefonda "Okunmadı yap" ⋯ menüsünde (App moreOptions); üst çubukta yalnız geri, arşiv, çöp, ⋯.
+    mobile ? null : { icon: 'mail', label: t('act.unread'), run: () => act('unread', [id]) },
     mobile ? { icon: 'more', label: t('m.more'), run: () => mobile.onMore(th) }
       : last ? { icon: 'reply', label: t('act.reply'), run: () => onReply('reply', last) } : null,
   ].filter(Boolean) as { icon: string; label: string; run: () => void }[] : [];
@@ -83,37 +84,38 @@ export function ThreadView({ client, id, phone, accounts, backLabel, onBack, act
     // Tek "AI tuşu": sistem menüsünde Özetle / Yanıt öner / Çevir / Sor.
     ...(aiS.acts.length ? [{ key: 'ai', label: t('ai.mark'), sf: 'sparkles', menu: aiS.acts.map((a) => ({ label: a.label, sf: 'sparkles', run: a.run })) }] : []),
     { key: 'more', label: t('m.more'), sf: 'ellipsis.circle', menu: [
-      { label: t('act.unread'), sf: 'envelope.badge', run: () => act('unread', [id]) },
       ...mobile!.options(th).map((o) => ({ label: o.label, sf: o.sf, danger: o.danger, run: o.run })),
     ] },
   ] : [] } : null);
 
   return (
     <View style={{ flex: 1, ...screenBg(c) }}>
-      {/* Üst satır (Iconly): solda geri dairesi + önceki ekranın adı, sağda 44 pt daire eylemler. */}
+      {/* Üst satır (Iconly): solda geri dairesi + önceki ekranın adı, sağda 44 pt nötr daire eylemler. */}
       {native ? null : <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.s, minHeight: size.hit + space.l, paddingHorizontal: space.l }}>
         {onBack ? (
           <Pressable accessibilityRole="button" accessibilityLabel={t('back')} onPress={onBack} hitSlop={space.s} style={{ flexDirection: 'row', alignItems: 'center', gap: space.s, flexShrink: 1 }}>
             <View style={{ width: size.hit, height: size.hit, borderRadius: size.hit / 2, alignItems: 'center', justifyContent: 'center', ...card(c, radius.full), boxShadow: c.btnShadow } as never}>
               <Icon name="back" size={20} color={c.text} />
             </View>
+            {/* Önceki ekranın adı (test: "geri düğmesi önceki ekranın adını taşır"); dar ekranda kısalır. */}
             <Text numberOfLines={1} style={{ ...type.sub, color: c.text3, flexShrink: 1 }}>{backLabel}</Text>
           </Pressable>
         ) : null}
         <View style={{ flex: 1 }} />
-        {!phone || mobile ? tools.map((x) => <IconButton circle key={x.icon} name={x.icon} label={x.label} onPress={x.run} color={x.icon === 'trash' ? c.danger : undefined} />) : null}
+        {!phone || mobile ? tools.map((x) => <IconButton circle key={x.icon} name={x.icon} label={x.label} onPress={x.run} />) : null}
       </View>}
       {err ? <Empty icon="alert" warn title={err} /> : !data ? <Text style={{ ...type.sub, color: c.text3, textAlign: 'center', padding: space.xxl }}>{t('loading')}</Text> : (
         <Pager onPrev={mobile?.onPrev} onNext={mobile?.onNext}>
         <ScrollView ref={scroll} keyboardDismissMode="interactive" contentContainerStyle={{ paddingHorizontal: phone ? space.l : space.xl, paddingTop: space.s, paddingBottom: mobile ? space.xl : phone ? 110 : 72, maxWidth: 800, width: '100%', alignSelf: 'center' }}>
           <OtpCard messages={data.messages} phone={phone} notify={notify} />
-          <Text accessibilityRole="header" selectable style={{ ...type.title1, color: c.text, paddingHorizontal: space.xs }}>{th!.subject || t('nosubject')}</Text>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: space.m, marginBottom: space.s, paddingHorizontal: space.xs }}>
+          {/* Çipler başlığın üstünde küçük satır (Iconly: soluk üst satır + kalın başlık). */}
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: space.s, paddingHorizontal: space.xs }}>
             {th!.category ? <Chip text={t(`cat.${th!.category}`)} /> : null}
             {th!.needs_reply ? <Chip text={t('row.needs_reply')} tone="reply" /> : null}
             {th!.muted ? <Chip text={t('row.muted')} /> : null}
             {th!.vip ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.xs }}><VipBadge /><Chip text={t('vip')} /></View> : null}
           </View>
+          <Text accessibilityRole="header" selectable style={{ ...type.title1, color: c.text, paddingHorizontal: space.xs, marginBottom: space.m }}>{th!.subject || t('nosubject')}</Text>
           {th!.reminded ? (
             <View accessibilityRole="alert" style={{ flexDirection: 'row', alignItems: 'center', gap: space.s, marginVertical: space.s, padding: space.m, borderRadius: radius.tile, backgroundColor: c.warnSoft }}>
               <Icon name="bell" size={18} color={c.warn} />
@@ -139,7 +141,7 @@ export function ThreadView({ client, id, phone, accounts, backLabel, onBack, act
           <ContactCard client={client} who={who} notify={notify} onChanged={() => load()} onSearch={onSearch ? (q) => { setWho(null); onSearch(q); } : undefined} />
         </Sheet>
       ) : null}
-      {mobile && last && canReply ? (
+      {mobile && last && canReply && !last.calendar ? (
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <QuickReply key={last.id} client={client} last={last} aiDraft={mobile.aiDraft} suggest={suggest}
             auto={!!th?.needs_reply} setup={ai?.setup} onSent={mobile.onSent} notify={notify} />

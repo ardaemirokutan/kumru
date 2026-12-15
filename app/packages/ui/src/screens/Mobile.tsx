@@ -219,9 +219,10 @@ export function QuickReply({ client, last, aiDraft, onSent, notify, auto, sugges
       <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: space.s }}>
         <TextInput ref={input} value={text} onChangeText={setText} multiline placeholder={`${t('m.quick.ph')}: ${nameOf(last.from)}`} placeholderTextColor={c.text3}
           accessibilityLabel={t('m.quick.ph')}
-          style={{ ...card(c, radius.card), ...type.body, flex: 1, maxHeight: 140, minHeight: size.hit, color: c.text, paddingHorizontal: space.l, paddingTop: 11, paddingBottom: 11 }} />
+          numberOfLines={1}   // tek satır başlar (~48 pt), yazdıkça büyür
+          style={{ ...card(c, radius.card), ...type.body, flex: 1, maxHeight: 140, minHeight: size.hit + 4, color: c.text, paddingHorizontal: space.l, paddingTop: 13, paddingBottom: 13 }} />
         <Press accessibilityRole="button" accessibilityLabel={t('send')} onPress={send} disabled={!text.trim() || !!busy}
-          style={{ width: size.hit, height: size.hit, borderRadius: size.hit / 2, alignItems: 'center', justifyContent: 'center', backgroundColor: text.trim() && !busy ? c.ink : c.fill2 }}>
+          style={{ width: size.hit + 4, height: size.hit + 4, borderRadius: (size.hit + 4) / 2, alignItems: 'center', justifyContent: 'center', backgroundColor: text.trim() && !busy ? c.ink : c.fill2 }}>
           <Icon name="up" size={20} color={text.trim() && !busy ? c.onInk : c.text3} />
         </Press>
       </View>

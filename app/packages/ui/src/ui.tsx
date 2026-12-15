@@ -103,7 +103,7 @@ export function Button({ label, onPress, kind = 'primary', small, disabled, busy
   const bg: ViewStyle = kind === 'primary' ? { backgroundColor: c.ink } : kind === 'soft' ? { backgroundColor: c.accentSoft } : kind === 'danger' ? { backgroundColor: c.dangerSoft } : card(c, radius.full);
   return (
     <Press accessibilityRole="button" accessibilityLabel={a11y ?? label} accessibilityState={{ disabled: !!(disabled || busy), busy }} disabled={disabled || busy} onPress={onPress}
-      style={[bg, { flexDirection: 'row', gap: space.s, minHeight: small ? size.hit - 8 : size.hit + 8, paddingHorizontal: small ? space.l : space.xl,
+      style={[bg, { flexDirection: 'row', gap: space.s, minHeight: small ? size.hit : size.hit + 8, paddingHorizontal: small ? space.l : space.xl,
         borderRadius: radius.full, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.4 : 1 }]}>
       {busy ? <ActivityIndicator color={fg} /> : icon ? <Icon name={icon} size={small ? 16 : 18} color={fg} /> : null}
       <Text numberOfLines={1} style={{ ...(small ? type.sub : type.headline), fontWeight: '600', color: fg }}>{label}</Text>
@@ -214,14 +214,14 @@ export function Toast({ msg, bottom = 24 }: { msg: ToastMsg | null; bottom?: num
 
 /** Boş/hata durumu: daire içinde simge, başlık, tek cümle ve en çok bir eylem (ör. "Yeniden dene", "Aramayı temizle").
  *  warn: hata/çevrimdışı (turuncu), yoksa nötr. Simge süs değil, durumun türünü bir bakışta söyler. */
-export function Empty({ title, detail, action, icon, warn }: { title: string; detail?: string; action?: { label: string; run: () => void }; icon?: string; warn?: boolean }) {
+export function Empty({ title, detail, action, icon, warn }: { title: string; detail?: string; action?: { label: string; run: () => void; secondary?: boolean }; icon?: string; warn?: boolean }) {
   const { c } = useTheme();
   return (
     <View style={{ alignItems: 'center', paddingVertical: space.xxxl, paddingHorizontal: space.xl, gap: space.s }}>
       {icon ? <View style={{ marginBottom: space.s }}><IconDot name={icon} size={size.fab + 8} color={warn ? c.warn : c.text2} bg={warn ? c.warnSoft : c.glass} /></View> : null}
       <Text style={{ ...type.title3, color: c.text, textAlign: 'center' }}>{title}</Text>
       {detail ? <Text style={{ ...type.sub, color: c.text3, textAlign: 'center' }}>{detail}</Text> : null}
-      {action ? <View style={{ marginTop: space.m }}><Button label={action.label} onPress={action.run} /></View> : null}
+      {action ? <View style={{ marginTop: space.m }}><Button kind={action.secondary ? 'secondary' : 'primary'} label={action.label} onPress={action.run} /></View> : null}
     </View>
   );
 }

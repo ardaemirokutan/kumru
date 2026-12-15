@@ -1,10 +1,10 @@
 // Kişiler ve davetler (motor v0.7): kişi kartı (API.md §9), önemli gönderici rozeti, takvim daveti kartı ve yanıtı (§7).
 // Uçlar eski motorda yoksa (404) öğe gizlenir; hiçbir şey kendiliğinden gönderilmez, davet yanıtı kullanıcının dokunuşuyla kuyruğa girer.
 import React, { useEffect, useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { Pressable, ScrollView, View } from 'react-native';
 import { Text } from '../text';
 import { t, errText, lang } from '../i18n';
-import { card, radius, size, space, type, useTheme } from '../theme';
+import { radius, size, space, type, useTheme } from '../theme';
 import { fmtFull, fmtShort, nameOf } from '../format';
 import { Avatar, Button, Haps, Icon, IconDot, Stat } from '../ui';
 import { haptic } from '../motion';
@@ -63,7 +63,7 @@ export function ContactCard({ client, who, notify, onSearch, onChanged }: {
   };
   const last = ct ? Math.max(ct.last_received || 0, ct.last_sent || 0) : 0;
   const tile = (n: number, unit: string) => (
-    <View style={{ flex: 1, padding: space.l, borderRadius: radius.tile, backgroundColor: c.tile }}>
+    <View style={{ flex: 1, padding: space.l, borderRadius: radius.tile, backgroundColor: c.surface2 }}>
       <Stat n={n} unit={unit} />
     </View>
   );
@@ -79,7 +79,7 @@ export function ContactCard({ client, who, notify, onSearch, onChanged }: {
       </View>
       {gone ? <Text style={{ ...type.sub, color: c.text3, textAlign: 'center' }}>{t('contact.none')}</Text> : !ct ? null : (
         <>
-          <View style={{ ...card(c, radius.card), padding: space.m, gap: space.m }}>
+          <View style={{ gap: space.s }}>
             <View style={{ flexDirection: 'row', gap: space.m }}>
               {tile(ct.received, t('contact.received'))}
               {tile(ct.sent, t('contact.sent'))}
@@ -87,9 +87,13 @@ export function ContactCard({ client, who, notify, onSearch, onChanged }: {
             {last ? <Text style={{ ...type.foot, color: c.text3, paddingHorizontal: space.xs }}>{t('contact.last', { when: fmtShort(last) })}</Text> : null}
           </View>
           <View style={{ gap: space.s }}>
-            <Button icon="star" kind={ct.vip ? 'secondary' : 'primary'} label={t(ct.vip ? 'vip.off' : 'vip.on')} onPress={vip} busy={busy === 'vip'} />
+            <Button icon="star" label={t(ct.vip ? 'vip.off' : 'vip.on')} onPress={vip} busy={busy === 'vip'} />
             {onSearch ? <Button icon="search" kind="secondary" label={t('contact.mails')} onPress={() => onSearch(`from:${ct.email}`)} /> : null}
-            <Button icon="block" kind="danger" label={t(ct.sender_status === 'blocked' ? 'block.undo' : 'block.title')} onPress={block} busy={busy === 'block'} />
+            {/* Engelle: yalnız kırmızı metin (birincil siyah, diğerleri ikincil hap). */}
+            <Pressable accessibilityRole="button" accessibilityLabel={t(ct.sender_status === 'blocked' ? 'block.undo' : 'block.title')} disabled={busy === 'block'} onPress={block}
+              style={({ pressed }) => ({ minHeight: size.hit, alignItems: 'center', justifyContent: 'center', opacity: pressed || busy === 'block' ? 0.5 : 1 })}>
+              <Text style={{ ...type.headline, color: c.danger }}>{t(ct.sender_status === 'blocked' ? 'block.undo' : 'block.title')}</Text>
+            </Pressable>
           </View>
         </>
       )}
@@ -131,7 +135,7 @@ export function InviteCard({ client, messageId, cal, notify }: { client: KumruCl
   const people = cal.attendee_list || [];
   const shown = people.slice(0, 4);
   return (
-    <View accessibilityLabel={`${t('inv.title')}: ${cal.summary}`} style={{ ...card(c, radius.card), backgroundColor: c.tile, boxShadow: 'none', padding: space.l, gap: space.m } as never}>
+    <View accessibilityLabel={`${t('inv.title')}: ${cal.summary}`} style={{ borderTopWidth: 1, borderBottomWidth: 1, borderColor: c.line, paddingVertical: space.l, gap: space.m }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.m }}>
         <IconDot name="calendar" color={cal.cancelled ? c.danger : c.accent} bg={cal.cancelled ? c.dangerSoft : c.accentSoft} />
         <View style={{ flex: 1, minWidth: 0 }}>

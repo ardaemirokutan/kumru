@@ -51,7 +51,8 @@ export const colors = { light, dark };
 export const hair = StyleSheet.hairlineWidth;
 export const size = { sideW: 264, hit: 44, avatar: 44, icon: 40, iconS: 28, iconL: 48, fab: 56 };   // hit: dokunma hedefi (44 pt daire düğme)
 // 4/8 pt ızgarası; edge = ekran kenarı (20), m = ızgara karoları arası (12)
-export const space = { xs: 4, s: 8, m: 12, l: 16, edge: 20, xl: 24, xxl: 32, xxxl: 56 };
+// top: sekme köklerinde büyük başlığın üstündeki tek boşluk (44 pt daire düğme satırı + 8); her sekmede başlık aynı yükseklikte.
+export const space = { xs: 4, s: 8, m: 12, l: 16, edge: 20, xl: 24, xxl: 32, xxxl: 56, top: 52 };
 // İç içe yarıçaplar: büyük blok > kart > karo/şerit > çip
 export const radius = { chip: 12, tile: 18, card: 26, block: 36, full: 999 };
 
@@ -142,7 +143,7 @@ export function parseLook(raw: string | null | undefined): Look {
 export function rowShape(l: Look, phone = true) {
   const k = l.style === 'keskin', siki = l.density === 'siki';
   return {
-    padV: (k ? 6 : 12) - (siki ? 4 : 0), avatar: k ? (phone ? 36 : 34) : size.avatar, radius: k ? 8 : radius.card, chip: k ? 4 : radius.full,
+    padV: (k ? 6 : 8) - (siki ? 2 : 0), avatar: k ? (phone ? 36 : 34) : 40, radius: k ? 8 : radius.card, chip: k ? 4 : radius.full,
     avatarRadius: (s: number) => (l.style === 'canli' ? Math.round(s * 0.3) : s / 2),
     lines: siki || !phone ? 1 : 2, strongPick: l.style === 'canli',   // masaüstü her zaman tek satır (geniş liste)
   };

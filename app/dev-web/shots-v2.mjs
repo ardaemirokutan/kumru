@@ -29,6 +29,8 @@ try {
     const tag = scheme === 'light' ? 'acik' : 'koyu';
     if (process.env.ONLY && process.env.ONLY !== tag) continue;
     const ctx = await browser.newContext({ storageState, viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, colorScheme: scheme, locale: 'tr-TR' });
+    // Koyu: kullanıcı bilerek seçmiş say (varsayılan açık; işaret varsa motorun 'auto'su sistemi izler).
+    if (scheme === 'dark') await ctx.addInitScript(() => localStorage.setItem('kumru.tema.secildi', '1'));
     const p = await ctx.newPage();
     p.on('pageerror', (e) => errors.push(String(e)));
     const shot = async (what) => { if (want && !want.has(what)) return; await p.waitForTimeout(500); await p.screenshot({ path: path.join(OUT, `${what}-${tag}.png`) }); };

@@ -2,11 +2,11 @@
 import React, { createContext, useContext, useMemo } from 'react';
 import { ActivityIndicator, Linking, Pressable, RefreshControl, ScrollView, Switch, View } from 'react-native';
 import { Text, TextInput } from '@kumru/ui/src/text';
-import { Button, Haps, Icon, IconDot, Segment, tone } from '@kumru/ui/src/ui';
+import { Button, Haps, Icon, IconDot, Segment } from '@kumru/ui/src/ui';
 import { useNavHeader } from '@kumru/ui/src/nav';
 import { card, radius, screenBg, size, space, type } from '@kumru/ui/src/theme';
 import type { Theme } from './theme';
-import { TINT, type Tint } from './tint';
+import type { Tint } from './tint';
 
 export interface Api {
   get(path: string): Promise<any>;
@@ -43,7 +43,8 @@ export function Screen({ title, onBack, backLabel, children, footer, large, sub,
   return (
     <View style={{ flex: 1, ...screenBg(th.colors) }}>
       {/* Iconly üst satır: geri dairesi + önceki ekranın adı, altında büyük kalın başlık. */}
-      {sys ? null : <View style={{ paddingHorizontal: space.edge, paddingTop: space.m, paddingBottom: space.xs, gap: space.s }}>
+      {/* Sekme kökü (geri yok): başlık her sekmede aynı yükseklikte (space.top, gelen kutusu ve Ara ile aynı). */}
+      {sys ? null : <View style={{ paddingHorizontal: space.edge, paddingTop: onBack || sub ? space.m : space.top, paddingBottom: space.xs, gap: space.s }}>
         {onBack ? <Pressable accessibilityRole="button" accessibilityLabel={backLabel} onPress={onBack} hitSlop={space.s} style={{ flexDirection: 'row', alignItems: 'center', gap: space.s, alignSelf: 'flex-start' }}>
           <View style={{ width: size.hit, height: size.hit, alignItems: 'center', justifyContent: 'center', ...card(th.colors, radius.full), boxShadow: th.colors.btnShadow }}><Icon name="back" size={20} color={th.colors.text} /></View>
           <Text style={{ ...type.sub, color: th.colors.text3 }}>{backLabel}</Text></Pressable> : null}
@@ -70,9 +71,13 @@ export function Section({ title, hint, children }: { title?: string; hint?: stri
   );
 }
 
-/** Daire içinde ince çizgi simge (Iconly): renkli simge, rengin %12 tonu zemin (dolu renkli karo yok). */
+/** Daire içinde ince çizgi simge (Iconly). Renk az ve anlamlı: kırmızı = tehlike/bildirim, mor/çivit = yapay zekâ (vurgu),
+ *  diğerleri nötr mürekkep + hafif gri zemin. */
 export function TintIcon({ name, color }: { name: string; color: Tint }) {
-  return <IconDot name={name} size={size.iconS + 6} color={TINT[color]} bg={tone(TINT[color], 0.14)} />;
+  const { theme: th } = useK();
+  const c = th.colors;
+  const [fg, bg] = color === 'red' ? [c.danger, c.dangerSoft] : color === 'purple' || color === 'indigo' ? [c.accent, c.accentSoft] : [c.text, c.surface2];
+  return <IconDot name={name} size={size.iconS + 6} color={fg} bg={bg} />;
 }
 
 export function Row({ label, sub, right, left, icon, value, onPress, chevron, danger, disabled, selected }: { left?: React.ReactNode; icon?: [string, Tint]; value?: string; label: string; sub?: string; right?: React.ReactNode; onPress?: () => void; chevron?: boolean; danger?: boolean; disabled?: boolean; selected?: boolean }) {

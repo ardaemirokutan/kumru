@@ -247,7 +247,7 @@ export function Compose({ client, req, accounts, onClose, onSent, notify, ai, cl
         <View style={{ flex: 1 }} />
         {ai && ai.on !== null ? <IconButton circle name="sparkles" label={t('rw.ai')} onPress={() => setRw((o) => (o ? null : {}))} color={c.accent} /> : null}
         <IconButton circle name="clock" label={t('send.opts')} onPress={() => setOpts((o) => !o)} />
-        <IconButton circle name="trash" label={t('compose.discard')} onPress={discard} color={c.danger} />
+        <IconButton circle name="trash" label={t('compose.discard')} onPress={discard} />
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.m, paddingHorizontal: space.edge, paddingTop: space.l, paddingBottom: space.m }}>
         <Text accessibilityRole="header" numberOfLines={1} style={{ ...type.title1, flex: 1, color: c.text }}>{title}</Text>

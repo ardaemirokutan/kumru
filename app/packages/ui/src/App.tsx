@@ -316,6 +316,7 @@ function KumruAppBody({ engine, platform, device, store }: KumruAppProps) {
       ];
     };
     const moreOptions = (th: Thread): Option[] => [
+      { icon: 'mail', sf: 'envelope.badge', label: t('act.unread'), run: () => act('unread', [th.id]) },
       ...(th.folder_roles.includes('inbox') ? [{ icon: 'clock', sf: 'clock', label: t('act.snooze'), run: () => setSheet({ kind: 'snooze', th }) }] : []),
       { icon: 'move', sf: 'folder', label: t('act.move'), run: () => setSheet({ kind: 'move', th }) },
       { icon: 'star', sf: th.flagged ? 'star.slash' : 'star', label: t(th.flagged ? 'act.unstar' : 'act.star'), run: () => act(th.flagged ? 'unstar' : 'star', [th.id]) },

@@ -95,26 +95,29 @@ function Today({ r, busy, retry, onOpenThread }: { r: any; busy: boolean; retry:
   return <View style={{ gap: space.xl }}>{body}{note}</View>;
 }
 
-/** Iconly "Today's tasks": büyük kalın sayı + soluk birim, kalın ilerleme çubuğu (yapılan / toplam), altında AI özeti düz metin. */
+/** Iconly "Today's tasks": büyük kalın sayı (yapılan) + soluk birim, kalın çubuk (aynı oran), tek kısa cümle (kalan iş).
+ *  Her sayı bir kez görünür; AI özeti kartın altında düz metin. */
 function Summary({ text, left, total }: { text?: string; left: number; total: number }) {
   const { t, theme: th, lang } = useK();
-  const c = th.colors, p = total ? (total - left) / total : 1;
+  const c = th.colors, done = total - left, p = total ? done / total : 1;
   const date = new Date().toLocaleDateString(lang, { weekday: 'long', day: 'numeric', month: 'long' });
   return (
-    <View style={{ ...card(c, radius.card), padding: space.edge, gap: space.m }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.s }}>
-        <Text style={{ ...type.sub, flex: 1, color: c.text3, textTransform: 'capitalize' }}>{date}</Text>
-        <Icon name="sparkles" size={18} color={c.accent} />
-      </View>
-      {/* Büyük sayı: yapılan, soluk birim: "/ toplam yapıldı"; çubuk yapılanla dolar; altında kalan iş cümlesi. */}
-      <View accessibilityLiveRegion="polite" style={{ gap: space.xs }}>
-        <Stat big n={total - left} unit={`/ ${total} ${t('today.done.unit')}`} label={`${total - left} / ${total} ${t('today.done.unit')}`} />
+    <View style={{ gap: space.m }}>
+      <View style={{ ...card(c, radius.card), padding: space.edge, gap: space.m }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.s }}>
+          <Text style={{ ...type.sub, flex: 1, color: c.text3, textTransform: 'capitalize' }}>{date}</Text>
+          <Icon name="sparkles" size={18} color={c.accent} />
+        </View>
+        <View accessibilityLiveRegion="polite" style={{ gap: space.xs }}>
+          <Stat big n={done} unit={t('today.done.unit')} label={`${done} / ${total} ${t('today.done.unit')}`} />
+        </View>
+        {/* İz koyuda bir kademe açık (fill2), dolgu siyah/açık mürekkep. */}
+        <View accessibilityElementsHidden style={{ height: 10, borderRadius: 5, backgroundColor: c.fill2, overflow: 'hidden' }}>
+          <View style={{ width: `${Math.round(p * 100)}%`, height: '100%', borderRadius: 5, backgroundColor: c.ink }} />
+        </View>
         <Text style={{ ...type.headline, color: c.text }}>{left ? t('today.todo.n', { n: left }) : t('today.todo.all')}</Text>
       </View>
-      <View accessibilityElementsHidden style={{ height: 10, borderRadius: 5, backgroundColor: c.track, overflow: 'hidden' }}>
-        <View style={{ width: `${Math.round(p * 100)}%`, height: '100%', borderRadius: 5, backgroundColor: c.ink }} />
-      </View>
-      {text ? <Text selectable style={{ ...type.body, color: c.text2 }}>{text}</Text> : null}
+      {text ? <Text selectable style={{ ...type.sub, color: c.text2, paddingHorizontal: space.xs }}>{text}</Text> : null}
     </View>
   );
 }
@@ -154,14 +157,14 @@ function Brief({ summary, items, done, toggle, hide, open }: { summary?: string;
                         onPress={() => open(it)} style={({ pressed }) => ({ flexDirection: 'row', gap: space.m, paddingLeft: act ? space.xs : space.l, paddingRight: space.l, paddingVertical: space.m, backgroundColor: pressed ? th.colors.surface2 : 'transparent' })}>
                         {act ? (
                           <Pressable accessibilityRole="checkbox" accessibilityLabel={t('today.done')} accessibilityState={{ checked: ok }} onPress={() => toggle(it.thread_id)} hitSlop={8}
-                            style={{ width: 36, height: size.avatar, alignItems: 'center', justifyContent: 'center', marginRight: -space.xs }}>
+                            style={{ width: size.hit, height: size.hit, alignItems: 'center', justifyContent: 'center', marginRight: -space.s, marginLeft: -space.xs }}>   {/* 44 pt dokunma alanı */}
                             <View style={{ width: 24, height: 24, borderRadius: 12, borderWidth: ok ? 0 : 1.5, borderColor: th.colors.lineStrong, backgroundColor: ok ? th.colors.ink : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
                               {ok ? <Icon name="check" size={14} color={th.colors.onInk} /> : null}
                             </View>
                           </Pressable>
                         ) : null}
                         <View style={{ flexDirection: 'row', gap: space.m, flex: 1, minWidth: 0, opacity: ok ? 0.45 : 1 }}>
-                          <Avatar who={it.from} size={size.avatar} />
+                          <Avatar who={it.from} size={size.iconS + 8} />
                           <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                             <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
                               <Text numberOfLines={1} style={{ ...type.headline, flex: 1, color: th.colors.text }}>{nameOf(it.from)}</Text>

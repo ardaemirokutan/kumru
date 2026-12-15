@@ -5,7 +5,7 @@ import { Pressable, View } from 'react-native';
 import { Text } from '../text';
 import { t, errText, lang } from '../i18n';
 import { useTheme, card, radius, size, space, type } from '../theme';
-import { Button, Icon, IconDot, Stat } from '../ui';
+import { Button, Icon, IconDot } from '../ui';
 import { fmtShort, nameOf } from '../format';
 import { detectLang } from '../detect';
 import type { AiAnswer, AiSource, AiSummary, AiToday, KumruClient, Message, Thread } from '../api';
@@ -163,19 +163,21 @@ export function TodayCard({ client, ai, onOpen, refresh }: { client: KumruClient
   const line = r.loading ? t('today.line.loading')
     : w && i ? t('today.line.both', { i, w }) : w ? t('today.line.w', { w }) : i ? t('today.line.i', { i }) : t('today.line.none');
   const press = r.data ? onOpen : undefined;
-  // Iconly "Today's tasks": büyük kalın sayı + soluk birim, altında tek soluk cümle; dokununca Bugün ekranı.
+  // İnce şerit (~56 pt): daire simge, "Bugün" + kalın sayı + soluk birim tek satırda; dokununca Bugün ekranı.
   const n = w || i;
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={`${t('box.today')}: ${line}`} onPress={press}
-      style={({ pressed }) => [card(c, radius.card), { marginHorizontal: space.l, marginBottom: space.m, padding: space.edge, gap: space.s, transform: [{ scale: pressed ? 0.98 : 1 }] }]}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.s }}>
-        <IconDot name="sparkles" size={size.iconS + 4} color={c.accent} bg={c.accentSoft} />
-        <Text style={{ ...type.headline, flex: 1, color: c.text }}>{t('box.today')}</Text>
-        {r.data ? <Icon name="right" size={16} color={c.text3} /> : null}
-      </View>
-      {r.loading ? <Skeleton lines={2} /> : n ? <Stat n={n} unit={t(w ? 'unit.reply' : 'unit.important')} label={line} /> : null}
-      {/* Tek sayıda cümle sayıyı tekrarlar; yalnız iki tür (önemli + yanıt) varsa ya da hiç yoksa yazılır. */}
-      {r.loading || (n && !(w && i)) ? null : <Text numberOfLines={2} style={{ ...type.sub, color: c.text3 }}>{line}</Text>}
+      style={({ pressed }) => [card(c, radius.tile), { flexDirection: 'row', alignItems: 'center', gap: space.m, minHeight: size.fab, marginHorizontal: space.l, marginBottom: space.m,
+        paddingHorizontal: space.m, transform: [{ scale: pressed ? 0.98 : 1 }] }]}>
+      <IconDot name="sparkles" size={size.iconS + 4} color={c.accent} bg={c.accentSoft} />
+      {r.loading ? <View style={{ flex: 1 }}><Skeleton lines={1} /></View> : (
+        <Text numberOfLines={1} style={{ ...type.headline, flex: 1, color: c.text }}>
+          {t('box.today')}{'  '}
+          {n && !(w && i) ? <><Text style={{ ...type.title3 }}>{n}</Text><Text style={{ color: c.text3 }}>{` ${t(w ? 'unit.reply' : 'unit.important')}`}</Text></>
+            : <Text style={{ color: c.text3 }}>{line}</Text>}
+        </Text>
+      )}
+      {r.data ? <Icon name="right" size={16} color={c.text3} /> : null}
     </Pressable>
   );
 }
@@ -295,7 +297,7 @@ export function ThreadAi({ client, th, messages, ai, state, onMenu, onQuote }: {
       {/* AI çubuğu: birincil "Özetle" (tek dokunuş, kart yukarıda açılır) + tek "Yapay zekâ" düğmesi (tüm AI eylemleri menüde). */}
       {acts.length ? (
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.s }}>
-          {primary ? btn('sum', primary.label, primary.run, true) : null}
+          {primary ? btn('sum', primary.label, primary.run) : null}
           {onMenu ? (acts.length ? btn('menu', t('ai.mark'), onMenu, false, true) : null)
             : acts.filter((x) => x !== primary).map((x) => btn(x.key, x.label, x.run))}
         </View>

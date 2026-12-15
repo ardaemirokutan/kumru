@@ -3,9 +3,9 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import { Text, TextInput } from '../text';
 import { t, errText, lang } from '../i18n';
-import { useTheme, accDot, card, hair, radius, rowShape, screenBg, size, space, type } from '../theme';
+import { useTheme, card, hair, radius, rowShape, screenBg, size, space, type } from '../theme';
 import { ago, fmtShort, freshOtp, nameOf, people } from '../format';
-import { Avatar, Button, Chip, Empty, Haps, Icon, IconButton, Segment, Stat } from '../ui';
+import { Avatar, Button, Chip, Empty, Haps, Icon, IconButton, Segment } from '../ui';
 import { copyText } from '../clipboard';
 import { Blur, Dot, List, Rise, SwipeRow, haptic, type SwipeAct } from '../motion';
 import { nativeChrome, useNavHeader } from '../nav';
@@ -189,11 +189,12 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
   } : null);
   // Gelen kutusu üstü (Iconly): soluk tarih satırı + büyük kalın başlık, altında büyük sayı + soluk birim.
   const unreadN = counts.badge ?? counts.inbox?.important ?? 0;
+  const noResults = !!route.q && !loading && !error && !threads.length;
   const inboxTop = route.box === 'inbox' && !route.q && !tabs?.search;
   const today = new Date().toLocaleDateString(lang(), { weekday: 'long', day: 'numeric', month: 'long' });
   const header = (
     <View style={{ paddingBottom: space.s }}>
-      {native ? null : tabs ? <View style={{ height: size.hit + space.s }} /> : onMenu ? (
+      {native ? null : tabs ? <View style={{ height: space.top }} /> : onMenu ? (
         <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: size.hit, paddingHorizontal: space.l, paddingTop: space.s }}>
           <IconButton circle name="menu" label={t('nav')} onPress={onMenu} />
         </View>
@@ -204,13 +205,13 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
           <Text style={{ ...type.sub, flex: 1, color: c.text }}>{offline}</Text>
         </View>
       ) : null}
-      {native || !inboxTop ? null : <Text numberOfLines={1} style={{ ...type.sub, color: c.text3, paddingHorizontal: space.edge, textTransform: 'capitalize' }}>{today}</Text>}
       {native ? null : <Text accessibilityRole="header" numberOfLines={1}
-        style={{ ...(phone ? type.large : type.title1), color: c.text, paddingHorizontal: space.edge, paddingBottom: space.s }}>{bigTitle}</Text>}
+        style={{ ...(phone ? type.large : type.title1), color: c.text, paddingHorizontal: space.edge, paddingBottom: inboxTop ? 0 : space.s }}>{bigTitle}</Text>}
+      {/* Başlığın hemen altında tek satır: kalın sayı + soluk birim · tarih (her sekmede başlık aynı yükseklikte kalsın). */}
       {inboxTop ? (
-        <View style={{ paddingHorizontal: space.edge, paddingBottom: space.m }}>
-          <Stat n={unreadN} unit={t('unit.unread')} label={t('n.unread', { n: unreadN })} />
-        </View>
+        <Text accessibilityLabel={`${t('n.unread', { n: unreadN })}, ${today}`} numberOfLines={1} style={{ ...type.headline, color: c.text3, paddingHorizontal: space.edge, paddingBottom: space.m }}>
+          <Text style={{ ...type.title3, color: c.text }}>{unreadN}</Text>{` ${t('unit.unread')} · `}<Text style={{ textTransform: 'capitalize' }}>{today}</Text>
+        </Text>
       ) : null}
       {showFind ? <View style={[card(c, radius.full), { marginHorizontal: space.l, marginBottom: space.m, flexDirection: 'row', alignItems: 'center', gap: space.s, paddingHorizontal: space.l }] as never}>
         <Icon name="search" size={18} color={c.text3} />
@@ -218,7 +219,7 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
           returnKeyType="search" autoCorrect={false} autoCapitalize="none" autoFocus={!!tabs && findOpen && !q} onSubmitEditing={() => search(query)}
           style={{ ...type.body, flex: 1, minHeight: size.hit, color: c.text, outlineStyle: 'none' } as never} />
       </View> : null}
-      {tabs?.search || route.q ? <SearchFilters q={q} setQ={setQ} ft={ft} setFt={setFt} open={sfOpen} setOpen={setSfOpen} meta={route.q ? meta : null}
+      {tabs?.search || route.q ? <SearchFilters q={q} setQ={setQ} ft={ft} setFt={setFt} open={sfOpen} setOpen={setSfOpen} meta={route.q ? meta : null} noResults={noResults}
         folders={folders} sort={route.q ? route.sort || 'date' : null} setSort={(v) => go({ sort: v === 'relevance' ? 'relevance' : undefined })} phone={phone} /> : null}
       {route.q ? <SaveView client={client} q={route.q} saved={view} onViews={onViews} notify={notify} /> : null}
       {tabs?.search && !route.q && views.length ? (
@@ -259,7 +260,7 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
       ) : null}
       <View pointerEvents={work !== null ? 'none' : 'auto'} accessibilityState={{ disabled: work !== null }} style={{ flexDirection: 'row', justifyContent: 'space-around', paddingBottom: space.xs, opacity: work !== null ? 0.4 : 1 }}>
         {route.box === 'inbox' ? <IconButton circle name="archive" label={t('act.archive')} onPress={() => bulk('archive')} /> : null}
-        {route.box !== 'trash' ? <IconButton circle name="trash" label={t('act.trash')} onPress={() => bulk('trash')} color={c.danger} /> : null}
+        {route.box !== 'trash' ? <IconButton circle name="trash" label={t('act.trash')} onPress={() => bulk('trash')} /> : null}
         <IconButton circle name={anyUnread ? 'mailOpen' : 'mail'} label={t(anyUnread ? 'act.read' : 'act.unread')} onPress={() => bulk(anyUnread ? 'read' : 'unread')} />
         <IconButton circle name="star" label={t('act.star')} onPress={() => bulk('star')} />
       </View>
@@ -278,9 +279,9 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
     : !threads.length && senders.length ? null
     : !threads.length ? (route.q
       ? <Empty icon="search" title={t('empty.search.q', { q: route.q })} detail={t('empty.search.d')}
-          action={{ label: t('search.clear'), run: () => { setQ(''); go(tabs?.search ? { box: 'all', q: '' } : { box: 'inbox', q: '' }); } }} />
+          action={{ secondary: true, label: t('search.clear'), run: () => { setQ(''); go(tabs?.search ? { box: 'all', q: '' } : { box: 'inbox', q: '' }); } }} />
       : <Empty icon={emptyIcon} title={t(`${emptyKey}.t`)} detail={t(`${emptyKey}.d`)} />)
-    : !cursor ? <Text style={{ ...type.foot, textAlign: 'center', color: c.text3, paddingTop: space.l, paddingBottom: 110 }}>{t('list.end')}</Text> : null;
+    : !cursor ? <Text style={{ ...type.foot, textAlign: 'center', color: c.text3, paddingTop: space.l }}>{t('list.end')}</Text> : null;
 
   // Screener kararı: "Geri al" kararı siler (pending), gönderici yeniden onay bekler (API.md §11).
   const decide = async (s: Pending, d: 'accept' | 'block') => {
@@ -354,6 +355,7 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
       {topBar}
       <List
         onScroll={onScroll} scrollEventThrottle={16} keyboardDismissMode="on-drag" contentInsetAdjustmentBehavior={native ? 'automatic' : undefined}
+        contentContainerStyle={{ paddingBottom: phone ? size.fab + space.xl : space.xl }}   // yüzen yazma düğmesi son satırı örtmesin
         data={gone.size ? threads.filter((x) => !gone.has(x.id)) : threads} keyExtractor={(x) => String(x.id)} ListHeaderComponent={selMode ? undefined : <>{native && !offline && !(route.box === 'inbox' && !route.q) && !tabs?.search && !route.q ? null : header}{senders.length && route.box === 'screener' ? <ScreenerSenders senders={senders} decide={decide} /> : null}</>} ListFooterComponent={footer ?? undefined}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); setPulls((n) => n + 1); setPulled(true); onSync?.(); load(false); }} tintColor={c.text3} />}
         onEndReachedThreshold={0.5} onEndReached={() => { if (cursor && !loading && !all) load(true); }}   // tümü seçiliyken sayfa yüklenmez: görünen seçim = yüklü satırlar
@@ -454,7 +456,6 @@ export function Row({ th, route, terms, mine, accounts, phone, open, picked, sel
   const p = people(th, mine);
 
   const otp = freshOtp(th);
-  const accIdx = accounts.findIndex((a) => a.id === th.account_id);
   // Seçili (açık) konuşma vurgu zemininde; çoklu seçimde işaretlenenler yumuşak vurgu alır (web ile aynı), Canlı'da tam vurgu.
   const hl = open || (picked && sh.strongPick);
   const ink = hl ? c.selInk : c.text, ink3 = hl ? c.selInk : c.text3;
@@ -484,7 +485,7 @@ export function Row({ th, route, terms, mine, accounts, phone, open, picked, sel
           <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: picked }} onPress={onPress} onLongPress={onLongPress} delayLongPress={480}
             style={({ pressed }) => [card(c, sh.radius), { boxShadow: 'none', flexDirection: 'row', gap: space.m, paddingVertical: sh.padV, paddingLeft: space.m, paddingRight: space.l,
               transform: [{ scale: pressed && !selMode ? 0.985 : 1 }] },
-              hl ? { backgroundColor: c.selBg, borderColor: c.selBg } : picked ? { backgroundColor: c.accentSoft, borderColor: c.accent } : null] as never}>
+              hl ? { backgroundColor: c.selBg, borderColor: c.selBg } : picked ? { backgroundColor: c.tile } : null] as never}>
             {selMode ? (
               <View style={{ width: sh.avatar, height: sh.avatar, alignItems: 'center', justifyContent: 'center' }}>
                 <Icon name={picked ? 'boxOn' : 'box'} size={26} color={picked ? (hl ? c.selInk : c.ink) : c.text3} />
@@ -496,7 +497,7 @@ export function Row({ th, route, terms, mine, accounts, phone, open, picked, sel
                 {th.vip ? <VipBadge /> : null}
                 {th.count > 1 ? <Text style={{ ...type.tiny, lineHeight: 18, ...tab, color: ink2, backgroundColor: hl ? c.track : c.surface2, borderRadius: radius.chip, paddingHorizontal: 6, overflow: 'hidden' }}>{th.count}</Text> : null}
                 <View style={{ marginLeft: 'auto', flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 6 }}>
-                  {accounts.length > 1 && !route.accountId ? <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: accDot(c, accIdx) }} /> : null}
+                  {/* Sağda yalnız okunmamış noktası (hesap renk noktası kalktı; hesap Kutular'da süzülür). */}
                   {th.has_attachments ? <Icon name="attach" size={14} color={ink3} /> : null}
                   {th.flagged ? <Icon name="star" size={14} color={hl ? c.selInk : c.swSnooze} filled /> : null}
                   <Text style={{ ...type.foot, ...tab, color: ink3, fontWeight: th.unread ? '600' : '500' }}>{fmtShort(th.date)}</Text>
@@ -561,10 +562,11 @@ type SFProps = {
   q: string; setQ: (s: string) => void; ft: string[]; setFt: (f: string[]) => void;
   open: null | 'from' | 'folder' | 'date' | 'pick'; setOpen: (o: SFProps['open']) => void;
   meta: { filters: SearchFilter[]; terms: string[] } | null; folders: Folder[];
-  sort: 'date' | 'relevance' | null; setSort: (s: 'date' | 'relevance') => void; phone: boolean;
+  sort: 'date' | 'relevance' | null; setSort: (s: 'date' | 'relevance') => void; phone: boolean; noResults?: boolean;
 };
 /** Arama çubuğunun altı: öneri çipleri (Kimden, Ekli, Okunmamış, Klasör, Tarih), açılan seçenekler, uygulanan süzgeçler (x ile kalkar), sıralama. */
-function SearchFilters({ q, setQ, ft, setFt, open, setOpen, meta, folders, sort, setSort, phone }: SFProps) {
+function SearchFilters({ q, setQ, ft, setFt, open, setOpen, meta, folders, sort: sortIn, setSort, phone, noResults }: SFProps) {
+  const sort = noResults ? null : sortIn;   // sonuç yokken sıralama anlamsız
   const { c } = useTheme();
   const [val, setVal] = useState('');
   const fs = meta?.filters || [];

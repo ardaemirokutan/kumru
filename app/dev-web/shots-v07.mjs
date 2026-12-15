@@ -1,4 +1,4 @@
-// YALNIZ GELİŞTİRME: v0.7 ekranları (açık): kişi kartı, davet, alıcı önerisi, tümünü seç, Bugün. Çalıştır: node shots-v07.mjs
+// YALNIZ GELİŞTİRME: v0.7 ekranları (açık + koyu): kişi kartı, davet, alıcı önerisi, tümünü seç, Bugün. Çalıştır: node shots-v07.mjs
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,10 +23,13 @@ try {
   await fp.getByText('Gelen Kutusu').first().waitFor({ timeout: 30000 });
   const storageState = await first.storageState();
   await first.close();
-  const ctx = await browser.newContext({ storageState, viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, colorScheme: 'light', locale: 'tr-TR' });
+  for (const scheme of ['light', 'dark']) {
+  const tag = scheme === 'light' ? 'acik' : 'koyu';
+  const ctx = await browser.newContext({ storageState, viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, colorScheme: scheme, locale: 'tr-TR' });
+  if (scheme === 'dark') await ctx.addInitScript(() => localStorage.setItem('kumru.tema.secildi', '1'));
   const p = await ctx.newPage();
   p.on('pageerror', (e) => errors.push(String(e)));
-  const shot = async (what) => { await p.waitForTimeout(600); await p.screenshot({ path: path.join(OUT, `${what}-acik.png`) }); };
+  const shot = async (what) => { await p.waitForTimeout(600); await p.screenshot({ path: path.join(OUT, `${what}-${tag}.png`) }); };
   const home = async () => { await p.goto(`${base}/?platform=ios`); await p.getByText('Cumartesi kahvaltı?').first().waitFor({ timeout: 30000 }); };
   await home();
   await p.getByText('Cumartesi kahvaltı?').first().click();
@@ -54,6 +57,7 @@ try {
   await p.waitForTimeout(1200);
   await shot('bugun');
   await ctx.close();
+  }
 } finally {
   await browser.close(); await vite.close(); await demo.stop();
 }
