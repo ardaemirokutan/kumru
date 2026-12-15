@@ -2,6 +2,7 @@
 import React, { useState } from 'react';
 import { View } from 'react-native';
 import { Text } from '@kumru/ui/src/text';
+import { type } from '@kumru/ui/src/theme';
 import { fmtSize } from '@kumru/ui/src/format';
 import { Btn, Loading, Note, P, Row, Screen, Section, errText, useConfirm, useK, useLoad } from './kit';
 
@@ -39,7 +40,7 @@ export function StoragePane({ back, settings, save }: { back: () => void; settin
         <View style={{ gap: 6 }}>
           <Btn label={t('st.clear')} busy={busy} onPress={clear} />
           <View style={{ paddingHorizontal: 16 }}><P dim size={13}>{t('st.clear.h')}</P></View>
-          {msg ? <Text accessibilityLiveRegion="polite" style={{ color: msg.ok ? th.colors.ok : th.colors.danger, fontSize: 15 }}>{msg.text}</Text> : null}
+          {msg ? <Text accessibilityLiveRegion="polite" style={{ ...type.body, color: msg.ok ? th.colors.ok : th.colors.danger,  }}>{msg.text}</Text> : null}
         </View>
         <Section title={t('st.keep')} hint={t('st.keep.h')}>
           {[7, 30, 90, 0].map((n) => <Row key={n} label={n ? t('st.days', { n }) : t('st.always')} selected={keep === n} onPress={() => save({ attachment_keep_days: n })} />)}

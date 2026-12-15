@@ -2,6 +2,7 @@
 import React, { useState } from 'react';
 import { View } from 'react-native';
 import { Text } from '@kumru/ui/src/text';
+import { type } from '@kumru/ui/src/theme';
 import { Btn, Field, Note, P, Row, Screen, Section, Seg, Toggle, errText, useConfirm, useK, useLoad } from './kit';
 import { accountBody, fingerprint, pairRequest, pairWithServer, parseQr, type Pairing, type PhoneKit, type Privacy, type Qr } from './phone';
 
@@ -34,7 +35,7 @@ export function PairPane({ back, kit, name }: { back: () => void; kit: Kit; name
       <View style={{ flex: 1, backgroundColor: '#000' }}>
         <S onScan={(d) => { const q = parseQr(d); setScan(false); if (q) { setQr(q); setMsg(null); } else setMsg({ ok: false, text: t('pair.badqr') }); }} />
         <View style={{ position: 'absolute', left: 16, right: 16, bottom: 40, gap: 12 }}>
-          <Text style={{ color: '#fff', fontSize: 16, textAlign: 'center' }}>{t('pair.scan.h')}</Text>
+          <Text style={{ ...type.body, color: '#fff', textAlign: 'center' }}>{t('pair.scan.h')}</Text>
           <Btn label={t('cancel')} onPress={() => setScan(false)} />
         </View>
       </View>);
@@ -49,7 +50,7 @@ export function PairPane({ back, kit, name }: { back: () => void; kit: Kit; name
             const old = privacy; setPrivacy(v);
             try { await pairRequest(kit.crypto, cur, 'PATCH', { privacy: v }); const n = { ...cur, privacy: v }; kit.save(n); setCur(n); setMsg(null); } catch (e) { setPrivacy(old); err(e); }
           })}
-          {msg ? <Text accessibilityLiveRegion="polite" style={{ color: msg.ok ? th.colors.ok : th.colors.danger, fontSize: 15 }}>{msg.text}</Text> : null}
+          {msg ? <Text accessibilityLiveRegion="polite" style={{ ...type.body, color: msg.ok ? th.colors.ok : th.colors.danger,  }}>{msg.text}</Text> : null}
           {res ? <Section title={t('pair.res')}>{res.map((r) => <Row key={r.email} label={r.email} sub={r.ok ? t('pair.res.ok') : r.text} />)}</Section> : null}
           <Btn kind="danger" label={t('pair.remove')} busy={busy} onPress={async () => {
             if (!await ask({ title: t('pair.remove'), text: t('pair.remove.q'), ok: t('pair.remove'), danger: true })) return;
@@ -109,7 +110,7 @@ export function PairPane({ back, kit, name }: { back: () => void; kit: Kit; name
           <Btn label={t('pair.rescan')} onPress={() => { setQr(null); setMsg(null); }} />
         </>
       )}
-      {msg ? <Text accessibilityLiveRegion="polite" style={{ color: msg.ok ? th.colors.ok : th.colors.danger, fontSize: 15 }}>{msg.text}</Text> : null}
+      {msg ? <Text accessibilityLiveRegion="polite" style={{ ...type.body, color: msg.ok ? th.colors.ok : th.colors.danger,  }}>{msg.text}</Text> : null}
     </Screen>
   );
 }

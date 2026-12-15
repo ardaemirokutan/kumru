@@ -44,11 +44,11 @@ try {
     await shot('yazma');
     await home();
     await p.getByRole('tab', { name: /^Ara/ }).click();
-    await p.getByLabel('Ara', { exact: true }).fill('fatura');
+    await p.locator('input[aria-label="Ara"]').first().fill('fatura');
     await p.getByRole('heading', { name: 'Arama sonuçları' }).waitFor().catch(() => {});
     await p.waitForTimeout(800);
     await shot('arama');
-    await p.getByLabel('Ara', { exact: true }).fill('zzqqxx');
+    await p.locator('input[aria-label="Ara"]').first().fill('zzqqxx');
     await p.waitForTimeout(1200);
     await shot('bos');
     await home();

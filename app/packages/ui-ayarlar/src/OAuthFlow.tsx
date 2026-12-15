@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { Text } from '@kumru/ui/src/text';
+import { type } from '@kumru/ui/src/theme';
 import { Btn, Loading, Note, Steps, errText, openUrl, useK } from './kit';
 
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -67,27 +68,27 @@ export function OAuthFlow({ kind, payload, help = [], helpUrl, onDone, onBack }:
   const f = ph.f;
   const wait = (
     <View accessibilityLiveRegion="polite" style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-      <Text style={{ color: th.colors.text2, flex: 1, fontSize: 15 }}>{t('oauth.waiting')}</Text>
-      <Text style={{ color: th.colors.text3, fontSize: 15 }}>{t('oauth.left', { time: mmss(left) })}</Text>
+      <Text style={{ ...type.body, color: th.colors.text2, flex: 1,  }}>{t('oauth.waiting')}</Text>
+      <Text style={{ ...type.body, color: th.colors.text3,  }}>{t('oauth.left', { time: mmss(left) })}</Text>
     </View>
   );
   return kind === 'microsoft' ? (
     <View style={{ gap: 14 }}>
-      <Text accessibilityRole="header" style={{ color: th.colors.text, fontSize: 20, fontWeight: '700' }}>{t('oauth.ms.t')}</Text>
+      <Text accessibilityRole="header" style={{ ...type.title2, color: th.colors.text, fontWeight: '700' }}>{t('oauth.ms.t')}</Text>
       <Steps items={[t('oauth.ms.s1'), t('oauth.ms.s2'), t('oauth.ms.s3', { email: f.email || payload.email || '' })]} />
       <View style={{ backgroundColor: th.colors.surface, borderRadius: th.radius.row, padding: 16, alignItems: 'center', gap: 4 }}>
-        <Text style={{ color: th.colors.text3, fontSize: 13 }}>{t('oauth.code')}</Text>
-        <Text selectable accessibilityLabel={t('oauth.code')} style={{ color: th.colors.text, fontSize: 34, fontWeight: '700', letterSpacing: 3 }}>{f.user_code || ''}</Text>
+        <Text style={{ ...type.foot, color: th.colors.text3,  }}>{t('oauth.code')}</Text>
+        <Text selectable accessibilityLabel={t('oauth.code')} style={{ ...type.large, color: th.colors.text, fontWeight: '700', letterSpacing: 3 }}>{f.user_code || ''}</Text>
       </View>
       {https(f.verification_uri) ? <Btn kind="primary" label={t('oauth.ms.open')} onPress={() => openUrl(f.verification_uri)} /> : null}
-      {https(f.verification_uri) ? <Text selectable style={{ color: th.colors.text3, fontSize: 13 }}>{f.verification_uri}</Text> : null}
+      {https(f.verification_uri) ? <Text selectable style={{ ...type.foot, color: th.colors.text3,  }}>{f.verification_uri}</Text> : null}
       {wait}
       <Btn label={t('cancel')} onPress={onBack} />
     </View>
   ) : (
     <View style={{ gap: 14 }}>
-      <Text accessibilityRole="header" style={{ color: th.colors.text, fontSize: 20, fontWeight: '700' }}>{t('oauth.g.t')}</Text>
-      <Text style={{ color: th.colors.text, fontSize: 16 }}>{t('oauth.g.d')}</Text>
+      <Text accessibilityRole="header" style={{ ...type.title2, color: th.colors.text, fontWeight: '700' }}>{t('oauth.g.t')}</Text>
+      <Text style={{ ...type.body, color: th.colors.text,  }}>{t('oauth.g.d')}</Text>
       {https(f.auth_url) ? <Btn kind="primary" label={t('oauth.g.open')} onPress={() => openUrl(f.auth_url)} /> : null}
       {wait}
       <Btn label={t('cancel')} onPress={onBack} />

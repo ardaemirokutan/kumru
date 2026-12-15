@@ -328,7 +328,7 @@ export const D: Record<string, [string, string]> = {
   "set.style": ["Stil", "Style"],
   "set.style.h": ["Stil yalnız bu tarayıcıda saklanır. Tema (açık / koyu) her stilde ayrıca seçilir.", "The style is stored in this browser only. The theme (light / dark) is chosen separately for every style."],
   "style.sade": ["Sade", "Plain"],
-  "style.sade.h": ["Beyaz zemin, mavi vurgu, yuvarlak hatlar. Varsayılan.", "White ground, blue accent, round shapes. The default."],
+  "style.sade.h": ["Gri zemin, beyaz yuvarlak kartlar, siyah seçim. Varsayılan.", "Soft grey ground, round white cards, black selection. The default."],
   "style.canli": ["Canlı", "Vivid"],
   "style.canli.h": ["Fuşya ve nane, köşeli renkli avatarlar, kalın başlıklar.", "Fuchsia and mint, squared colorful avatars, heavy titles."],
   "style.keskin": ["Keskin", "Sharp"],

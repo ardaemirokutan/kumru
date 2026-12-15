@@ -174,7 +174,8 @@ export function TodayCard({ client, ai, onOpen, refresh }: { client: KumruClient
         {r.data ? <Icon name="right" size={16} color={c.text3} /> : null}
       </View>
       {r.loading ? <Skeleton lines={2} /> : n ? <Stat n={n} unit={t(w ? 'unit.reply' : 'unit.important')} label={line} /> : null}
-      {r.loading ? null : <Text numberOfLines={2} style={{ ...type.sub, color: c.text3 }}>{line}</Text>}
+      {/* Tek sayıda cümle sayıyı tekrarlar; yalnız iki tür (önemli + yanıt) varsa ya da hiç yoksa yazılır. */}
+      {r.loading || (n && !(w && i)) ? null : <Text numberOfLines={2} style={{ ...type.sub, color: c.text3 }}>{line}</Text>}
     </Pressable>
   );
 }

@@ -143,7 +143,7 @@ function useSlider(value: string) {
 
 export type HapOption<T extends string> = { key: T; label: string; count?: number };
 /** Hap seçici (Iconly s05): seçili siyah dolu hap, diğerleri kart rengi; siyah zemin seçime kayar, seçimde dokunsal tık. */
-export function Haps<T extends string>({ options, value, onChange, label, scroll, role = 'tab' }: { options: HapOption<T>[]; value: T; onChange: (v: T) => void; label: string; scroll?: boolean; role?: 'tab' | 'radio' }) {
+export function Haps<T extends string>({ options, value, onChange, label, scroll, role = 'tab' }: { options: HapOption<T>[]; value: T; onChange: (v: T) => void; label: string; scroll?: boolean; role?: 'tab' | 'radio' | 'button' }) {
   const { c } = useTheme();
   const sl = useSlider(value);
   const items = (
@@ -163,10 +163,11 @@ export function Haps<T extends string>({ options, value, onChange, label, scroll
       })}
     </>
   );
+  const group = role === 'tab' ? 'tablist' : role === 'radio' ? 'radiogroup' : undefined;
   return scroll ? (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityRole={role === 'tab' ? 'tablist' : 'radiogroup'} accessibilityLabel={label}
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityRole={group} accessibilityLabel={label}
       contentContainerStyle={{ gap: space.s, paddingHorizontal: space.edge, paddingVertical: space.xs }}>{items}</ScrollView>
-  ) : <View accessibilityRole={role === 'tab' ? 'tablist' : 'radiogroup'} accessibilityLabel={label} style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.s }}>{items}</View>;
+  ) : <View accessibilityRole={group} accessibilityLabel={label} style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.s }}>{items}</View>;
 }
 const tabNums = { fontVariant: ['tabular-nums' as const] };
 
@@ -182,7 +183,7 @@ export function Segment<T extends string>({ options, value, onChange, label, sma
         return (
           <Pressable key={o.key} onLayout={sl.measure(o.key)} accessibilityRole="radio" accessibilityState={{ checked: on, selected: on }} aria-checked={on}
             onPress={() => { if (!on) { haptic.tick(); onChange(o.key); } }} hitSlop={{ top: space.s, bottom: space.s }}
-            style={[{ flex: 1, minHeight: small ? 30 : 38, paddingHorizontal: space.m, borderRadius: radius.full, alignItems: 'center', justifyContent: 'center' },
+            style={[{ flex: small ? undefined : 1, minHeight: small ? 30 : 38, paddingHorizontal: space.m, borderRadius: radius.full, alignItems: 'center', justifyContent: 'center' },
               on && !sl.ready ? { backgroundColor: c.trackOn } : null]}>
             <Text numberOfLines={1} style={{ ...(small ? type.foot : type.sub), fontWeight: '600', color: on ? c.text : c.text3 }}>{o.label}</Text>
           </Pressable>
