@@ -217,10 +217,10 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
         style={{ ...(phone ? type.large : type.title1), color: c.text, paddingHorizontal: space.edge, paddingBottom: inboxTop ? 0 : space.s }}>{bigTitle}</Text>}
       {/* Başlığın hemen altında tek satır: kalın sayı + soluk birim · tarih (her sekmede başlık aynı yükseklikte kalsın). */}
       {inboxTop ? (
-        // Satır View: sayı kayması (Roll) iç içe Text'te ölçülemez, ayrı parça olmalı.
-        <View accessible accessibilityLabel={`${t('n.unread', { n: unreadN })}, ${today}`} style={{ flexDirection: 'row', alignItems: 'baseline', paddingHorizontal: space.edge, paddingBottom: space.m }}>
+        // Satır View: sayı kayması (Roll) iç içe Text'te ölçülemez, ayrı parça olmalı. Boşluk gap'te: flex öğesinde baştaki boşluk metinden kırpılır ("7okunmamış").
+        <View accessible accessibilityLabel={`${t('n.unread', { n: unreadN })}, ${today}`} style={{ flexDirection: 'row', alignItems: 'baseline', gap: space.xs, paddingHorizontal: space.edge, paddingBottom: space.m }}>
           <Roll value={unreadN} style={{ ...type.title3, color: c.text }} />
-          <Text numberOfLines={1} style={{ ...type.headline, color: c.text3, flexShrink: 1 }}>{` ${t('unit.unread')} · `}<Text style={{ textTransform: 'capitalize' }}>{today}</Text></Text>
+          <Text numberOfLines={1} style={{ ...type.headline, color: c.text3, flexShrink: 1 }}>{`${t('unit.unread')} · `}<Text style={{ textTransform: 'capitalize' }}>{today}</Text></Text>
         </View>
       ) : null}
       {showFind ? <View style={[card(c, radius.full), { marginHorizontal: space.l, marginBottom: space.m, flexDirection: 'row', alignItems: 'center', gap: space.s, paddingHorizontal: space.l }] as never}>
