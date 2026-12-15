@@ -12,15 +12,24 @@ export type Thread = {
   count: number; unread: boolean; flagged: boolean; has_attachments: boolean; date: number; sort_date: number;
   category: Category | null; needs_reply: boolean; snoozed_until: number | null; woke: boolean;
   folder_roles: string[]; muted: boolean; reminded: boolean; otp: Otp;
+  vip?: boolean; // v0.7: konuşmada önemli göndericiden posta var
 };
 export type Attachment = { id: number; filename: string; mime: string; size: number; inline: boolean; url: string; state?: 'ready' | 'remote' };
+// Takvim daveti özeti (API.md §7). attendee_list/uid/sequence v0.7.
+export type CalTime = { date: string; time?: string; all_day: boolean; utc?: boolean; tzid?: string | null; epoch?: number };
+export type Calendar = {
+  summary: string; location: string | null; start: CalTime; end: CalTime | null; organizer: Addr | null; attendees: number;
+  attendee_list?: (Addr & { status: string })[]; uid?: string | null; sequence?: number; method: string | null; cancelled: boolean;
+} | null;
+/** Kişi kartı (API.md §9, v0.7). */
+export type Contact = { email: string; name: string; vip: boolean; sender_status: 'accepted' | 'blocked' | null; images: boolean; received: number; sent: number; first_date: number | null; last_received: number | null; last_sent: number | null };
 export type Warning = { level: 'danger' | 'warning'; reasons: string[]; claimed?: string | null } | null;
 export type Message = {
   id: number; account_id: number; folder_id: number; folder_role: string | null;
   from: Addr; to: Addr[]; cc: Addr[]; reply_to: Addr[]; subject: string; date: number;
   seen: boolean; flagged: boolean; answered: boolean; text: string; html_view: string | null;
   remote_images: number; trackers: number; images_shown: boolean; attachments: Attachment[];
-  otp: string | null; warning: Warning; category: Category | null;
+  otp: string | null; warning: Warning; category: Category | null; calendar?: Calendar;
   // §7: liste postasının çıkış bilgisi ve göndericinin screener/engel durumu.
   list_unsubscribe?: { one_click: boolean; url: string | null; mailto: { to: string } | null } | null; sender_status?: 'accepted' | 'blocked' | null;
 };
@@ -115,6 +124,19 @@ export class KumruClient {
   act(action: string, ids: { thread_ids?: number[]; message_ids?: number[] }) {
     return this.request<{ ok: true; affected: number; undo_token: string }>('POST', '/api/actions', { action, ...ids });
   }
+  // "Listenin tamamını seç" (API.md §8, v0.7): more true ise kalanlar için yeniden çağrılır.
+  actQuery(action: string, query: Omit<ListParams, 'limit' | 'cursor' | 'sort'>) {
+    return this.request<{ ok: true; affected: number; undo_token: string | null; more: boolean }>('POST', '/api/actions', { action, query });
+  }
+  // Alıcı önerisi (§9) ve kişi kartı (v0.7).
+  contacts(q: string, limit = 8) { return this.request<{ contacts: Addr[] }>('GET', `/api/contacts?${qs({ q, limit })}`); }
+  contact(email: string) { return this.request<{ contact: Contact }>('GET', `/api/contacts/${encodeURIComponent(email)}`); }
+  // Önemli göndericiler (v0.7): listenin tamamı yazılır.
+  setVipSenders(emails: string[]) { return this.request<{ vip_senders: string[] }>('PATCH', '/api/settings', { vip_senders: emails }); }
+  // Davete yanıt (§7, v0.7): olağan geri alma süresiyle kuyruğa girer; geri almak için cancelSend(outbox_id).
+  respondInvite(messageId: number, response: 'accepted' | 'tentative' | 'declined') {
+    return this.request<{ ok: true; response: string; outbox_id: number; to: string; subject: string; send_at: number }>('POST', '/api/calendar/respond', { message_id: messageId, response });
+  }
   move(threadIds: number[], folderId: number) {
     return this.request<{ ok: true; undo_token: string }>('POST', '/api/actions', { action: 'move', thread_ids: threadIds, folder_id: folderId });
   }
@@ -130,7 +152,7 @@ export class KumruClient {
   aiRewrite(text: string, mode: 'fix' | 'shorten' | 'formal' | 'friendly') { return this.request<{ text: string }>('POST', '/api/ai/rewrite', { text, mode }); }
   undo(token: string) { return this.request('POST', '/api/undo', { token }); }
   allowImages(email: string) { return this.request('POST', '/api/senders/images', { email, show_images: true }); }
-  settings() { return this.request<{ language?: string; theme?: string; undo_send_seconds?: number; school_domains?: string[] }>('GET', '/api/settings'); }
+  settings() { return this.request<{ language?: string; theme?: string; undo_send_seconds?: number; school_domains?: string[]; vip_senders?: string[] }>('GET', '/api/settings'); }
   prefill(mode: 'reply' | 'reply_all' | 'forward', messageId: number) {
     return this.request<Prefill>('GET', `/api/compose/prefill?${qs({ mode, message_id: messageId, tz: new Date().getTimezoneOffset() })}`);
   }
