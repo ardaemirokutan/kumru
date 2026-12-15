@@ -1,10 +1,11 @@
 // Yazma / yanıtlama: alıcı, bilgi, konu, düz metin gövde; ~2 sn gecikmeyle taslak kaydı (POST sonra PUT), gönder (kuyruk + geri al).
 import React, { useEffect, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from 'react-native';
+import { Text, TextInput } from '../text';
 import { t, errText } from '../i18n';
-import { useTheme, hair } from '../theme';
+import { useTheme, card, hair, radius, screenBg, size, space, type } from '../theme';
 import { addrText, fmtFull } from '../format';
-import { Icon, IconButton } from '../ui';
+import { Button, Icon, IconButton } from '../ui';
 import { AiError, AiSetup, Skeleton, type AiState } from './Ai';
 import { snoozeTimes } from './Mobile';
 import { ApiError, type Account, type Addr, type ComposeBody, type Draft, type KumruClient } from '../api';
@@ -139,40 +140,36 @@ export function Compose({ client, req, accounts, onClose, onSent, notify, ai, cl
     setRw(null);
   };
   const aiPanel = rw && ai ? (
-    <View style={{ marginTop: 12, padding: 14, gap: 10, borderRadius: 16, backgroundColor: c.surface2 }}>
+    <View style={{ ...card(c, radius.card), marginTop: space.m, padding: space.l, gap: space.m }}>
       {ai.on !== true || !ai.f.rewrite ? <AiSetup text={t('ai.setup.compose')} setup={async () => { if (await close()) ai.setup(); }} onDismiss={() => setRw(null)} /> : (
         <>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <Icon name="sparkles" size={16} color={c.accent} />
-            <Text accessibilityRole="header" style={{ flex: 1, fontSize: 16, fontWeight: '700', color: c.text }}>{t('rw.ai')}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.s }}>
+            <Icon name="sparkles" size={18} color={c.accent} />
+            <Text accessibilityRole="header" style={{ ...type.title3, flex: 1, color: c.text }}>{t('rw.ai')}</Text>
             <Pressable accessibilityRole="button" accessibilityLabel={t('close')} onPress={() => setRw(null)} hitSlop={12} style={{ minWidth: 32, minHeight: 32, alignItems: 'center', justifyContent: 'center' }}>
               <Icon name="close" size={16} color={c.text3} />
             </Pressable>
           </View>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.s }}>
             {(['fix', 'shorten', 'formal', 'friendly'] as RwMode[]).map((m) => (
               <Pressable key={m} accessibilityRole="button" accessibilityState={{ selected: rw.mode === m }} onPress={() => rewrite(m)} disabled={rw.busy}
-                style={({ pressed }) => ({ minHeight: 36, paddingHorizontal: 14, borderRadius: 99, justifyContent: 'center', backgroundColor: rw.mode === m ? c.accentFill : c.accentSoft, opacity: pressed ? 0.7 : 1 })}>
-                <Text style={{ fontSize: 15, fontWeight: '600', color: rw.mode === m ? c.onAccent : c.accent }}>{t(`rw.${m}`)}</Text>
+                style={({ pressed }) => [rw.mode === m ? { backgroundColor: c.ink } : { backgroundColor: c.tile }, { minHeight: 40, paddingHorizontal: space.l, borderRadius: radius.full, justifyContent: 'center', transform: [{ scale: pressed ? 0.97 : 1 }] }] as never}>
+                <Text style={{ ...type.sub, fontWeight: '600', color: rw.mode === m ? c.onInk : c.text }}>{t(`rw.${m}`)}</Text>
               </Pressable>
             ))}
           </View>
-          {rw.busy ? <Skeleton lines={3} /> : rw.err ? (rw.err as { code?: string }).code === 'rw_empty' ? <Text style={{ fontSize: 15, color: c.text2 }}>{rw.err.message}</Text>
+          {rw.busy ? <Skeleton lines={3} /> : rw.err ? (rw.err as { code?: string }).code === 'rw_empty' ? <Text style={{ ...type.sub, color: c.text2 }}>{rw.err.message}</Text>
             : <AiError error={rw.err} retry={rw.mode ? () => rewrite(rw.mode!) : undefined} setup={async () => { if (await close()) ai.setup(); }} /> : rw.out != null ? (
-            <View style={{ gap: 8 }}>
-              <Text style={{ fontSize: 13, fontWeight: '600', color: c.text3 }}>{t('rw.after')}</Text>
-              <Text selectable style={{ fontSize: 16, lineHeight: 22, color: c.text }}>{rw.out}</Text>
-              <Text style={{ fontSize: 13, color: c.text3 }}>{t('rw.note')}</Text>
-              <View style={{ flexDirection: 'row', gap: 8 }}>
-                <Pressable accessibilityRole="button" onPress={apply} style={({ pressed }) => ({ minHeight: 44, paddingHorizontal: 20, borderRadius: 99, justifyContent: 'center', backgroundColor: c.accentFill, opacity: pressed ? 0.8 : 1 })}>
-                  <Text style={{ color: c.onAccent, fontWeight: '600', fontSize: 16 }}>{t('rw.apply')}</Text>
-                </Pressable>
-                <Pressable accessibilityRole="button" onPress={() => setRw(null)} style={{ minHeight: 44, paddingHorizontal: 16, justifyContent: 'center' }}>
-                  <Text style={{ color: c.accent, fontSize: 16 }}>{t('cancel')}</Text>
-                </Pressable>
+            <View style={{ gap: space.s }}>
+              <Text style={{ ...type.label, color: c.text3 }}>{t('rw.after')}</Text>
+              <Text selectable style={{ ...type.body, color: c.text }}>{rw.out}</Text>
+              <Text style={{ ...type.foot, color: c.text3 }}>{t('rw.note')}</Text>
+              <View style={{ flexDirection: 'row', gap: space.s }}>
+                <Button label={t('rw.apply')} onPress={apply} />
+                <Button kind="secondary" label={t('cancel')} onPress={() => setRw(null)} />
               </View>
             </View>
-          ) : <Text style={{ fontSize: 15, color: c.text2 }}>{t('rw.title')}</Text>}
+          ) : <Text style={{ ...type.sub, color: c.text2 }}>{t('rw.title')}</Text>}
         </>
       )}
     </View>
@@ -182,73 +179,77 @@ export function Compose({ client, req, accounts, onClose, onSent, notify, ai, cl
   const useTpl = (tp: Template) => { dirty.current = true; setF((o) => ({ ...o, ...insertTemplate(o, tp, caret.current) })); setOpts(false); };
   const chip = (key: string, label: string, on: boolean, run: () => void, hint?: string) => (
     <Pressable key={key} accessibilityRole="button" accessibilityState={{ selected: on }} accessibilityHint={hint} onPress={run}
-      style={({ pressed }) => ({ minHeight: 36, paddingHorizontal: 14, borderRadius: 99, justifyContent: 'center', backgroundColor: on ? c.accentFill : c.accentSoft, opacity: pressed ? 0.7 : 1 })}>
-      <Text style={{ fontSize: 15, fontWeight: '600', color: on ? c.onAccent : c.accent }}>{label}</Text>
+      style={({ pressed }) => [on ? { backgroundColor: c.ink } : { backgroundColor: c.tile }, { minHeight: 40, paddingHorizontal: space.l, borderRadius: radius.full, justifyContent: 'center', transform: [{ scale: pressed ? 0.97 : 1 }] }] as never}>
+      <Text style={{ ...type.sub, fontWeight: '600', color: on ? c.onInk : c.text }}>{label}</Text>
     </Pressable>
   );
-  const optHead = (s: string) => <Text accessibilityRole="header" style={{ fontSize: 13, fontWeight: '600', color: c.text3 }}>{s}</Text>;
+  const optHead = (s: string) => <Text accessibilityRole="header" style={{ ...type.headline, color: c.text }}>{s}</Text>;
   const optSummary = [sendAt ? t('send.at', { when: fmtFull(sendAt) }) : '', remind ? t('remind.on', { n: remind }) : ''].filter(Boolean).join(' · ');
   const optPanel = opts ? (
-    <View style={{ marginTop: 12, padding: 14, gap: 10, borderRadius: 16, backgroundColor: c.surface2 }}>
+    <View style={{ ...card(c, radius.card), marginTop: space.m, padding: space.l, gap: space.m }}>
       {optHead(t('send.later'))}
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.s }}>
         {chip('now', t('send.now'), !sendAt, () => setSendAt(null))}
         {times.map((o) => chip(`at${o.at}`, o.label, sendAt === o.at, () => setSendAt(o.at), fmtFull(o.at)))}
       </View>
       {optHead(t('remind.title'))}
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.s }}>
         {REMIND.map((n) => chip(`r${n}`, n ? t(n === 7 ? 'remind.week' : 'remind.n', { n }) : t('remind.none'), remind === n, () => pickRemind(n)))}
       </View>
       {optHead(t('tpl.insert'))}
-      {tplErr ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{chip('tplretry', t('retry'), false, loadTpls)}</View>
-        : !tpls ? <Text style={{ fontSize: 15, color: c.text3 }}>{t('loading')}</Text> : tpls.length ? (
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>{tpls.map((tp) => chip(`t${tp.id}`, tp.name, false, () => useTpl(tp)))}</View>
-      ) : <Text style={{ fontSize: 15, color: c.text2 }}>{`${t('tpl.none')} ${t('tpl.where')}`}</Text>}
+      {tplErr ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.s }}>{chip('tplretry', t('retry'), false, loadTpls)}</View>
+        : !tpls ? <Text style={{ ...type.sub, color: c.text3 }}>{t('loading')}</Text> : tpls.length ? (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.s }}>{tpls.map((tp) => chip(`t${tp.id}`, tp.name, false, () => useTpl(tp)))}</View>
+      ) : <Text style={{ ...type.sub, color: c.text2 }}>{`${t('tpl.none')} ${t('tpl.where')}`}</Text>}
     </View>
   ) : optSummary ? (
-    <Pressable accessibilityRole="button" accessibilityLabel={`${optSummary}. ${t('send.opts')}`} onPress={() => setOpts(true)} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 }}>
+    <Pressable accessibilityRole="button" accessibilityLabel={`${optSummary}. ${t('send.opts')}`} onPress={() => setOpts(true)} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: size.hit, paddingHorizontal: space.xs }}>
       <Icon name="clock" size={16} color={c.accent} />
-      <Text numberOfLines={2} style={{ flex: 1, fontSize: 14, color: c.accent }}>{optSummary}</Text>
+      <Text numberOfLines={2} style={{ ...type.sub, flex: 1, color: c.accent }}>{optSummary}</Text>
     </Pressable>
   ) : null;
 
+  // Alanlar tek beyaz kartta, aralarında ince ayraç (Iconly şerit grubu).
   const field = (label: string, k: 'to' | 'cc' | 'subject', props: object = {}) => (
-    <View style={{ flexDirection: 'row', alignItems: 'center', borderBottomWidth: hair, borderBottomColor: c.line, minHeight: 46, gap: 8 }}>
-      <Text style={{ color: c.text3, fontSize: 15.5, width: 64 }}>{label}</Text>
+    <View style={{ flexDirection: 'row', alignItems: 'center', borderTopWidth: k === 'to' && accounts.length < 2 ? 0 : hair, borderTopColor: c.line, minHeight: size.hit + 8, gap: space.s, paddingHorizontal: space.l }}>
+      <Text style={{ ...type.sub, color: c.text3, width: 64 }}>{label}</Text>
       <TextInput value={f[k]} onChangeText={set(k)} accessibilityLabel={label} editable={ready} placeholderTextColor={c.text3}
-        style={{ flex: 1, fontSize: 15.5, color: c.text, minHeight: 44, outlineStyle: 'none' } as never} {...props} />
-      {k === 'to' && !showCc ? <Pressable accessibilityRole="button" onPress={() => setShowCc(true)} hitSlop={8}><Text style={{ color: c.accent, fontSize: 14 }}>{t('compose.cc')}</Text></Pressable> : null}
+        style={{ ...type.body, flex: 1, color: c.text, minHeight: size.hit, outlineStyle: 'none' } as never} {...props} />
+      {k === 'to' && !showCc ? <Pressable accessibilityRole="button" onPress={() => setShowCc(true)} hitSlop={space.s}><Text style={{ ...type.sub, fontWeight: '600', color: c.accent }}>{t('compose.cc')}</Text></Pressable> : null}
     </View>
   );
   const title = t(`compose.title.${req.mode}`);
   return (
-    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, backgroundColor: c.raised }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 52, paddingHorizontal: 6, borderBottomWidth: hair, borderBottomColor: c.line }}>
-        <IconButton name="close" label={t('compose.close')} onPress={close} />
-        <Text accessibilityRole="header" numberOfLines={1} style={{ flex: 1, textAlign: 'center', fontSize: 17, fontWeight: '600', color: c.text }}>{title}</Text>
-        {ai && ai.on !== null ? <IconButton name="sparkles" label={t('rw.ai')} onPress={() => setRw((o) => (o ? null : {}))} /> : null}
-        <IconButton name="clock" label={t('send.opts')} onPress={() => setOpts((o) => !o)} />
-        <IconButton name="trash" label={t('compose.discard')} onPress={discard} />
-        <Pressable accessibilityRole="button" accessibilityLabel={t(sendAt ? 'send.schedule' : 'send')} onPress={send} disabled={busy || !ready}
-          style={({ pressed }) => ({ marginLeft: 4, marginRight: 6, paddingHorizontal: 16, minHeight: 36, borderRadius: 99, justifyContent: 'center', backgroundColor: c.accentFill, opacity: busy || !ready ? 0.5 : pressed ? 0.8 : 1 })}>
-          <Text style={{ color: c.onAccent, fontWeight: '600', fontSize: 15 }}>{t(sendAt ? 'send.schedule' : 'send')}</Text>
-        </Pressable>
+    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, ...screenBg(c) }}>
+      {/* Üst satır: kapat dairesi, sağda AI / gönderim seçenekleri / at daireleri; altında büyük başlık + siyah Gönder hapı. */}
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.s, paddingHorizontal: space.l, paddingTop: space.m }}>
+        <IconButton circle name="close" label={t('compose.close')} onPress={close} />
+        <View style={{ flex: 1 }} />
+        {ai && ai.on !== null ? <IconButton circle name="sparkles" label={t('rw.ai')} onPress={() => setRw((o) => (o ? null : {}))} color={c.accent} /> : null}
+        <IconButton circle name="clock" label={t('send.opts')} onPress={() => setOpts((o) => !o)} />
+        <IconButton circle name="trash" label={t('compose.discard')} onPress={discard} color={c.danger} />
       </View>
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 40 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.m, paddingHorizontal: space.edge, paddingTop: space.l, paddingBottom: space.m }}>
+        <Text accessibilityRole="header" numberOfLines={1} style={{ ...type.title1, flex: 1, color: c.text }}>{title}</Text>
+        <Button small icon="send" label={t(sendAt ? 'send.schedule' : 'send')} onPress={send} disabled={busy || !ready} />
+      </View>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: space.l, paddingBottom: space.xxl + space.s, gap: space.xs }}>
+        <View style={{ ...card(c, radius.card), overflow: 'hidden' }}>
         {accounts.length > 1 ? (
-          <View style={{ flexDirection: 'row', alignItems: 'center', borderBottomWidth: hair, borderBottomColor: c.line, minHeight: 46, gap: 8 }}>
-            <Text style={{ color: c.text3, fontSize: 15.5, width: 64 }}>{t('compose.from')}</Text>
-            <Text style={{ color: c.text, fontSize: 15.5 }}>{accounts.find((a) => a.id === extra.current.account_id)?.email}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: size.hit + 8, gap: space.s, paddingHorizontal: space.l }}>
+            <Text style={{ ...type.sub, color: c.text3, width: 64 }}>{t('compose.from')}</Text>
+            <Text style={{ ...type.body, color: c.text }}>{accounts.find((a) => a.id === extra.current.account_id)?.email}</Text>
           </View>
         ) : null}
         {field(t('compose.to'), 'to', { keyboardType: 'email-address', autoCapitalize: 'none', autoCorrect: false, autoFocus: req.mode === 'new' || req.mode === 'forward' })}
         {showCc ? field(t('compose.cc'), 'cc', { keyboardType: 'email-address', autoCapitalize: 'none', autoCorrect: false }) : null}
         {field(t('compose.subject'), 'subject')}
+        </View>
         {optPanel}
         {aiPanel}
         <TextInput value={f.text} onChangeText={set('text')} multiline editable={ready} accessibilityLabel={t('compose.body')} placeholder={t('compose.body.ph')} placeholderTextColor={c.text3}
           textAlignVertical="top" onSelectionChange={(e) => { caret.current = e.nativeEvent.selection; }} autoFocus={req.mode === 'reply' || req.mode === 'reply_all'}
-          style={{ minHeight: 320, fontSize: 16, lineHeight: 23, color: c.text, paddingTop: 14, outlineStyle: 'none' } as never} />
+          style={{ ...card(c, radius.card), ...type.read, minHeight: 320, marginTop: space.s, color: c.text, padding: space.l, outlineStyle: 'none' } as never} />
       </ScrollView>
     </KeyboardAvoidingView>
   );

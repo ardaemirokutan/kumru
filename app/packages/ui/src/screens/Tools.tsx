@@ -2,11 +2,12 @@
 // Ayrıca liste içi satırlar: onay bekleyen göndericiler (Screener, §11) ve gönderim kuyruğu (§9).
 // Gönderen adı, dosya adı, konu hep metin olarak basılır.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { FlatList, Linking, Pressable, ScrollView, Text, View } from 'react-native';
+import { FlatList, Linking, Pressable, ScrollView, View } from 'react-native';
+import { Text } from '../text';
 import { t, errText } from '../i18n';
-import { useTheme, hair, font, space, rowShape } from '../theme';
+import { useTheme, card, radius, screenBg, size, space, type } from '../theme';
 import { fmtFull, fmtShort, fmtSize, nameOf } from '../format';
-import { Avatar, Empty, Icon, IconButton } from '../ui';
+import { Avatar, Empty, Haps, Icon, IconButton } from '../ui';
 import { useNavHeader } from '../nav';
 import { qs, type Addr, type KumruClient } from '../api';
 
@@ -65,28 +66,18 @@ export function Pill({ label, onPress, primary, a11y, disabled }: { label: strin
   const { c } = useTheme();
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={a11y || label} accessibilityState={{ disabled: !!disabled }} onPress={onPress} disabled={disabled} hitSlop={4}
-      style={({ pressed }) => ({ minHeight: 36, paddingHorizontal: space.l, borderRadius: 99, justifyContent: 'center', backgroundColor: primary ? c.accentFill : c.accentSoft, opacity: disabled ? 0.45 : pressed ? 0.7 : 1 })}>
-      <Text numberOfLines={1} style={{ fontSize: font.sub, fontWeight: '600', color: primary ? c.onAccent : c.accent }}>{label}</Text>
+      style={({ pressed }) => [primary ? { backgroundColor: c.ink } : { backgroundColor: c.tile }, { minHeight: 36, paddingHorizontal: space.l, borderRadius: radius.full, justifyContent: 'center', opacity: disabled ? 0.45 : 1, transform: [{ scale: pressed ? 0.97 : 1 }] }]}>
+      <Text numberOfLines={1} style={{ ...type.sub, fontWeight: '600', color: primary ? c.onInk : c.text }}>{label}</Text>
     </Pressable>
   );
 }
 
-/** Süzgeç çipleri (gelen kutusu sekmeleriyle aynı görünüm). */
+/** Süzgeç çipleri (gelen kutusu sekmeleriyle aynı hap seçici). */
 function Chips({ items, value, onChange }: { items: [string, string][]; value: string; onChange: (v: string) => void }) {
-  const { c, look } = useTheme();
-  const sh = rowShape(look);
   return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityRole="tablist" contentContainerStyle={{ gap: space.s, paddingHorizontal: space.l, paddingBottom: space.m }}>
-      {items.map(([k, label]) => {
-        const on = value === k;
-        return (
-          <Pressable key={k || 'all'} accessibilityRole="tab" accessibilityState={{ selected: on }} onPress={() => onChange(k)}
-            style={({ pressed }) => ({ minHeight: 36, justifyContent: 'center', paddingHorizontal: 14, borderRadius: sh.chip, backgroundColor: on ? c.accentFill : pressed ? c.fill2 : c.surface2 })}>
-            <Text style={{ fontSize: font.sub, fontWeight: '600', color: on ? c.onAccent : c.text2 }}>{label}</Text>
-          </Pressable>
-        );
-      })}
-    </ScrollView>
+    <View style={{ paddingBottom: space.m }}>
+      <Haps scroll label={t('sf.title')} value={value} onChange={onChange} options={items.map(([k, label]) => ({ key: k, label }))} />
+    </View>
   );
 }
 
@@ -150,15 +141,12 @@ export function ToolList({ client, box, phone, notify, onOpen, onChanged, onMenu
   const header = (
     <View>
       {native ? null : onBoxes ? (
-        <Pressable accessibilityRole="button" onPress={onBoxes} hitSlop={8} style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, paddingHorizontal: space.xs, alignSelf: 'flex-start' }}>
-          <Icon name="back" size={24} color={c.accent} />
-          <Text style={{ fontSize: font.body, color: c.accent }}>{t('m.boxes')}</Text>
-        </Pressable>
-      ) : onMenu ? <View style={{ minHeight: 44, paddingHorizontal: 6, justifyContent: 'center', alignItems: 'flex-start' }}><IconButton name="menu" label={t('nav')} onPress={onMenu} /></View>
+        <View style={{ paddingHorizontal: space.l, paddingTop: space.s, alignItems: 'flex-start' }}><IconButton circle name="folder" label={t('m.boxes')} onPress={onBoxes} /></View>
+      ) : onMenu ? <View style={{ paddingHorizontal: space.l, paddingTop: space.s, alignItems: 'flex-start' }}><IconButton circle name="menu" label={t('nav')} onPress={onMenu} /></View>
         : <View style={{ height: space.l }} />}
       {native ? null : <Text accessibilityRole="header" numberOfLines={1}
-        style={{ fontSize: phone ? 34 : 30, fontWeight: '700', letterSpacing: phone ? -0.75 : -0.66, color: c.text, paddingHorizontal: space.l, paddingBottom: space.s }}>{title}</Text>}
-      {subs ? <Text style={{ fontSize: font.sub, color: c.text3, paddingHorizontal: space.l, paddingBottom: space.m }}>{t('subs.note')}</Text> : null}
+        style={{ ...(phone ? type.large : type.title1), color: c.text, paddingHorizontal: space.edge, paddingTop: space.s, paddingBottom: space.s }}>{title}</Text>}
+      {subs ? <Text style={{ ...type.sub, color: c.text3, paddingHorizontal: space.l, paddingBottom: space.m }}>{t('subs.note')}</Text> : null}
       <Chips items={chipItems} value={filter} onChange={setFilter} />
     </View>
   );
@@ -169,7 +157,7 @@ export function ToolList({ client, box, phone, notify, onOpen, onChanged, onMenu
     : <Text style={{ textAlign: 'center', color: c.text3, paddingTop: space.l, paddingBottom: 110 }}>{cursor ? t('loading') : t(subs ? 'subs.total' : 'files.total', { n: shown.length })}</Text>;
 
   return (
-    <View style={{ flex: 1, backgroundColor: c.base }}>
+    <View style={{ flex: 1, ...screenBg(c) }}>
       <FlatList data={error ? [] : shown || []} keyExtractor={(x) => (subs ? (x as Sub).email : String((x as FileItem).id))}
         contentInsetAdjustmentBehavior={native ? 'automatic' : undefined} ListHeaderComponent={header} ListFooterComponent={footer}
         onEndReachedThreshold={0.5} onEndReached={() => { if (!subs && cursor) load(true); }}
@@ -180,7 +168,9 @@ export function ToolList({ client, box, phone, notify, onOpen, onChanged, onMenu
   );
 }
 
-const rowBox = (c: ReturnType<typeof useTheme>['c']) => ({ flex: 1, minWidth: 0, gap: 2, borderBottomWidth: hair, borderBottomColor: c.line, paddingBottom: space.m });
+const rowBox = (_c: ReturnType<typeof useTheme>['c']) => ({ flex: 1, minWidth: 0, gap: 2 });
+// Satır kartı (gelen kutusu satırlarıyla aynı yüzey)
+const rowCard = (c: ReturnType<typeof useTheme>['c']) => ({ ...card(c, radius.card), flexDirection: 'row' as const, gap: space.m, padding: space.l, marginHorizontal: space.l, marginBottom: space.s });
 
 function SubRow({ s, asking, onAsk, onCancel, onLeave, onArchive }: { s: Sub; asking: boolean; onAsk: () => void; onCancel: () => void; onLeave: () => void; onArchive: () => void }) {
   const { c } = useTheme();
@@ -188,18 +178,18 @@ function SubRow({ s, asking, onAsk, onCancel, onLeave, onArchive }: { s: Sub; as
   const meta = [t('subs.count', { n: s.count }), s.in_inbox ? t('subs.in_inbox', { n: s.in_inbox }) : '', s.unread ? t('n.unread', { n: s.unread }) : ''].filter(Boolean).join(' · ');
   const question = unsubQuestion(u, who);
   return (
-    <View style={{ flexDirection: 'row', gap: space.m, paddingTop: space.m, paddingLeft: space.l + space.xs, paddingRight: space.l }}>
+    <View style={rowCard(c)}>
       <Avatar who={s} size={40} />
       <View style={rowBox(c)}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.s }}>
-          <Text numberOfLines={1} style={{ flex: 1, fontSize: font.body, fontWeight: '600', color: c.text }}>{who}</Text>
-          <Text style={{ fontSize: 13.5, color: c.text3 }}>{fmtShort(s.latest_date)}</Text>
+          <Text numberOfLines={1} style={{ ...type.body, flex: 1, fontWeight: '600', color: c.text }}>{who}</Text>
+          <Text style={{ ...type.foot, color: c.text3 }}>{fmtShort(s.latest_date)}</Text>
         </View>
-        {s.name ? <Text numberOfLines={1} style={{ fontSize: font.sub, color: c.text3 }}>{s.email}</Text> : null}
-        <Text numberOfLines={2} style={{ fontSize: 13.5, color: c.text2 }}>{meta}</Text>
+        {s.name ? <Text numberOfLines={1} style={{ ...type.sub, color: c.text3 }}>{s.email}</Text> : null}
+        <Text numberOfLines={2} style={{ ...type.foot, color: c.text2 }}>{meta}</Text>
         {asking ? (
-          <View accessibilityLiveRegion="polite" style={{ marginTop: space.s, padding: space.m, gap: space.s, borderRadius: 12, backgroundColor: c.surface2 }}>
-            <Text style={{ fontSize: font.sub, color: c.text }}>{question}</Text>
+          <View accessibilityLiveRegion="polite" style={{ marginTop: space.s, padding: space.m, gap: space.s, borderRadius: radius.tile, backgroundColor: c.tile }}>
+            <Text style={{ ...type.sub, color: c.text }}>{question}</Text>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.s }}>
               <Pill primary label={t(!u?.one_click && !u?.mailto ? 'unsub.open' : 'unsub.ok')} onPress={onLeave} />
               <Pill label={t('cancel')} onPress={onCancel} />
@@ -221,17 +211,17 @@ function FileRow({ a, onPress }: { a: FileItem; onPress: () => void }) {
   const sub = `${nameOf(a.from)} · ${fmtSize(a.size)}${a.state === 'remote' ? ` · ${t('file.remote')}` : ''}`;
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={`${a.filename}. ${nameOf(a.from)}. ${t('files.goto')}`} onPress={onPress}
-      style={({ pressed }) => ({ flexDirection: 'row', gap: space.m, paddingTop: space.m, paddingLeft: space.l + space.xs, paddingRight: space.l, backgroundColor: pressed ? c.surface2 : c.base })}>
-      <View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: c.surface2, alignItems: 'center', justifyContent: 'center' }}>
+      style={({ pressed }) => [rowCard(c), { transform: [{ scale: pressed ? 0.985 : 1 }] }]}>
+      <View style={{ width: size.icon, height: size.icon, borderRadius: size.icon / 2, backgroundColor: c.tile, alignItems: 'center', justifyContent: 'center' }}>
         <Icon name={FILE_ICON[a.type] || 'attach'} size={20} color={c.text2} />
       </View>
       <View style={rowBox(c)}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.s }}>
-          <Text numberOfLines={1} style={{ flex: 1, fontSize: font.body, fontWeight: '600', color: c.text }}>{a.filename}</Text>
-          <Text style={{ fontSize: 13.5, color: c.text3 }}>{fmtShort(a.date)}</Text>
+          <Text numberOfLines={1} style={{ ...type.body, flex: 1, fontWeight: '600', color: c.text }}>{a.filename}</Text>
+          <Text style={{ ...type.foot, color: c.text3 }}>{fmtShort(a.date)}</Text>
         </View>
-        <Text numberOfLines={1} style={{ fontSize: font.sub, color: c.text2 }}>{sub}</Text>
-        <Text numberOfLines={1} style={{ fontSize: font.sub, color: c.text3 }}>{a.subject || t('nosubject')}</Text>
+        <Text numberOfLines={1} style={{ ...type.sub, color: c.text2 }}>{sub}</Text>
+        <Text numberOfLines={1} style={{ ...type.sub, color: c.text3 }}>{a.subject || t('nosubject')}</Text>
       </View>
     </Pressable>
   );
@@ -243,17 +233,17 @@ export function ScreenerSenders({ senders, decide }: { senders: Pending[]; decid
   if (!senders.length) return null;
   return (
     <View style={{ paddingBottom: space.s }}>
-      <Text style={{ fontSize: font.sub, color: c.text3, paddingHorizontal: space.l, paddingBottom: space.xs }}>{t('screener.note')}</Text>
+      <Text style={{ ...type.sub, color: c.text3, paddingHorizontal: space.l, paddingBottom: space.xs }}>{t('screener.note')}</Text>
       {senders.map((s) => (
-        <View key={s.email} style={{ flexDirection: 'row', gap: space.m, paddingTop: space.m, paddingLeft: space.l + space.xs, paddingRight: space.l }}>
+        <View key={s.email} style={rowCard(c)}>
           <Avatar who={s} size={40} />
           <View style={rowBox(c)}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.s }}>
-              <Text numberOfLines={1} style={{ flex: 1, fontSize: font.body, fontWeight: '600', color: c.text }}>{s.name || s.email}</Text>
-              <Text style={{ fontSize: 13.5, color: c.text3 }}>{fmtShort(s.latest_date)}</Text>
+              <Text numberOfLines={1} style={{ ...type.body, flex: 1, fontWeight: '600', color: c.text }}>{s.name || s.email}</Text>
+              <Text style={{ ...type.foot, color: c.text3 }}>{fmtShort(s.latest_date)}</Text>
             </View>
-            {s.name ? <Text numberOfLines={1} style={{ fontSize: font.sub, color: c.text3 }}>{s.email}</Text> : null}
-            <Text numberOfLines={1} style={{ fontSize: font.sub, color: c.text2 }}>{s.latest_subject || t('nosubject')}</Text>
+            {s.name ? <Text numberOfLines={1} style={{ ...type.sub, color: c.text3 }}>{s.email}</Text> : null}
+            <Text numberOfLines={1} style={{ ...type.sub, color: c.text2 }}>{s.latest_subject || t('nosubject')}</Text>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.s, marginTop: space.s }}>
               <Pill primary label={t('screener.accept')} a11y={`${t('screener.accept')}: ${s.name || s.email}`} onPress={() => decide(s, 'accept')} />
               <Pill label={t('screener.block')} a11y={`${t('screener.block')}: ${s.name || s.email}`} onPress={() => decide(s, 'block')} />
@@ -261,7 +251,7 @@ export function ScreenerSenders({ senders, decide }: { senders: Pending[]; decid
           </View>
         </View>
       ))}
-      <Text style={{ fontSize: 13, fontWeight: '600', color: c.text3, paddingHorizontal: space.l, paddingTop: space.l }}>{t('screener.mails')}</Text>
+      <Text style={{ ...type.foot, fontWeight: '600', color: c.text3, paddingHorizontal: space.l, paddingTop: space.l }}>{t('screener.mails')}</Text>
     </View>
   );
 }
@@ -281,22 +271,22 @@ export function OutboxRow({ o, onCancel, onRetry }: { o: OutboxItem; onCancel: (
   // Gönderim sırasında kapanan posta gitmiş olabilir: yeniden denemeden önce kısa onay (iki kez gitmesin).
   const [asking, setAsking] = useState(false);
   return (
-    <View style={{ flexDirection: 'row', gap: space.m, paddingTop: space.m, paddingLeft: space.l + space.xs, paddingRight: space.l }}>
-      <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: failed ? c.dangerSoft : c.surface2, alignItems: 'center', justifyContent: 'center' }}>
+    <View style={rowCard(c)}>
+      <View style={{ width: size.icon, height: size.icon, borderRadius: size.icon / 2, backgroundColor: failed ? c.dangerSoft : c.tile, alignItems: 'center', justifyContent: 'center' }}>
         <Icon name={failed ? 'alert' : 'clock'} size={18} color={failed ? c.danger : c.text2} />
       </View>
       <View style={rowBox(c)}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.s }}>
-          <Text numberOfLines={1} style={{ flex: 1, fontSize: font.body, fontWeight: '500', color: c.text }}>{o.to.map(nameOf).join(', ') || t('draft.norecipient')}</Text>
-          <Text style={{ fontSize: 13.5, color: c.text3 }}>{fmtShort(o.send_at)}</Text>
+          <Text numberOfLines={1} style={{ ...type.body, flex: 1, fontWeight: '500', color: c.text }}>{o.to.map(nameOf).join(', ') || t('draft.norecipient')}</Text>
+          <Text style={{ ...type.foot, color: c.text3 }}>{fmtShort(o.send_at)}</Text>
         </View>
-        <Text numberOfLines={1} style={{ fontSize: font.sub, color: c.text }}>{o.subject || t('nosubject')}</Text>
-        <Text style={{ fontSize: font.sub, color: failed ? c.danger : c.text3 }}>
+        <Text numberOfLines={1} style={{ ...type.sub, color: c.text }}>{o.subject || t('nosubject')}</Text>
+        <Text style={{ ...type.sub, color: failed ? c.danger : c.text3 }}>
           {failed ? outboxError(o.error) : o.status === 'sending' ? t('outbox.sending') : t('outbox.scheduled', { when: fmtFull(o.send_at) })}
         </Text>
         {asking ? (
-          <View accessibilityLiveRegion="polite" style={{ marginTop: space.s, padding: space.m, gap: space.s, borderRadius: 12, backgroundColor: c.surface2 }}>
-            <Text style={{ fontSize: font.sub, color: c.text }}>{t('outbox.retry.q')}</Text>
+          <View accessibilityLiveRegion="polite" style={{ marginTop: space.s, padding: space.m, gap: space.s, borderRadius: radius.tile, backgroundColor: c.tile }}>
+            <Text style={{ ...type.sub, color: c.text }}>{t('outbox.retry.q')}</Text>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.s }}>
               <Pill primary label={t('outbox.retry.ok')} onPress={() => { setAsking(false); onRetry(); }} />
               <Pill label={t('cancel')} onPress={() => setAsking(false)} />

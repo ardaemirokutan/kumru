@@ -1,8 +1,9 @@
 // Konuşma okuma: konu, çipler, güvenlik uyarısı, postalar (eski kapalı, son/okunmamış açık), ekler, doğrulama kodu, eylemler.
 import React, { useEffect, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View } from 'react-native';
+import { Text } from '../text';
 import { t, errText } from '../i18n';
-import { useTheme, hair, card, space, font } from '../theme';
+import { useTheme, card, radius, screenBg, size, space, type } from '../theme';
 import { fmtFull, fmtShort, fmtSize, nameOf } from '../format';
 import { Avatar, Chip, Empty, Icon, IconButton } from '../ui';
 import { Pager } from '../motion';
@@ -84,31 +85,34 @@ export function ThreadView({ client, id, phone, accounts, backLabel, onBack, act
   ] : [] } : null);
 
   return (
-    <View style={{ flex: 1, backgroundColor: c.bg }}>
-      {native ? null : <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, paddingHorizontal: 4, backgroundColor: c.barBg, borderBottomWidth: hair, borderBottomColor: c.line }}>
+    <View style={{ flex: 1, ...screenBg(c) }}>
+      {/* Üst satır (Iconly): solda geri dairesi + önceki ekranın adı, sağda 44 pt daire eylemler. */}
+      {native ? null : <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.s, minHeight: size.hit + space.l, paddingHorizontal: space.l }}>
         {onBack ? (
-          <Pressable accessibilityRole="button" accessibilityLabel={t('back')} onPress={onBack} hitSlop={8} style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, paddingRight: 8, flexShrink: 1 }}>
-            <Icon name="back" size={24} color={c.accent} />
-            <Text numberOfLines={1} style={{ fontSize: 17, color: c.accent }}>{backLabel}</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel={t('back')} onPress={onBack} hitSlop={space.s} style={{ flexDirection: 'row', alignItems: 'center', gap: space.s, flexShrink: 1 }}>
+            <View style={{ width: size.hit, height: size.hit, borderRadius: size.hit / 2, alignItems: 'center', justifyContent: 'center', ...card(c, radius.full), boxShadow: c.btnShadow } as never}>
+              <Icon name="back" size={20} color={c.text} />
+            </View>
+            <Text numberOfLines={1} style={{ ...type.sub, color: c.text3, flexShrink: 1 }}>{backLabel}</Text>
           </Pressable>
         ) : null}
         <View style={{ flex: 1 }} />
-        {!phone || mobile ? tools.map((x) => <IconButton key={x.icon} name={x.icon} label={x.label} onPress={x.run} />) : null}
+        {!phone || mobile ? tools.map((x) => <IconButton circle key={x.icon} name={x.icon} label={x.label} onPress={x.run} color={x.icon === 'trash' ? c.danger : undefined} />) : null}
       </View>}
-      {err ? <Empty icon="alert" warn title={err} /> : !data ? <Text style={{ color: c.text3, textAlign: 'center', padding: 32 }}>{t('loading')}</Text> : (
+      {err ? <Empty icon="alert" warn title={err} /> : !data ? <Text style={{ ...type.sub, color: c.text3, textAlign: 'center', padding: space.xxl }}>{t('loading')}</Text> : (
         <Pager onPrev={mobile?.onPrev} onNext={mobile?.onNext}>
-        <ScrollView ref={scroll} keyboardDismissMode="interactive" contentContainerStyle={{ padding: phone ? 12 : 24, paddingBottom: mobile ? 24 : phone ? 110 : 72, maxWidth: 800, width: '100%', alignSelf: 'center' }}>
+        <ScrollView ref={scroll} keyboardDismissMode="interactive" contentContainerStyle={{ paddingHorizontal: phone ? space.l : space.xl, paddingTop: space.s, paddingBottom: mobile ? space.xl : phone ? 110 : 72, maxWidth: 800, width: '100%', alignSelf: 'center' }}>
           <OtpCard messages={data.messages} phone={phone} notify={notify} />
-          <Text accessibilityRole="header" selectable style={{ fontSize: phone ? 24 : 26, fontWeight: '700', letterSpacing: -0.5, color: c.text, paddingHorizontal: 4 }}>{th!.subject || t('nosubject')}</Text>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 12, marginBottom: 6, paddingHorizontal: 2 }}>
+          <Text accessibilityRole="header" selectable style={{ ...type.title1, color: c.text, paddingHorizontal: space.xs }}>{th!.subject || t('nosubject')}</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: space.m, marginBottom: space.s, paddingHorizontal: space.xs }}>
             {th!.category ? <Chip text={t(`cat.${th!.category}`)} /> : null}
             {th!.needs_reply ? <Chip text={t('row.needs_reply')} tone="reply" /> : null}
             {th!.muted ? <Chip text={t('row.muted')} /> : null}
           </View>
           {th!.reminded ? (
-            <View accessibilityRole="alert" style={{ flexDirection: 'row', alignItems: 'center', gap: space.s, marginVertical: space.s, padding: space.m, borderRadius: 12, backgroundColor: c.warnSoft }}>
+            <View accessibilityRole="alert" style={{ flexDirection: 'row', alignItems: 'center', gap: space.s, marginVertical: space.s, padding: space.m, borderRadius: radius.tile, backgroundColor: c.warnSoft }}>
               <Icon name="bell" size={18} color={c.warn} />
-              <Text style={{ flex: 1, fontSize: font.sub, color: c.text }}>{t('remind.due')}</Text>
+              <Text style={{ ...type.sub, flex: 1, color: c.text }}>{t('remind.due')}</Text>
               <Pill label={t('ok')} a11y={`${t('ok')}: ${t('remind.due')}`} onPress={dismiss} />
             </View>
           ) : null}
@@ -132,9 +136,8 @@ export function ThreadView({ client, id, phone, accounts, backLabel, onBack, act
         </KeyboardAvoidingView>
       ) : null}
       {phone && !mobile && data ? (
-        <View style={{ position: 'absolute', left: 16, right: 16, bottom: 12, flexDirection: 'row', justifyContent: 'space-around', borderRadius: 99, backgroundColor: c.glass,
-          borderWidth: hair, borderColor: c.line, shadowColor: '#000', shadowOpacity: 0.16, shadowRadius: 14, shadowOffset: { width: 0, height: 8 }, elevation: 6 }}>
-          {tools.map((x) => <IconButton key={x.icon} name={x.icon} label={x.label} onPress={x.run} size={25} style={{ minHeight: 56 }} />)}
+        <View style={[card(c, radius.full), { position: 'absolute', left: space.edge, right: space.edge, bottom: space.m, flexDirection: 'row', justifyContent: 'space-around', backgroundColor: c.surface }] as never}>
+          {tools.map((x) => <IconButton key={x.icon} name={x.icon} label={x.label} onPress={x.run} size={24} style={{ minHeight: size.fab }} />)}
         </View>
       ) : null}
     </View>
@@ -153,38 +156,38 @@ function MessageCard({ m, me, open, phone, toggle, onReply, notify, showImages, 
   const [asking, setAsking] = useState(false);   // "Abonelikten çık" onayı açık
   const question = !me && m.list_unsubscribe ? unsubQuestion({ message_id: m.id, ...m.list_unsubscribe }, nameOf(m.from)) : null;
   return (
-    <View onLayout={(e) => onLayoutY?.(e.nativeEvent.layout.y)} style={{ ...card(c, 18), paddingVertical: 10, paddingHorizontal: phone ? 12 : 14, marginTop: 8, paddingBottom: open ? 16 : 10 }}>
+    <View onLayout={(e) => onLayoutY?.(e.nativeEvent.layout.y)} style={{ ...card(c, radius.card), paddingVertical: space.m, paddingHorizontal: space.l, marginTop: space.s, paddingBottom: open ? space.l : space.m }}>
       {m.warning ? (
-        <View accessibilityRole="alert" style={{ backgroundColor: m.warning.level === 'danger' ? c.dangerSoft : c.warnSoft, borderRadius: 12, padding: 12, marginBottom: 10, gap: 4 }}>
-          <Text style={{ fontWeight: '700', color: m.warning.level === 'danger' ? c.danger : c.warn }}>{t(m.warning.level === 'danger' ? 'warn.title.danger' : 'warn.title')}</Text>
-          {m.warning.reasons.map((r) => <Text key={r} style={{ color: c.text, fontSize: 14 }}>{t(`warn.${r}`, { claimed: m.warning?.claimed || '', email: m.from.email })}</Text>)}
-          <Text style={{ color: c.text2, fontSize: 13.5 }}>{t('warn.advice')}</Text>
+        <View accessibilityRole="alert" style={{ backgroundColor: m.warning.level === 'danger' ? c.dangerSoft : c.warnSoft, borderRadius: radius.tile, padding: space.m, marginBottom: space.m, gap: space.xs }}>
+          <Text style={{ ...type.headline, fontWeight: '700', color: m.warning.level === 'danger' ? c.danger : c.warn }}>{t(m.warning.level === 'danger' ? 'warn.title.danger' : 'warn.title')}</Text>
+          {m.warning.reasons.map((r) => <Text key={r} style={{ ...type.sub, color: c.text }}>{t(`warn.${r}`, { claimed: m.warning?.claimed || '', email: m.from.email })}</Text>)}
+          <Text style={{ ...type.foot, color: c.text2 }}>{t('warn.advice')}</Text>
         </View>
       ) : null}
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        <Avatar who={m.from} size={phone ? 42 : 40} />
-        <Pressable accessibilityRole="button" accessibilityLabel={t('thread.msgFrom', { who })} accessibilityState={{ expanded: open }} onPress={toggle} style={{ flex: 1, minWidth: 0, minHeight: 44, justifyContent: 'center' }}>
-          <Text numberOfLines={1} style={{ fontSize: 15.5, fontWeight: '600', color: c.text }}>{who}</Text>
-          <Text numberOfLines={1} style={{ fontSize: 13.5, color: c.text3 }}>{open ? m.from.email : m.text.replace(/\s+/g, ' ').slice(0, 140)}</Text>
-          <Text style={{ fontSize: 13, color: c.text3 }}>{open ? fmtFull(m.date) : fmtShort(m.date)}</Text>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.m }}>
+        <Avatar who={m.from} size={size.avatar} />
+        <Pressable accessibilityRole="button" accessibilityLabel={t('thread.msgFrom', { who })} accessibilityState={{ expanded: open }} onPress={toggle} style={{ flex: 1, minWidth: 0, minHeight: size.hit, justifyContent: 'center' }}>
+          <Text numberOfLines={1} style={{ ...type.headline, color: c.text }}>{who}</Text>
+          <Text numberOfLines={1} style={{ ...type.foot, color: c.text3 }}>{open ? m.from.email : m.text.replace(/\s+/g, ' ').slice(0, 140)}</Text>
+          <Text style={{ ...type.foot, color: c.text3 }}>{open ? fmtFull(m.date) : fmtShort(m.date)}</Text>
         </Pressable>
         {open ? <IconButton name="reply" label={t('act.reply')} onPress={() => onReply('reply', m)} size={20} /> : null}
         {open && m.to.length + m.cc.length > 1 ? <IconButton name="replyAll" label={t('act.reply_all')} onPress={() => onReply('reply_all', m)} size={20} /> : null}
         {open ? <IconButton name="forward" label={t('act.forward')} onPress={() => onReply('forward', m)} size={20} /> : null}
       </View>
       {open ? (
-        <View onLayout={(e) => { bodyY.current = e.nativeEvent.layout.y; }} style={{ gap: 10, marginTop: 10 }}>
-          <Text numberOfLines={2} style={{ fontSize: 13.5, color: c.text3 }}>{t('thread.to', { who: [...m.to, ...m.cc].map(nameOf).join(', ') })}</Text>
+        <View onLayout={(e) => { bodyY.current = e.nativeEvent.layout.y; }} style={{ gap: space.m, marginTop: space.m }}>
+          <Text numberOfLines={2} style={{ ...type.foot, color: c.text3 }}>{t('thread.to', { who: [...m.to, ...m.cc].map(nameOf).join(', ') })}</Text>
           {!me && m.sender_status === 'blocked' ? (
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.s, backgroundColor: c.surface2, borderRadius: 12, padding: space.m }}>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.s, backgroundColor: c.tile, borderRadius: radius.tile, padding: space.m }}>
               <Icon name="block" size={16} color={c.text2} />
-              <Text style={{ flex: 1, minWidth: 160, fontSize: font.sub, color: c.text2 }}>{t('block.note')}</Text>
+              <Text style={{ ...type.sub, flex: 1, minWidth: 160, color: c.text2 }}>{t('block.note')}</Text>
               <Pill label={t('block.undo')} onPress={onUnblock} />
             </View>
           ) : null}
           {question ? (asking ? (
-            <View accessibilityLiveRegion="polite" style={{ padding: space.m, gap: space.s, borderRadius: 12, backgroundColor: c.surface2 }}>
-              <Text style={{ fontSize: font.sub, color: c.text }}>{question}</Text>
+            <View accessibilityLiveRegion="polite" style={{ padding: space.m, gap: space.s, borderRadius: radius.tile, backgroundColor: c.tile }}>
+              <Text style={{ ...type.sub, color: c.text }}>{question}</Text>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.s }}>
                 <Pill primary label={t(m.list_unsubscribe!.one_click || m.list_unsubscribe!.mailto ? 'unsub.ok' : 'unsub.open')} onPress={() => { setAsking(false); onUnsub(); }} />
                 <Pill label={t('cancel')} onPress={() => setAsking(false)} />
@@ -192,31 +195,31 @@ function MessageCard({ m, me, open, phone, toggle, onReply, notify, showImages, 
             </View>
           ) : (
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.s }}>
-              <Text style={{ fontSize: font.sub, color: c.text3 }}>{t('unsub.listmail')}</Text>
+              <Text style={{ ...type.sub, color: c.text3 }}>{t('unsub.listmail')}</Text>
               <Pressable accessibilityRole="button" onPress={() => setAsking(true)} hitSlop={space.m} style={{ minHeight: 32, justifyContent: 'center' }}>
-                <Text style={{ fontSize: font.sub, fontWeight: '600', color: c.accent }}>{t('unsub.title')}</Text>
+                <Text style={{ ...type.sub, fontWeight: '600', color: c.accent }}>{t('unsub.title')}</Text>
               </Pressable>
             </View>
           )) : null}
           {m.remote_images > 0 && !m.images_shown ? (
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, backgroundColor: c.surface2, borderRadius: 12, padding: 10 }}>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.s, backgroundColor: c.tile, borderRadius: radius.tile, padding: space.m }}>
               <Icon name="eyeOff" size={16} color={c.text2} />
-              <Text style={{ flex: 1, minWidth: 160, fontSize: 13.5, color: c.text2 }}>
+              <Text style={{ ...type.foot, flex: 1, minWidth: 160, color: c.text2 }}>
                 {t('img.hidden', { n: m.remote_images })}{m.trackers ? ` ${t('img.trackers', { n: m.trackers })}` : ''}
               </Text>
-              <Pressable accessibilityRole="button" onPress={showImages} hitSlop={6}><Text style={{ color: c.accent, fontWeight: '600', fontSize: 13.5 }}>{t('img.show')}</Text></Pressable>
-              <Pressable accessibilityRole="button" onPress={alwaysImages} hitSlop={6}><Text style={{ color: c.accent, fontSize: 13.5 }}>{t('img.always')}</Text></Pressable>
+              <Pressable accessibilityRole="button" onPress={showImages} hitSlop={6}><Text style={{ ...type.foot, color: c.accent, fontWeight: '600' }}>{t('img.show')}</Text></Pressable>
+              <Pressable accessibilityRole="button" onPress={alwaysImages} hitSlop={6}><Text style={{ ...type.foot, color: c.accent }}>{t('img.always')}</Text></Pressable>
             </View>
           ) : null}
           {quote ? <QuoteBody text={m.text} q={quote} onY={(y) => onQuoteY?.(bodyY.current + y)} onFull={() => clearQuote?.()} /> : <MailBody html={m.html_view} text={m.text} />}
           {files.length ? (
-            <View style={{ gap: 6 }}>
-              <Text style={{ fontSize: 13, fontWeight: '600', color: c.text3 }}>{t('attachments')}</Text>
+            <View style={{ gap: space.s }}>
+              <Text style={{ ...type.label, color: c.text3 }}>{t('attachments')}</Text>
               {files.map((a) => (
-                <View key={a.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: c.surface2, borderRadius: 12, paddingHorizontal: 12, minHeight: 44 }}>
+                <View key={a.id} style={{ flexDirection: 'row', alignItems: 'center', gap: space.m, backgroundColor: c.tile, borderRadius: radius.tile, paddingHorizontal: space.m, minHeight: size.hit + 8 }}>
                   <Icon name={a.mime.startsWith('image/') ? 'image' : 'attach'} size={18} color={c.text2} />
-                  <Text numberOfLines={1} style={{ flex: 1, color: c.text, fontSize: 14.5 }}>{a.filename}</Text>
-                  <Text style={{ color: c.text3, fontSize: 13 }}>{fmtSize(a.size)}</Text>
+                  <Text numberOfLines={1} style={{ ...type.sub, flex: 1, color: c.text }}>{a.filename}</Text>
+                  <Text style={{ ...type.foot, color: c.text3 }}>{fmtSize(a.size)}</Text>
                 </View>
               ))}
             </View>
@@ -237,14 +240,14 @@ function OtpCard({ messages, phone, notify }: { messages: Message[]; phone: bool
   const copy = () => copyText(m.otp!).then((ok) => { if (ok) setDone(true); notify(t(ok ? 'otp.copied' : 'otp.failed')); });
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={`${t('otp.label')}: ${m.otp}. ${t('otp.copy')}`} onPress={copy}
-      style={({ pressed }) => ({ flexDirection: phone ? 'column' : 'row', alignItems: phone ? 'stretch' : 'center', gap: 12, backgroundColor: c.accentSoft, borderRadius: 16, padding: 16, marginBottom: 16, opacity: pressed ? 0.8 : 1 })}>
+      style={({ pressed }) => [card(c, radius.card), { flexDirection: phone ? 'column' : 'row', alignItems: phone ? 'stretch' : 'center', gap: space.m, padding: space.edge, marginBottom: space.l, transform: [{ scale: pressed ? 0.98 : 1 }] }] as never}>
       <View style={{ flex: phone ? undefined : 1 }}>
-        <Text style={{ fontSize: 14, color: c.text2 }}>{t('otp.label')}</Text>
-        <Text selectable style={{ fontSize: 36, fontWeight: '700', letterSpacing: 6, color: c.text, fontFamily: 'monospace', fontVariant: ['tabular-nums'] }}>{m.otp}</Text>
+        <Text style={{ ...type.sub, color: c.text3 }}>{t('otp.label')}</Text>
+        <Text selectable style={{ ...type.hero, letterSpacing: 6, color: c.text }}>{m.otp}</Text>
       </View>
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 16, minHeight: 44, borderRadius: 99, backgroundColor: c.accentFill }}>
-        <Icon name={done ? 'check' : 'copy'} size={18} color={c.onAccent} />
-        <Text style={{ color: c.onAccent, fontWeight: '600', fontSize: 16 }}>{t(done ? 'otp.copied' : 'otp.copy')}</Text>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.s, paddingHorizontal: space.l, minHeight: size.hit + 8, borderRadius: radius.full, backgroundColor: c.ink }}>
+        <Icon name={done ? 'check' : 'copy'} size={18} color={c.onInk} />
+        <Text style={{ ...type.headline, color: c.onInk }}>{t(done ? 'otp.copied' : 'otp.copy')}</Text>
       </View>
     </Pressable>
   );
@@ -257,7 +260,7 @@ export function quoteAt(text: string, q: { quote: string; offset: number }): num
 function QuoteBody({ text, q, onY, onFull }: { text: string; q: AiSource; onY: (y: number) => void; onFull: () => void }) {
   const { c } = useTheme();
   const at = quoteAt(text, q), y = useRef({ box: 0, mark: 0 });
-  const body = { fontSize: 15.5, lineHeight: 24, color: c.text };
+  const body = { ...type.read, color: c.text };
   const report = () => onY(y.current.box + y.current.mark);
   return (
     <View onLayout={(e) => { y.current.box = e.nativeEvent.layout.y; report(); }} style={{ gap: 8 }}>
@@ -265,12 +268,12 @@ function QuoteBody({ text, q, onY, onFull }: { text: string; q: AiSource; onY: (
         <>
           {at > 0 ? <Text selectable style={body}>{text.slice(0, at).trimEnd()}</Text> : null}
           <Text selectable accessibilityLabel={`${t('quote.t')}: ${q.quote}`} onLayout={(e) => { y.current.mark = e.nativeEvent.layout.y; report(); }}
-            style={{ ...body, backgroundColor: c.warnSoft, borderLeftWidth: 3, borderLeftColor: c.warn, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 4 }}>{q.quote}</Text>
+            style={{ ...body, backgroundColor: c.warnSoft, borderLeftWidth: 3, borderLeftColor: c.warn, paddingHorizontal: space.s, paddingVertical: space.xs, borderRadius: space.xs }}>{q.quote}</Text>
           {text.slice(at + q.quote.length).trim() ? <Text selectable style={body}>{text.slice(at + q.quote.length).trimStart()}</Text> : null}
         </>
       )}
       <Pressable accessibilityRole="button" onPress={onFull} hitSlop={8} style={{ alignSelf: 'flex-start', minHeight: 32, justifyContent: 'center' }}>
-        <Text style={{ color: c.accent, fontSize: 14.5 }}>{t('quote.full')}</Text>
+        <Text style={{ ...type.sub, color: c.accent }}>{t('quote.full')}</Text>
       </Pressable>
     </View>
   );

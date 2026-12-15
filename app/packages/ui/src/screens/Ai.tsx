@@ -1,10 +1,11 @@
 // AI'nın görünür yüzü: tek işaret (sparkles simgesi + vurgu rengi), iskelet, açık hata, "AI'yı aç" çağrısı ve önbellekli çağrılar.
 // Model çıktısı yalnız <Text> ile düz metin basılır (CLAUDE.md). Hiçbir bileşen gönderme/silme/taşıma yapmaz.
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, View } from 'react-native';
+import { Text } from '../text';
 import { t, errText, lang } from '../i18n';
-import { useTheme, card } from '../theme';
-import { Icon } from '../ui';
+import { useTheme, card, radius, size, space, type } from '../theme';
+import { Button, Icon, IconDot, Stat } from '../ui';
 import { fmtShort, nameOf } from '../format';
 import { detectLang } from '../detect';
 import type { AiAnswer, AiSource, AiSummary, AiToday, KumruClient, Message, Thread } from '../api';
@@ -22,7 +23,7 @@ export function AiSent({ ai }: { ai: AiState }) {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
       <Icon name="shield" size={13} color={c.text3} />
-      <Text style={{ flex: 1, fontSize: 13, color: c.text3 }}>{text}</Text>
+      <Text style={{ ...type.foot, flex: 1, color: c.text3 }}>{text}</Text>
     </View>
   );
 }
@@ -67,7 +68,7 @@ export function AiMark({ size = 15, label }: { size?: number; label?: string }) 
   return (
     <View accessibilityLabel={t('ai.mark')} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
       <Icon name="sparkles" size={size} color={c.accent} />
-      {label ? <Text style={{ fontSize: 13, fontWeight: '600', color: c.accent }}>{label}</Text> : null}
+      {label ? <Text style={{ ...type.foot, fontWeight: '600', color: c.accent }}>{label}</Text> : null}
     </View>
   );
 }
@@ -76,8 +77,8 @@ export function AiMark({ size = 15, label }: { size?: number; label?: string }) 
 export function Skeleton({ lines = 2 }: { lines?: number }) {
   const { c } = useTheme();
   return (
-    <View accessibilityLabel={t('loading')} accessibilityLiveRegion="polite" style={{ gap: 8, paddingVertical: 4 }}>
-      {Array.from({ length: lines }, (_, i) => <View key={i} style={{ height: 12, borderRadius: 6, width: i === lines - 1 ? '62%' : '100%', backgroundColor: c.fill2 }} />)}
+    <View accessibilityLabel={t('loading')} accessibilityLiveRegion="polite" style={{ gap: space.s, paddingVertical: space.xs }}>
+      {Array.from({ length: lines }, (_, i) => <View key={i} style={{ height: 12, borderRadius: 6, width: i === lines - 1 ? '62%' : '100%', backgroundColor: c.track }} />)}
     </View>
   );
 }
@@ -92,7 +93,7 @@ export function AiError({ error, retry, setup }: { error: Error & { code?: strin
     <View accessibilityRole="alert" style={{ gap: 6 }}>
       <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-start' }}>
         <Icon name="alert" size={16} color={c.danger} />
-        <Text style={{ flex: 1, fontSize: 15, color: c.danger }}>{errText(error)}</Text>
+        <Text style={{ ...type.body, flex: 1, color: c.danger }}>{errText(error)}</Text>
       </View>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 16, paddingLeft: 24 }}>
         {retry && error.code !== 'ai_budget_exceeded' ? <Link text={t('retry')} onPress={retry} /> : null}
@@ -106,7 +107,7 @@ function Link({ text, onPress }: { text: string; onPress: () => void }) {
   const { c } = useTheme();
   return (
     <Pressable accessibilityRole="button" onPress={onPress} hitSlop={12} style={{ minHeight: 32, justifyContent: 'center' }}>
-      <Text style={{ fontSize: 15, fontWeight: '600', color: c.accent }}>{text}</Text>
+      <Text style={{ ...type.body, fontWeight: '600', color: c.accent }}>{text}</Text>
     </Pressable>
   );
 }
@@ -115,12 +116,12 @@ function Link({ text, onPress }: { text: string; onPress: () => void }) {
 export function AiSetup({ text, setup, onDismiss }: { text: string; setup: () => void; onDismiss?: () => void }) {
   const { c } = useTheme();
   return (
-    <View style={{ flexDirection: 'row', gap: 12, alignItems: 'flex-start' }}>
-      <View style={{ paddingTop: 2 }}><AiMark size={18} /></View>
+    <View style={{ flexDirection: 'row', gap: space.m, alignItems: 'flex-start' }}>
+      <IconDot name="sparkles" size={size.icon} color={c.accent} bg={c.accentSoft} />
       <View style={{ flex: 1, gap: 2 }}>
-        <Text style={{ fontSize: 16, fontWeight: '600', color: c.text }}>{t('ai.setup.t')}</Text>
-        <Text style={{ fontSize: 15, color: c.text2 }}>{text}</Text>
-        <Link text={t('ai.setup.go')} onPress={setup} />
+        <Text style={{ ...type.title3, color: c.text }}>{t('ai.setup.t')}</Text>
+        <Text style={{ ...type.body, color: c.text2 }}>{text}</Text>
+        <View style={{ alignSelf: 'flex-start', marginTop: space.s }}><Button small label={t('ai.setup.go')} onPress={setup} /></View>
       </View>
       {onDismiss ? (
         <Pressable accessibilityRole="button" accessibilityLabel={t('close')} onPress={onDismiss} hitSlop={12} style={{ minWidth: 32, minHeight: 32, alignItems: 'center', justifyContent: 'center' }}>
@@ -134,9 +135,9 @@ export function AiSetup({ text, setup, onDismiss }: { text: string; setup: () =>
 /** Liste/konuşma içinde AI bölümü zemini (tek katman; içinde kart yok). */
 export function AiPanel({ children, onPress, label }: { children: React.ReactNode; onPress?: () => void; label?: string }) {
   const { c } = useTheme();
-  const style = { marginHorizontal: 16, marginBottom: 12, padding: 16, gap: 8, borderRadius: 16, borderCurve: 'continuous' as const, backgroundColor: c.surface2 };
+  const style = { ...card(c, radius.card), marginHorizontal: space.l, marginBottom: space.m, padding: space.edge, gap: space.s };
   return onPress
-    ? <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => [style, { opacity: pressed ? 0.7 : 1 }]}>{children}</Pressable>
+    ? <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => [style, { transform: [{ scale: pressed ? 0.98 : 1 }] }]}>{children}</Pressable>
     : <View style={style}>{children}</View>;
 }
 
@@ -156,20 +157,24 @@ export function TodayCard({ client, ai, onOpen, refresh }: { client: KumruClient
     return <AiPanel><AiSetup text={t('ai.setup.d')} setup={ai.setup} onDismiss={() => { setupHidden = true; setHide(true); }} /></AiPanel>;
   }
   if (!on) return null;
-  if (r.error) return <View style={{ marginHorizontal: 16, marginBottom: 12 }}><AiError error={r.error} retry={r.retry} setup={ai.setup} /></View>;
+  if (r.error) return <View style={{ marginHorizontal: space.l, marginBottom: space.m }}><AiError error={r.error} retry={r.retry} setup={ai.setup} /></View>;
   const items = r.data?.items || [];
   const w = items.filter((x) => x.kind === 'waiting').length, i = items.length - w;
   const line = r.loading ? t('today.line.loading')
     : w && i ? t('today.line.both', { i, w }) : w ? t('today.line.w', { w }) : i ? t('today.line.i', { i }) : t('today.line.none');
   const press = r.data ? onOpen : undefined;
+  // Iconly "Today's tasks": büyük kalın sayı + soluk birim, altında tek soluk cümle; dokununca Bugün ekranı.
+  const n = w || i;
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={`${t('box.today')}: ${line}`} onPress={press}
-      style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, marginHorizontal: 16, marginBottom: 8, opacity: pressed ? 0.6 : 1 })}>
-      <Icon name="sparkles" size={15} color={c.accent} />
-      <Text numberOfLines={1} style={{ flex: 1, fontSize: 15, color: c.text2 }}>
-        <Text style={{ color: c.text }}>{t('box.today')}</Text>{'  '}{line}
-      </Text>
-      {r.data ? <Icon name="right" size={14} color={c.text3} /> : null}
+      style={({ pressed }) => [card(c, radius.card), { marginHorizontal: space.l, marginBottom: space.m, padding: space.edge, gap: space.s, transform: [{ scale: pressed ? 0.98 : 1 }] }]}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.s }}>
+        <IconDot name="sparkles" size={size.iconS + 4} color={c.accent} bg={c.accentSoft} />
+        <Text style={{ ...type.headline, flex: 1, color: c.text }}>{t('box.today')}</Text>
+        {r.data ? <Icon name="right" size={16} color={c.text3} /> : null}
+      </View>
+      {r.loading ? <Skeleton lines={2} /> : n ? <Stat n={n} unit={t(w ? 'unit.reply' : 'unit.important')} label={line} /> : null}
+      {r.loading ? null : <Text numberOfLines={2} style={{ ...type.sub, color: c.text3 }}>{line}</Text>}
     </Pressable>
   );
 }
@@ -217,29 +222,30 @@ export function ThreadAi({ client, th, messages, ai, state, onMenu, onQuote }: {
   if (!sumOn && !trOn && !acts.length) return null;
   // İnce şerit: "Bu posta İngilizce · Çevir"; çevrilince "Çevrildi (İngilizce) · Orijinali göster".
   const strip = trOn && foreign ? (
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', alignContent: 'center', columnGap: 8, minHeight: 44, paddingHorizontal: 12, borderRadius: 12, backgroundColor: c.surface2 }}>
+    <View style={{ ...card(c, radius.full), flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', alignContent: 'center', columnGap: space.s, minHeight: size.hit, paddingHorizontal: space.l }}>
       <Icon name="globe" size={16} color={c.text2} />
-      <Text style={{ flexShrink: 1, fontSize: 15, color: c.text2 }}>{t(tr ? 'tr.done' : 'tr.strip', { lang: langName })}</Text>
-      <Text style={{ fontSize: 15, color: c.text3 }}>{'·'}</Text>
+      <Text style={{ ...type.body, flexShrink: 1, color: c.text2 }}>{t(tr ? 'tr.done' : 'tr.strip', { lang: langName })}</Text>
+      <Text style={{ ...type.body, color: c.text3 }}>{'·'}</Text>
       <Link text={tr ? t('tr.orig') : trR.data?.text?.trim() ? t('tr.again') : t('tr.show')} onPress={() => setTr(!tr)} />
     </View>
   ) : null;
   const primary = acts.find((a) => a.key === 'sum');
   const btn = (key: string, label: string, onPress: () => void, filled?: boolean, chevron?: boolean) => (
-    <Pressable key={key} accessibilityRole="button" onPress={onPress} style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 40, paddingHorizontal: 14, borderRadius: 99, backgroundColor: filled ? c.accentFill : c.accentSoft, opacity: pressed ? 0.7 : 1 })}>
-      <Icon name="sparkles" size={16} color={filled ? c.onAccent : c.accent} />
-      <Text style={{ fontSize: 15, fontWeight: '600', color: filled ? c.onAccent : c.accent }}>{label}</Text>
-      {chevron ? <Icon name="down" size={14} color={c.accent} /> : null}
+    <Pressable key={key} accessibilityRole="button" onPress={onPress} style={({ pressed }) => [filled ? { backgroundColor: c.ink } : card(c, radius.full),
+      { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: size.hit, paddingHorizontal: space.l, borderRadius: radius.full, transform: [{ scale: pressed ? 0.97 : 1 }] }]}>
+      <Icon name="sparkles" size={16} color={filled ? c.onInk : c.accent} />
+      <Text style={{ ...type.sub, fontWeight: '600', color: filled ? c.onInk : c.text }}>{label}</Text>
+      {chevron ? <Icon name="down" size={14} color={c.text3} /> : null}
     </Pressable>
   );
   return (
-    <View style={{ gap: 8, marginTop: 4 }}>
+    <View style={{ gap: space.s, marginTop: space.xs, marginBottom: space.xs }}>
       {strip}
       {sumOn && want ? (
-        <View style={{ ...card(c, 16), padding: 14, gap: 8 }}>
+        <View style={{ ...card(c, radius.card), padding: space.l, gap: space.s }}>
           <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => setOpen((o) => !o)} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 32 }}>
             <AiMark size={16} />
-            <Text accessibilityRole="header" style={{ flex: 1, fontSize: 16, fontWeight: '700', color: c.text }}>{t('ai.summary')}</Text>
+            <Text accessibilityRole="header" style={{ ...type.title3, flex: 1, color: c.text }}>{t('ai.summary')}</Text>
             <Icon name={open ? 'down' : 'right'} size={16} color={c.text3} />
           </Pressable>
           {!open ? null : sum.loading ? <Skeleton lines={3} /> : sum.error ? <AiError error={sum.error} retry={sum.retry} setup={ai.setup} /> : sum.data ? (
@@ -247,39 +253,39 @@ export function ThreadAi({ client, th, messages, ai, state, onMenu, onQuote }: {
               {/* v0.6: motor dayanak (sources) veriyorsa dayanağı olmayan madde gösterilmez; her maddenin yanında numaralı dayanak işareti. */}
               {sourced(sum.data).map(({ p, s }, i) => (
                 <View key={i} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
-                  <Text style={{ fontSize: 15, color: c.text3 }}>{'•'}</Text>
-                  <Text selectable style={{ flex: 1, fontSize: 15, lineHeight: 21, color: c.text }}>{p}</Text>
+                  <Text style={{ ...type.body, color: c.text3 }}>{'•'}</Text>
+                  <Text selectable style={{ ...type.body, flex: 1, color: c.text }}>{p}</Text>
                   {s && onQuote ? (
                     <Pressable accessibilityRole="button" accessibilityLabel={`${t('ai.src')} ${i + 1}`} onPress={() => onQuote(s)} hitSlop={12}
                       style={({ pressed }) => ({ width: 22, height: 22, marginTop: 0, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? c.fill2 : c.accentSoft })}>
-                      <Text style={{ fontSize: 12, fontWeight: '700', color: c.accent, fontVariant: ['tabular-nums'] }}>{i + 1}</Text>
+                      <Text style={{ ...type.label, fontWeight: '700', color: c.accent, fontVariant: ['tabular-nums'] }}>{i + 1}</Text>
                     </Pressable>
                   ) : null}
                 </View>
               ))}
-              {sum.data.sources && !sourced(sum.data).length ? <Text style={{ fontSize: 15, color: c.text2 }}>{t('ai.src.none')}</Text> : null}
+              {sum.data.sources && !sourced(sum.data).length ? <Text style={{ ...type.body, color: c.text2 }}>{t('ai.src.none')}</Text> : null}
               {sum.data.asked_of_you ? (
-                <Text selectable style={{ fontSize: 15, lineHeight: 21, color: c.text }}><Text style={{ fontWeight: '700', color: c.warn }}>{t('ai.asked')} </Text>{sum.data.asked_of_you}</Text>
+                <Text selectable style={{ ...type.body, color: c.text }}><Text style={{ fontWeight: '700', color: c.warn }}>{t('ai.asked')} </Text>{sum.data.asked_of_you}</Text>
               ) : null}
-              {sum.data.truncated ? <Text style={{ fontSize: 13, color: c.text3 }}>{t('ai.summary.truncated')}</Text> : null}
-              <Text style={{ fontSize: 13, color: c.text3 }}>{t('ai.note')}</Text>
+              {sum.data.truncated ? <Text style={{ ...type.foot, color: c.text3 }}>{t('ai.summary.truncated')}</Text> : null}
+              <Text style={{ ...type.foot, color: c.text3 }}>{t('ai.note')}</Text>
               <AiSent ai={ai} />
             </View>
           ) : null}
         </View>
       ) : null}
       {tr ? (
-        <View style={{ ...card(c, 16), padding: 14, gap: 8 }}>
+        <View style={{ ...card(c, radius.card), padding: space.l, gap: space.s }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 32 }}>
             <AiMark size={16} />
-            <Text accessibilityRole="header" style={{ flex: 1, fontSize: 16, fontWeight: '700', color: c.text }}>{t('tr.title')}</Text>
+            <Text accessibilityRole="header" style={{ ...type.title3, flex: 1, color: c.text }}>{t('tr.title')}</Text>
             <Link text={t('close')} onPress={() => setTr(false)} />
           </View>
           {trR.loading ? <Skeleton lines={4} /> : trErr ? <AiError error={trErr} retry={trR.retry} setup={ai.setup} /> : trR.data ? (
             <View style={{ gap: 6 }}>
-              <Text selectable style={{ fontSize: 15, lineHeight: 21, color: c.text }}>{trR.data.text}</Text>
-              {trR.data.truncated ? <Text style={{ fontSize: 13, color: c.text3 }}>{t('tr.truncated')}</Text> : null}
-              <Text style={{ fontSize: 13, color: c.text3 }}>{t('ai.note')}</Text>
+              <Text selectable style={{ ...type.body, color: c.text }}>{trR.data.text}</Text>
+              {trR.data.truncated ? <Text style={{ ...type.foot, color: c.text3 }}>{t('tr.truncated')}</Text> : null}
+              <Text style={{ ...type.foot, color: c.text3 }}>{t('ai.note')}</Text>
               <AiSent ai={ai} />
             </View>
           ) : null}
@@ -287,7 +293,7 @@ export function ThreadAi({ client, th, messages, ai, state, onMenu, onQuote }: {
       ) : null}
       {/* AI çubuğu: birincil "Özetle" (tek dokunuş, kart yukarıda açılır) + tek "Yapay zekâ" düğmesi (tüm AI eylemleri menüde). */}
       {acts.length ? (
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.s }}>
           {primary ? btn('sum', primary.label, primary.run, true) : null}
           {onMenu ? (acts.length ? btn('menu', t('ai.mark'), onMenu, false, true) : null)
             : acts.filter((x) => x !== primary).map((x) => btn(x.key, x.label, x.run))}
@@ -315,7 +321,7 @@ export function AskBox({ client, q, ai, onOpenThread }: { client: KumruClient; q
   const head = (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
       <AiMark size={17} />
-      <Text accessibilityRole="header" style={{ fontSize: 17, fontWeight: '700', color: c.text }}>{t('ask.title')}</Text>
+      <Text accessibilityRole="header" style={{ ...type.title3, color: c.text }}>{t('ask.title')}</Text>
     </View>
   );
   if (asked && asked === question) {
@@ -323,18 +329,18 @@ export function AskBox({ client, q, ai, onOpenThread }: { client: KumruClient; q
       <AiPanel>
         {head}
         {r.loading ? <Skeleton lines={3} /> : r.error ? <AiError error={r.error} retry={r.retry} setup={ai.setup} />
-          : r.data?.no_results || (r.data && !r.data.answer) ? <Text style={{ fontSize: 15, color: c.text2 }}>{t('ask.none')}</Text>
+          : r.data?.no_results || (r.data && !r.data.answer) ? <Text style={{ ...type.body, color: c.text2 }}>{t('ask.none')}</Text>
           : r.data ? (
             <View style={{ gap: 8 }} accessibilityLiveRegion="polite">
-              <Text selectable style={{ fontSize: 16, lineHeight: 22, color: c.text }}>{r.data.answer}</Text>
-              {r.data.sources.length ? <Text style={{ fontSize: 13, fontWeight: '600', color: c.text3 }}>{t('ask.sources')}</Text> : null}
+              <Text selectable style={{ ...type.body, color: c.text }}>{r.data.answer}</Text>
+              {r.data.sources.length ? <Text style={{ ...type.foot, fontWeight: '600', color: c.text3 }}>{t('ask.sources')}</Text> : null}
               {r.data.sources.map((s) => (
                 <Pressable key={s.message_id} accessibilityRole="button" onPress={() => onOpenThread(s.thread_id)} style={({ pressed }) => ({ minHeight: 44, justifyContent: 'center', opacity: pressed ? 0.6 : 1 })}>
-                  <Text numberOfLines={1} style={{ fontSize: 15, color: c.accent }}>{s.subject || t('nosubject')}</Text>
-                  <Text numberOfLines={1} style={{ fontSize: 13, color: c.text3 }}>{nameOf(s.from)} · {fmtShort(s.date)}</Text>
+                  <Text numberOfLines={1} style={{ ...type.body, color: c.accent }}>{s.subject || t('nosubject')}</Text>
+                  <Text numberOfLines={1} style={{ ...type.foot, color: c.text3 }}>{nameOf(s.from)} · {fmtShort(s.date)}</Text>
                 </Pressable>
               ))}
-              <Text style={{ fontSize: 13, color: c.text3 }}>{t('ai.note')}</Text>
+              <Text style={{ ...type.foot, color: c.text3 }}>{t('ai.note')}</Text>
             </View>
           ) : null}
       </AiPanel>
@@ -344,8 +350,8 @@ export function AskBox({ client, q, ai, onOpenThread }: { client: KumruClient; q
     <AiPanel onPress={question ? () => setAsked(question) : undefined} label={question ? t('ask.q', { q: question }) : undefined}>
       {head}
       {question
-        ? <Text numberOfLines={2} style={{ fontSize: 16, fontWeight: '600', color: c.accent }}>{t('ask.q', { q: question })}</Text>
-        : <Text style={{ fontSize: 15, color: c.text2 }}>{t('ask.empty')}</Text>}
+        ? <Text numberOfLines={2} style={{ ...type.body, fontWeight: '600', color: c.accent }}>{t('ask.q', { q: question })}</Text>
+        : <Text style={{ ...type.body, color: c.text2 }}>{t('ask.empty')}</Text>}
     </AiPanel>
   );
 }

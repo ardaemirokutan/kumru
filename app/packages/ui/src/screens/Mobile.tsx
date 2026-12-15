@@ -1,14 +1,15 @@
 // Yalnız telefon düzeninin parçaları: alt sekme çubuğu, alt sayfa seçenekleri, basılı tutma önizlemesi, hızlı yanıt,
 // "Bu telefon" ayarları. Masaüstü bunları kullanmaz.
 import React, { useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
+import { Text, TextInput } from '../text';
 import { Section, Toggle, Note, type PhoneKit } from '@kumru/ui-ayarlar';
 import { t, errText, lang } from '../i18n';
-import { useTheme, hair } from '../theme';
+import { useTheme, card, hair, radius, size, space, type } from '../theme';
 import { fmtShort, fmtFull, nameOf, people } from '../format';
 import { Blur, Press } from '../motion';
 import { nativeChrome } from '../nav';
-import { Avatar, Icon } from '../ui';
+import { Avatar, Button, Icon, IconDot } from '../ui';
 import type { KumruClient, Message, Thread } from '../api';
 import { AiError, cached, forget, HOUR } from './Ai';
 
@@ -62,41 +63,42 @@ export function readPrefs(file: { get(): string | null; set(v: string): void }, 
 export function LockCover({ onUnlock }: { onUnlock: () => void }) {
   const { c } = useTheme();
   return (
-    <View accessibilityViewIsModal style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 100, backgroundColor: c.bg, alignItems: 'center', justifyContent: 'center', gap: 16 }}>
-      <View style={{ width: 64, height: 64, borderRadius: 16, backgroundColor: c.accentFill, alignItems: 'center', justifyContent: 'center' }}><Icon name="kumru" size={40} color={c.onAccent} /></View>
-      <Text accessibilityRole="header" style={{ fontSize: 22, fontWeight: '700', color: c.text }}>{t('m.locked')}</Text>
-      <Press accessibilityRole="button" onPress={onUnlock} style={{ minHeight: 44, paddingHorizontal: 24, borderRadius: 99, backgroundColor: c.accentFill, alignItems: 'center', justifyContent: 'center' }}>
-        <Text style={{ color: c.onAccent, fontSize: 17, fontWeight: '600' }}>{t('m.unlock')}</Text>
-      </Press>
+    <View accessibilityViewIsModal style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 100, backgroundColor: c.bg, alignItems: 'center', justifyContent: 'center', gap: space.l }}>
+      <IconDot name="kumru" size={size.fab + 16} color={c.text} bg={c.glass} />
+      <Text accessibilityRole="header" style={{ ...type.title2, color: c.text }}>{t('m.locked')}</Text>
+      <Button label={t('m.unlock')} onPress={onUnlock} />
     </View>
   );
 }
 
 export type Tab = 'inbox' | 'search' | 'today' | 'settings';
+/** Alt sekmeler (iOS dışı): yüzen beyaz hap (Iconly), seçili sekme siyah dolu hap içinde. iOS'ta sistemin sekme çubuğu. */
 export function TabBar({ tab, onTab, today, badge }: { tab: Tab; onTab: (t: Tab) => void; today: boolean; badge: number }) {
-  const { c, dark } = useTheme();
+  const { c } = useTheme();
   const items: [Tab, string, string][] = [['inbox', 'inbox', t('box.inbox')], ['search', 'search', t('search')], ...(today ? [['today', 'sparkles', t('m.today')] as [Tab, string, string]] : []), ['settings', 'settings', t('settings')]];
   return (
-    <Blur dark={dark} fallback={c.barBg} style={{ flexDirection: 'row', borderTopWidth: hair, borderTopColor: c.line }}>
-      {items.map(([k, ic, label]) => {
-        const on = tab === k;
-        return (
-          // Sekme geçişi bilerek hareketsiz (eşler arasında derinlik yok; günde onlarca kez).
-          <Pressable key={k} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={k === 'inbox' && badge ? `${label}, ${t('n.unread', { n: badge })}` : label}
-            onPress={() => onTab(k)} style={{ flex: 1, alignItems: 'center', paddingTop: 7, paddingBottom: 4, minHeight: 50 }}>
-            <View>
-              <Icon name={ic} size={25} color={on ? c.accent : c.text3} />
-              {k === 'inbox' && badge ? (
-                <View style={{ position: 'absolute', top: -5, left: 15, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 5, backgroundColor: c.dangerFill, alignItems: 'center', justifyContent: 'center' }}>
-                  <Text style={{ color: '#ffffff', fontSize: 11.5, fontWeight: '700', fontVariant: ['tabular-nums'] }}>{badge > 99 ? '99+' : badge}</Text>
-                </View>
-              ) : null}
-            </View>
-            <Text style={{ fontSize: 10.5, fontWeight: '500', marginTop: 2, color: on ? c.accent : c.text3 }}>{label}</Text>
-          </Pressable>
-        );
-      })}
-    </Blur>
+    <View style={{ paddingHorizontal: space.edge, paddingTop: space.xs, paddingBottom: space.s }}>
+      <View style={[card(c, radius.full), { flexDirection: 'row', padding: space.xs + 2 }] as never}>
+        {items.map(([k, ic, label]) => {
+          const on = tab === k;
+          return (
+            // Sekme geçişi bilerek hareketsiz (eşler arasında derinlik yok; günde onlarca kez).
+            <Pressable key={k} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={k === 'inbox' && badge ? `${label}, ${t('n.unread', { n: badge })}` : label}
+              onPress={() => onTab(k)} style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 2, minHeight: 52, borderRadius: radius.full, backgroundColor: on ? c.ink : 'transparent' }}>
+              <View>
+                <Icon name={ic} size={22} color={on ? c.onInk : c.text3} />
+                {k === 'inbox' && badge ? (
+                  <View style={{ position: 'absolute', top: -6, left: 14, minWidth: 18, height: 18, borderRadius: 9, paddingHorizontal: 5, backgroundColor: c.dangerFill, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: on ? c.ink : c.surface }}>
+                    <Text style={{ ...type.tiny, ...{ fontVariant: ['tabular-nums'] }, color: c.onAccent }}>{badge > 99 ? '99+' : badge}</Text>
+                  </View>
+                ) : null}
+              </View>
+              <Text numberOfLines={1} style={{ ...type.tiny, color: on ? c.onInk : c.text3 }}>{label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
   );
 }
 
@@ -107,18 +109,18 @@ export function OptionSheet({ title, options, onClose, children }: { title: stri
   const { c } = useTheme();
   const { height } = useWindowDimensions();
   return (
-    <View style={{ paddingTop: nativeChrome ? 24 : 0, paddingBottom: nativeChrome ? 32 : 8 }}>
-      {nativeChrome ? null : <View style={{ alignItems: 'center', paddingVertical: 8 }}><View style={{ width: 36, height: 5, borderRadius: 3, backgroundColor: c.line }} /></View>}
-      <Text accessibilityRole="header" numberOfLines={2} style={{ fontSize: 17, fontWeight: '600', color: c.text, textAlign: 'center', paddingBottom: 8, paddingHorizontal: 24 }}>{title}</Text>
+    <View style={{ paddingTop: nativeChrome ? space.xl : 0, paddingBottom: nativeChrome ? space.xxl : space.s }}>
+      {nativeChrome ? null : <View style={{ alignItems: 'center', paddingVertical: space.s }}><View style={{ width: 36, height: 5, borderRadius: 3, backgroundColor: c.lineStrong }} /></View>}
+      <Text accessibilityRole="header" numberOfLines={2} style={{ ...type.title3, color: c.text, textAlign: 'center', paddingBottom: space.m, paddingHorizontal: space.xl }}>{title}</Text>
       <ScrollView style={{ maxHeight: height * 0.7 }}>
         {children}
         {options.map((o, i) => (
           <Pressable key={i} accessibilityRole="button" onPress={() => { onClose(); o.run(); }}
-            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 16, minHeight: 52, paddingHorizontal: 24, backgroundColor: pressed ? c.surface2 : 'transparent' })}>
-            <Icon name={o.icon} size={22} color={o.danger ? c.danger : c.accent} />
-            <Text style={{ flex: 1, fontSize: 17, color: o.danger ? c.danger : c.text }}>{o.label}</Text>
-            {o.hint ? <Text style={{ fontSize: 15, color: c.text3 }}>{o.hint}</Text> : null}
-            {o.on ? <Icon name="check" size={20} color={c.accent} /> : null}
+            style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: space.m, minHeight: 56, paddingHorizontal: space.edge, backgroundColor: pressed ? c.surface2 : 'transparent' })}>
+            <IconDot name={o.icon} size={size.icon - 4} color={o.danger ? c.danger : c.text} bg={o.danger ? c.dangerSoft : c.surface2} />
+            <Text style={{ ...type.headline, flex: 1, color: o.danger ? c.danger : c.text }}>{o.label}</Text>
+            {o.hint ? <Text style={{ ...type.sub, color: c.text3 }}>{o.hint}</Text> : null}
+            {o.on ? <Icon name="check" size={20} color={c.ok} /> : null}
           </Pressable>
         ))}
       </ScrollView>
@@ -145,16 +147,16 @@ export function Peek({ client, th, mine }: { client: KumruClient; th: Thread; mi
   useEffect(() => { client.thread(th.id).then((d) => setLast(d.messages[d.messages.length - 1] ?? null)).catch(() => {}); }, [th.id]);   // eslint-disable-line react-hooks/exhaustive-deps
   const p = people(th, mine);
   return (
-    <View style={{ marginHorizontal: 16, marginBottom: 8, padding: 16, gap: 4, borderRadius: 16, borderCurve: 'continuous', backgroundColor: c.surface2 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-        <Avatar who={p.first} size={36} />
+    <View style={[card(c, radius.card), { marginHorizontal: space.l, marginBottom: space.s, padding: space.l, gap: space.xs }] as never}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.m }}>
+        <Avatar who={p.first} size={size.icon} />
         <View style={{ flex: 1 }}>
-          <Text numberOfLines={1} style={{ fontSize: 16, fontWeight: '600', color: c.text }}>{p.text}</Text>
-          <Text style={{ fontSize: 13, color: c.text3 }}>{last ? fmtFull(last.date) : fmtShort(th.date)}</Text>
+          <Text numberOfLines={1} style={{ ...type.headline, color: c.text }}>{p.text}</Text>
+          <Text style={{ ...type.foot, color: c.text3 }}>{last ? fmtFull(last.date) : fmtShort(th.date)}</Text>
         </View>
       </View>
-      <Text numberOfLines={2} style={{ fontSize: 17, fontWeight: '600', color: c.text }}>{th.subject || t('nosubject')}</Text>
-      <Text numberOfLines={6} style={{ fontSize: 15, lineHeight: 20, color: c.text2 }}>{(last?.text || th.snippet || '').trim()}</Text>
+      <Text numberOfLines={2} style={{ ...type.title3, color: c.text, marginTop: space.s }}>{th.subject || t('nosubject')}</Text>
+      <Text numberOfLines={6} style={{ ...type.sub, color: c.text2 }}>{(last?.text || th.snippet || '').trim()}</Text>
     </View>
   );
 }
@@ -196,10 +198,10 @@ export function QuickReply({ client, last, aiDraft, onSent, notify, auto, sugges
     } catch (e) { notify(errText(e as Error)); } finally { setBusy(null); }
   };
   return (
-    <Blur dark={dark} fallback={c.barBg} style={{ borderTopWidth: hair, borderTopColor: c.line, paddingHorizontal: 10, paddingTop: 8, paddingBottom: 8, gap: 8 }}>
+    <Blur dark={dark} fallback={c.barBg} style={{ borderTopWidth: hair, borderTopColor: c.line, paddingHorizontal: space.m, paddingTop: space.s, paddingBottom: space.s, gap: space.s }}>
       {aiDraft && !text && err ? <AiError error={err} retry={() => { failed.current.forEach((k) => forget(`draft:${lang()}:${last.id}:${k}`, client)); failed.current.clear(); prepare(); }} setup={setup} /> : null}
       {aiDraft && !text && !err ? (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, alignItems: 'center' }} keyboardShouldPersistTaps="handled">
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space.s, alignItems: 'center', paddingVertical: space.xs }} keyboardShouldPersistTaps="handled">
           <Icon name="sparkles" size={17} color={c.accent} />
           {INTENTS.map((k) => {
             // Hazırlanıyor: önceden yükleme sürerken soluk. Hazırsa İzRota PillButton gibi açık vurgu yıkaması: ekranın tek dolu
@@ -207,20 +209,20 @@ export function QuickReply({ client, last, aiDraft, onSent, notify, auto, sugges
             const loading = busy === k || ((auto || want > 0) && !ready[k]);
             return (
               <Press key={k} accessibilityRole="button" accessibilityHint={t('ai.note')} accessibilityState={{ busy: loading }} onPress={() => suggest(k)} disabled={!!busy}
-                style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, minHeight: 36, borderRadius: 99, backgroundColor: c.accentSoft, opacity: loading ? 0.5 : 1 }}>
-                <Text style={{ fontSize: 15, fontWeight: '600', color: c.accent }}>{busy === k ? t('ai.drafting') : t(`ai.intent.${k}`)}</Text>
+                style={[card(c, radius.full), { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.l, minHeight: 38, opacity: loading ? 0.5 : 1 }] as never}>
+                <Text style={{ ...type.sub, fontWeight: '600', color: c.text }}>{busy === k ? t('ai.drafting') : t(`ai.intent.${k}`)}</Text>
               </Press>
             );
           })}
         </ScrollView>
       ) : null}
-      <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: space.s }}>
         <TextInput ref={input} value={text} onChangeText={setText} multiline placeholder={`${t('m.quick.ph')}: ${nameOf(last.from)}`} placeholderTextColor={c.text3}
           accessibilityLabel={t('m.quick.ph')}
-          style={{ flex: 1, maxHeight: 140, minHeight: 38, borderRadius: 19, borderWidth: hair, borderColor: c.line, backgroundColor: c.surface2, color: c.text, fontSize: 16, paddingHorizontal: 14, paddingTop: 9, paddingBottom: 9 }} />
+          style={{ ...card(c, radius.card), ...type.body, flex: 1, maxHeight: 140, minHeight: size.hit, color: c.text, paddingHorizontal: space.l, paddingTop: 11, paddingBottom: 11 }} />
         <Press accessibilityRole="button" accessibilityLabel={t('send')} onPress={send} disabled={!text.trim() || !!busy}
-          style={{ width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: text.trim() && !busy ? c.accentFill : c.fill2 }}>
-          <Icon name="up" size={20} color={text.trim() && !busy ? c.onAccent : c.text3} />
+          style={{ width: size.hit, height: size.hit, borderRadius: size.hit / 2, alignItems: 'center', justifyContent: 'center', backgroundColor: text.trim() && !busy ? c.ink : c.fill2 }}>
+          <Icon name="up" size={20} color={text.trim() && !busy ? c.onInk : c.text3} />
         </Press>
       </View>
     </Blur>
