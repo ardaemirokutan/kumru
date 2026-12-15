@@ -31,14 +31,16 @@ const PROVIDERS = { providers: [
 ] };
 
 describe('tema', () => {
-  it('açık ve koyu tema web tokenlarıyla aynı', () => {
-    expect(lightTheme.colors.accent).toBe('#0060df');
-    expect(darkTheme.colors.bg).toBe('#1c1c1e');   // koyu zemin saf siyah değil (iOS koyu gruplu)
+  it('açık ve koyu tema v2 (Iconly) tokenlarıyla aynı', () => {
+    // v2 (2026-12-15, Pano Iconly dili): açık #EFEFF1 zemin + indigo vurgu, koyu sıcak siyah (saf siyah değil).
+    expect(lightTheme.colors.accent).toBe('#4450E0');
+    expect(lightTheme.colors.bg).toBe('#EFEFF1');
+    expect(darkTheme.colors.bg).toBe('#1C1917');
     expect(makeTheme('dark', 'canli').colors.accent).toBe('#ff5c9d');
     expect(makeTheme('light', 'keskin').radius.btn).toBe(6);
     // Vurgu rengi stilin rengini ezer; koyu Canlı'da koyu yazı yerine beyaz yazı (dolgu koyu ton).
     expect(makeTheme('dark', 'canli', 'yesil').colors).toMatchObject({ accent: '#5bd88a', accentFill: '#1d7a3e', onAccent: '#ffffff' });
-    expect(makeTheme('light', 'sade', 'auto').colors.accent).toBe('#0060df');
+    expect(makeTheme('light', 'sade', 'auto').colors.accent).toBe('#4450E0');
   });
 });
 

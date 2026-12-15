@@ -4,6 +4,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, AppState, Platform, ScrollView, StyleSheet, Text, View, useColorScheme } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import Constants from 'expo-constants';
+// expo-font derlemede zaten var (expo'nun bağımlılığı, autolink); yazı tipi JS'ten yüklenir, yerel eklenti yok (OTA uyumlu).
+import { useFonts } from 'expo-font';
 import { KumruApp } from '@kumru/ui';
 import { start, type Engine } from './modules/kumru-engine';
 import { lookStore, useDevice } from './cihaz';
@@ -17,7 +19,18 @@ async function yasiyor(baseUrl: string) {
   try { return (await fetch(`${baseUrl}/api/session`, { signal: ac.signal })).ok; } catch { return false; } finally { clearTimeout(t); }
 }
 
+// Plus Jakarta Sans (OFL, assets/fonts/OFL.txt). Adlar @kumru/ui theme.ts `fonts` ile aynı.
+const YAZI = {
+  'Jakarta-Regular': require('./assets/fonts/PlusJakartaSans-Regular.ttf'),
+  'Jakarta-Medium': require('./assets/fonts/PlusJakartaSans-Medium.ttf'),
+  'Jakarta-SemiBold': require('./assets/fonts/PlusJakartaSans-SemiBold.ttf'),
+  'Jakarta-Bold': require('./assets/fonts/PlusJakartaSans-Bold.ttf'),
+  'Jakarta-ExtraBold': require('./assets/fonts/PlusJakartaSans-ExtraBold.ttf'),
+};
+
 export default function App() {
+  // Yüklenemezse (hata) sistem yazısıyla devam edilir; yalnız yüklenirken arayüz bekler.
+  const [yazi, yaziHata] = useFonts(YAZI);
   const koyu = useColorScheme() === 'dark';
   const [engine, setEngine] = useState<Engine | null>(null);
   const [hata, setHata] = useState<string | null>(null);
@@ -33,7 +46,7 @@ export default function App() {
   }).remove, [engine, baslat]);
 
   const renk = koyu ? s.koyu : s.acik;
-  if (engine && KumruApp) return <KumruApp engine={engine} platform={Platform.OS === 'ios' ? 'ios' : 'android'} device={device ?? undefined} store={lookStore} />;
+  if (engine && KumruApp && (yazi || yaziHata)) return <KumruApp engine={engine} platform={Platform.OS === 'ios' ? 'ios' : 'android'} device={device ?? undefined} store={lookStore} />;
   return (
     <View style={[s.kok, renk]}>
       <StatusBar style="auto" />

@@ -1,6 +1,7 @@
 // Ayarlar: hesaplar, görünüm, bildirimler, hazır yanıtlar, kurallar, engellenenler, AI, dil.
 import React, { useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, View } from 'react-native';
+import { Text } from '@kumru/ui/src/text';
 import { AiPane } from './AiPane';
 import { OAuthFlow, tOr } from './OAuthFlow';
 import { PairPane } from './PairPane';
@@ -9,11 +10,10 @@ import { RulesPane } from './RulesPane';
 import { SchoolPane } from './SchoolPane';
 import { StoragePane } from './StoragePane';
 import { GooglePhone, WizardScreen } from './WizardScreen';
-import { Btn, Field, Loading, Note, P, Provider, Row, Screen, Section, Toggle, errText, useConfirm, useK, useLoad, type ScreenProps } from './kit';
+import { Btn, Field, HapSel, Loading, Note, P, Provider, Row, Screen, Section, Toggle, errText, useConfirm, useK, useLoad, type ScreenProps } from './kit';
 import { makeTheme, type StyleName } from './theme';
 import { Avatar, Icon } from '@kumru/ui/src/ui';
-import { ACCENT_NAMES, DENSITIES, STYLES, ThemeContext as UiTheme, defaultLook, rowShape, type AccentName, type Look } from '@kumru/ui/src/theme';
-import { sysColors } from '@kumru/ui/src/sysColors';
+import { ACCENT_NAMES, DENSITIES, STYLES, ThemeContext as UiTheme, card, defaultLook, radius, rowShape, space, type, type AccentName, type Look } from '@kumru/ui/src/theme';
 import { SHORTCUTS } from '@kumru/ui/src/keys';
 import { ago } from '@kumru/ui/src/format';
 import { entryText, errLog } from '@kumru/ui/src/guard';
@@ -88,9 +88,12 @@ function Settings({ onClose, look = defaultLook, onLookChange, onSettingsChange,
       <>
         <Section title={t('set.preview')}><LookPreview look={cur} /></Section>
         {/* Seçim listesi (iOS Ayarlar düzeni): tek dokunuş, işaret seçilende. */}
-        <Section title={t('set.theme')}>
-          {([['auto', t('set.auto')], ['light', t('set.light')], ['dark', t('set.dark')]] as const).map(([v, l]) => <Row key={v} label={l} selected={(settings.theme || 'auto') === v} onPress={() => save({ theme: v })} />)}
-        </Section>
+        {/* Tema: Açık / Koyu / Sistem hap seçici (Iconly Quick Settings), siyah gösterge seçime kayar. */}
+        <View style={{ gap: space.s }}>
+          <Text accessibilityRole="header" style={{ ...type.title3, color: theme.colors.text, paddingHorizontal: space.xs }}>{t('set.theme')}</Text>
+          <HapSel label={t('set.theme')} value={(settings.theme || 'auto') as 'auto' | 'light' | 'dark'} onChange={(v) => save({ theme: v })}
+            options={[['light', t('set.light')], ['dark', t('set.dark')], ['auto', t('set.auto')]]} />
+        </View>
         <Section title={t('set.style')} hint={t('set.style.dev')}>
           {STYLES.map((k) => <Row key={k} label={t(`style.${k}`)} sub={t(`style.${k}.h`)} selected={cur.style === k} left={<Swatch name={k} accent={cur.accent} />} onPress={() => setLook({ style: k })} />)}
         </Section>
@@ -207,7 +210,7 @@ export function accStatus(t: (k: string) => string, a: any) {
 }
 function Kbd({ k }: { k: string }) {
   const { theme: th } = useK();
-  return <Text style={{ color: th.colors.text2, fontSize: 15, fontWeight: '600', fontFamily: 'monospace', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, backgroundColor: th.colors.surface2, overflow: 'hidden' }}>{k}</Text>;
+  return <Text style={{ ...type.body, color: th.colors.text2, fontWeight: '600', fontFamily: 'monospace', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, backgroundColor: th.colors.surface2, overflow: 'hidden' }}>{k}</Text>;
 }
 function Dot({ level }: { level: string }) {
   const { theme: th } = useK();
@@ -221,7 +224,7 @@ function Swatch({ name, accent }: { name: StyleName; accent: AccentName }) {
 }
 
 // Görünüm önizlemesi: seçili stil + vurgu + yoğunlukla küçük bir gelen kutusu (MailList satırının sade bir kopyası).
-const lookColors = (mode: 'light' | 'dark', l: Look) => { const c = makeTheme(mode, l.style, l.accent).colors; return l.style === 'sade' ? { ...c, ...sysColors() } : c; };
+const lookColors = (mode: 'light' | 'dark', l: Look) => makeTheme(mode, l.style, l.accent).colors;
 function LookPreview({ look }: { look: Look }) {
   const { theme: th, t } = useK();
   const c = lookColors(th.mode, look), sh = rowShape(look);
@@ -234,8 +237,8 @@ function LookPreview({ look }: { look: Look }) {
       <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ paddingTop: 12 }}>
         <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingBottom: 8 }}>
           {['important', 'other'].map((k, i) => (
-            <View key={k} style={{ minHeight: 32, justifyContent: 'center', paddingHorizontal: 14, borderRadius: sh.chip, backgroundColor: i ? c.surface2 : c.accentFill }}>
-              <Text style={{ fontSize: 14, fontWeight: '600', color: i ? c.text : c.onAccent }}>{t(`cat.${k}`)}</Text>
+            <View key={k} style={{ minHeight: 32, justifyContent: 'center', paddingHorizontal: space.l, borderRadius: sh.chip, backgroundColor: i ? c.surface2 : c.ink }}>
+              <Text style={{ ...type.sub, fontWeight: '600', color: i ? c.text : c.onInk }}>{t(`cat.${k}`)}</Text>
             </View>))}
         </View>
         {rows.map((r, i) => (
@@ -246,11 +249,11 @@ function LookPreview({ look }: { look: Look }) {
               <Avatar who={{ name: r.name, email: r.email }} size={sh.avatar} />
               <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <Text numberOfLines={1} style={{ flex: 1, fontSize: 17, lineHeight: 22, fontWeight: r.unread ? '700' : '500', color: c.text }}>{r.name}</Text>
-                  <Text style={{ fontSize: 15, color: r.unread ? c.accent : c.text3, fontWeight: r.unread ? '600' : '400' }}>{r.time}</Text>
+                  <Text numberOfLines={1} style={{ ...type.body, flex: 1, fontWeight: r.unread ? '700' : '500', color: c.text }}>{r.name}</Text>
+                  <Text style={{ ...type.body, color: r.unread ? c.accent : c.text3, fontWeight: r.unread ? '600' : '400' }}>{r.time}</Text>
                 </View>
-                <Text numberOfLines={1} style={{ fontSize: 15, lineHeight: 20, fontWeight: r.unread ? '600' : '400', color: c.text }}>{r.s}</Text>
-                <Text numberOfLines={sh.lines} style={{ fontSize: 15, lineHeight: 20, color: c.text3 }}>{r.p}</Text>
+                <Text numberOfLines={1} style={{ ...type.body, fontWeight: r.unread ? '600' : '400', color: c.text }}>{r.s}</Text>
+                <Text numberOfLines={sh.lines} style={{ ...type.body, color: c.text3 }}>{r.p}</Text>
               </View>
             </View>
           </View>))}
@@ -274,7 +277,7 @@ function AccentGrid({ look, onChange }: { look: Look; onChange: (a: AccentName) 
                 {on ? <Icon name="check" size={16} color={a === 'auto' ? c.accent : c.onAccent} /> : null}
               </View>
             </View>
-            <Text numberOfLines={1} style={{ fontSize: 13, color: on ? th.colors.text : th.colors.text3, fontWeight: on ? '600' : '400' }}>{t(`accent.${a}`)}</Text>
+            <Text numberOfLines={1} style={{ ...type.foot, color: on ? th.colors.text : th.colors.text3, fontWeight: on ? '600' : '400' }}>{t(`accent.${a}`)}</Text>
           </Pressable>);
       })}
     </View>
@@ -314,7 +317,7 @@ function AccountPage({ a, back, reauth, refresh }: { a: any; back: () => void; r
             {steps.map((x, i) => <P key={i} size={14}>{i + 1}. {x}</P>)}
           </View>
         </Note>
-        <Text style={{ color: th.colors.text3, fontSize: 13 }}>{a.imap?.host || ''} · {a.provider}</Text>
+        <Text style={{ ...type.foot, color: th.colors.text3,  }}>{a.imap?.host || ''} · {a.provider}</Text>
         {a.auth === 'oauth'
           ? (s.state === 'auth_error' ? <Btn kind="primary" label={t('oauth.reauth')} onPress={reauth} /> : <P dim size={14}>{t('oauth.acc.note')}</P>)
           : (
@@ -327,7 +330,7 @@ function AccountPage({ a, back, reauth, refresh }: { a: any; back: () => void; r
             </Section>)}
         <Field label={t('acc.name')} value={name} onChange={setName} />
         <Field label={t('acc.signature')} hint={t('acc.signature.h')} value={sig} onChange={setSig} multiline />
-        {msg ? <Text accessibilityLiveRegion="polite" style={{ color: msg.ok ? th.colors.ok : th.colors.danger, fontSize: 15 }}>{msg.text}</Text> : null}
+        {msg ? <Text accessibilityLiveRegion="polite" style={{ ...type.body, color: msg.ok ? th.colors.ok : th.colors.danger,  }}>{msg.text}</Text> : null}
         <Btn kind="primary" label={t('save')} onPress={() => run(() => api.patch(`/api/accounts/${a.id}`, { name, signature: sig }), t('saved'))} />
         <Btn label={t('acc.sync')} onPress={() => run(() => api.post(`/api/accounts/${a.id}/sync`, {}), t('acc.syncing'))} />
         <Btn kind="danger" label={t('acc.remove')} onPress={async () => {

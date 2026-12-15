@@ -1,12 +1,13 @@
 // Konuşma listesi: büyük başlık, arama, sekmeler, satırlar, çoklu seçim, çek-yenile, sonsuz kaydırma, kaydırarak arşivle/sil.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { FlatList, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
-import { t, errText } from '../i18n';
-import { useTheme, accDot, hair, rowShape, space, font } from '../theme';
+import { FlatList, Pressable, RefreshControl, ScrollView, View } from 'react-native';
+import { Text, TextInput } from '../text';
+import { t, errText, lang } from '../i18n';
+import { useTheme, accDot, card, hair, radius, rowShape, screenBg, size, space, type } from '../theme';
 import { ago, fmtShort, freshOtp, nameOf, people } from '../format';
-import { Avatar, Chip, Empty, Icon, IconButton } from '../ui';
+import { Avatar, Chip, Empty, Haps, Icon, IconButton, Segment, Stat } from '../ui';
 import { copyText } from '../clipboard';
-import { Blur, Dot, List, SwipeRow, haptic, type SwipeAct } from '../motion';
+import { Blur, Dot, List, Rise, SwipeRow, haptic, type SwipeAct } from '../motion';
 import { nativeChrome, useNavHeader } from '../nav';
 import { ApiError, type Account, type Counts, type Draft, type Folder, type KumruClient, type SavedSearch, type SearchFilter, type Thread } from '../api';
 import { CATS, type Route } from '../App';
@@ -149,37 +150,47 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
       ...(tabs!.onCompose ? [{ key: 'compose', label: t('compose'), sf: 'square.and.pencil', onPress: tabs!.onCompose }] : []),
     ],
   } : null);
+  // Gelen kutusu üstü (Iconly): soluk tarih satırı + büyük kalın başlık, altında büyük sayı + soluk birim.
+  const unreadN = counts.badge ?? counts.inbox?.important ?? 0;
+  const inboxTop = route.box === 'inbox' && !route.q && !tabs?.search;
+  const today = new Date().toLocaleDateString(lang(), { weekday: 'long', day: 'numeric', month: 'long' });
   const header = (
-    <View>
-      {native ? null : tabs ? <View style={{ height: 44 }} /> : onMenu ? (
-        <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, paddingHorizontal: 6 }}>
-          <IconButton name="menu" label={t('nav')} onPress={onMenu} />
+    <View style={{ paddingBottom: space.s }}>
+      {native ? null : tabs ? <View style={{ height: size.hit + space.s }} /> : onMenu ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: size.hit, paddingHorizontal: space.l, paddingTop: space.s }}>
+          <IconButton circle name="menu" label={t('nav')} onPress={onMenu} />
         </View>
-      ) : <View style={{ height: 16 }} />}
+      ) : <View style={{ height: space.l }} />}
       {offline ? (
-        <View accessibilityRole="alert" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginTop: 4, marginBottom: 8, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12, backgroundColor: c.warnSoft }}>
-          <Icon name="alert" size={16} color={c.warn} />
-          <Text style={{ flex: 1, fontSize: 14, color: c.text }}>{offline}</Text>
+        <View accessibilityRole="alert" style={[card(c, radius.tile), { flexDirection: 'row', alignItems: 'center', gap: space.s, marginHorizontal: space.l, marginTop: space.xs, marginBottom: space.s, padding: space.m, backgroundColor: c.warnSoft, boxShadow: 'none' }] as never}>
+          <Icon name="alert" size={18} color={c.warn} />
+          <Text style={{ ...type.sub, flex: 1, color: c.text }}>{offline}</Text>
         </View>
       ) : null}
+      {native || !inboxTop ? null : <Text numberOfLines={1} style={{ ...type.sub, color: c.text3, paddingHorizontal: space.edge, textTransform: 'capitalize' }}>{today}</Text>}
       {native ? null : <Text accessibilityRole="header" numberOfLines={1}
-        style={{ fontSize: phone ? 34 : 30, fontWeight: '700', letterSpacing: phone ? -0.75 : -0.66, color: c.text, paddingHorizontal: 16, paddingBottom: 8 }}>{bigTitle}</Text>}
-      {showFind ? <View style={{ marginHorizontal: 16, marginBottom: 10, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 10, borderRadius: 11, backgroundColor: c.surface2 }}>
+        style={{ ...(phone ? type.large : type.title1), color: c.text, paddingHorizontal: space.edge, paddingBottom: space.s }}>{bigTitle}</Text>}
+      {inboxTop ? (
+        <View style={{ paddingHorizontal: space.edge, paddingBottom: space.m }}>
+          <Stat n={unreadN} unit={t('unit.unread')} label={t('n.unread', { n: unreadN })} />
+        </View>
+      ) : null}
+      {showFind ? <View style={[card(c, radius.full), { marginHorizontal: space.l, marginBottom: space.m, flexDirection: 'row', alignItems: 'center', gap: space.s, paddingHorizontal: space.l }] as never}>
         <Icon name="search" size={18} color={c.text3} />
         <TextInput ref={findRef} value={q} onChangeText={setQ} placeholder={t('search.ph')} placeholderTextColor={c.text3} accessibilityLabel={t('search')}
           returnKeyType="search" autoCorrect={false} autoCapitalize="none" autoFocus={!!tabs && findOpen && !q} onSubmitEditing={() => search(query)}
-          style={{ flex: 1, minHeight: 38, fontSize: phone ? 17 : 15.5, color: c.text, outlineStyle: 'none' } as never} />
+          style={{ ...type.body, flex: 1, minHeight: size.hit, color: c.text, outlineStyle: 'none' } as never} />
       </View> : null}
       {tabs?.search || route.q ? <SearchFilters q={q} setQ={setQ} ft={ft} setFt={setFt} open={sfOpen} setOpen={setSfOpen} meta={route.q ? meta : null}
         folders={folders} sort={route.q ? route.sort || 'date' : null} setSort={(v) => go({ sort: v === 'relevance' ? 'relevance' : undefined })} phone={phone} /> : null}
       {route.q ? <SaveView client={client} q={route.q} saved={view} onViews={onViews} notify={notify} /> : null}
       {tabs?.search && !route.q && views.length ? (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityLabel={t('nav.views')} contentContainerStyle={{ gap: space.s, paddingHorizontal: space.l, paddingBottom: space.m }}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityLabel={t('nav.views')} contentContainerStyle={{ gap: space.s, paddingHorizontal: space.l, paddingBottom: space.m, paddingTop: space.xs }}>
           {views.map((v) => (
             <Pressable key={v.id} accessibilityRole="button" onPress={() => go({ box: 'all', q: v.query, folderId: undefined })}
-              style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: space.xs, minHeight: 36, paddingHorizontal: space.m, borderRadius: 99, backgroundColor: pressed ? c.fill2 : c.surface2 })}>
+              style={({ pressed }) => [card(c, radius.full), { flexDirection: 'row', alignItems: 'center', gap: space.xs, minHeight: 40, paddingHorizontal: space.l, transform: [{ scale: pressed ? 0.97 : 1 }] }] as never}>
               <Icon name="bookmark" size={15} color={c.accent} />
-              <Text numberOfLines={1} style={{ fontSize: font.sub, fontWeight: '600', color: c.text2, maxWidth: 220 }}>{v.name}</Text>
+              <Text numberOfLines={1} style={{ ...type.sub, fontWeight: '600', color: c.text, maxWidth: 220 }}>{v.name}</Text>
             </Pressable>
           ))}
         </ScrollView>
@@ -188,37 +199,28 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
       {ai && tabs?.search ? <AskBox client={client} q={route.q} ai={ai.state} onOpenThread={onOpen} /> : null}
       {ai && route.box === 'inbox' && !route.q && route.tab === 'important' ? <TodayCard client={client} ai={ai.state} onOpen={ai.onToday} refresh={pulls} /> : null}
       {route.box === 'inbox' && !route.q ? (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityRole="tablist" contentContainerStyle={{ gap: 8, paddingHorizontal: 16, paddingBottom: 10 }}>
-          {(school ? [...CATS, 'school' as const] : CATS).map((cat) => {
-            const on = route.tab === cat, n = counts.inbox?.[cat];
-            return (
-              <Pressable key={cat} accessibilityRole="tab" accessibilityState={{ selected: on }} onPress={() => { if (!on) haptic.tick(); go({ tab: cat }); }}
-                style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: phone ? 36 : 32, paddingHorizontal: 14, borderRadius: sh.chip,
-                  backgroundColor: on ? c.accentFill : pressed ? c.fill2 : c.surface2, transform: [{ scale: pressed ? 0.94 : 1 }] })}>
-                <Text style={{ fontSize: phone ? 15 : 14, fontWeight: '600', color: on ? c.onAccent : c.text2 }}>{t(`cat.${cat}`)}</Text>
-                {n ? <Text style={{ fontSize: 12.5, fontWeight: '600', fontVariant: ['tabular-nums'], color: on ? c.onAccent : c.text3 }}>{n}</Text> : null}
-              </Pressable>
-            );
-          })}
-        </ScrollView>
+        <View style={{ paddingBottom: space.s }}>
+          <Haps scroll label={t('box.inbox')} value={route.tab} onChange={(cat) => go({ tab: cat })}
+            options={(school ? [...CATS, 'school' as const] : CATS).map((cat) => ({ key: cat, label: t(`cat.${cat}`), count: counts.inbox?.[cat] }))} />
+        </View>
       ) : null}
     </View>
   );
 
   const bulkBar = selMode && !native ? (
-    <View style={{ backgroundColor: c.base, borderBottomWidth: hair, borderBottomColor: c.line, paddingHorizontal: 8, paddingVertical: 4 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+    <View style={[card(c, radius.card), { marginHorizontal: space.l, marginTop: space.s, marginBottom: space.s, paddingHorizontal: space.s, paddingVertical: space.xs }] as never}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.s }}>
         <IconButton name="close" label={t('sel.clear')} onPress={endSel} />
-        <Text style={{ flex: 1, fontSize: 19, fontWeight: '700', color: c.text }}>{t('sel.count', { n: sel.size })}</Text>
-        <Pressable accessibilityRole="button" onPress={() => setSel(new Set(threads.map((x) => x.id)))} hitSlop={8}>
-          <Text style={{ color: c.accent, fontSize: 15, paddingHorizontal: 8 }}>{t('sel.all')}</Text>
+        <Text style={{ ...type.title3, flex: 1, color: c.text }}>{t('sel.count', { n: sel.size })}</Text>
+        <Pressable accessibilityRole="button" onPress={() => setSel(new Set(threads.map((x) => x.id)))} hitSlop={space.s}>
+          <Text style={{ ...type.sub, fontWeight: '600', color: c.text, paddingHorizontal: space.s }}>{t('sel.all')}</Text>
         </Pressable>
       </View>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-around' }}>
-        {route.box === 'inbox' ? <IconButton name="archive" label={t('act.archive')} onPress={() => bulk('archive')} /> : null}
-        {route.box !== 'trash' ? <IconButton name="trash" label={t('act.trash')} onPress={() => bulk('trash')} /> : null}
-        <IconButton name={anyUnread ? 'mailOpen' : 'mail'} label={t(anyUnread ? 'act.read' : 'act.unread')} onPress={() => bulk(anyUnread ? 'read' : 'unread')} />
-        <IconButton name="star" label={t('act.star')} onPress={() => bulk('star')} />
+      <View style={{ flexDirection: 'row', justifyContent: 'space-around', paddingBottom: space.xs }}>
+        {route.box === 'inbox' ? <IconButton circle name="archive" label={t('act.archive')} onPress={() => bulk('archive')} /> : null}
+        {route.box !== 'trash' ? <IconButton circle name="trash" label={t('act.trash')} onPress={() => bulk('trash')} color={c.danger} /> : null}
+        <IconButton circle name={anyUnread ? 'mailOpen' : 'mail'} label={t(anyUnread ? 'act.read' : 'act.unread')} onPress={() => bulk(anyUnread ? 'read' : 'unread')} />
+        <IconButton circle name="star" label={t('act.star')} onPress={() => bulk('star')} />
       </View>
     </View>
   ) : null;
@@ -237,7 +239,7 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
       ? <Empty icon="search" title={t('empty.search.q', { q: route.q })} detail={t('empty.search.d')}
           action={{ label: t('search.clear'), run: () => { setQ(''); go(tabs?.search ? { box: 'all', q: '' } : { box: 'inbox', q: '' }); } }} />
       : <Empty icon={emptyIcon} title={t(`${emptyKey}.t`)} detail={t(`${emptyKey}.d`)} />)
-    : !cursor ? <Text style={{ textAlign: 'center', color: c.text3, paddingTop: 18, paddingBottom: 110 }}>{t('list.end')}</Text> : null;
+    : !cursor ? <Text style={{ ...type.foot, textAlign: 'center', color: c.text3, paddingTop: space.l, paddingBottom: 110 }}>{t('list.end')}</Text> : null;
 
   // Screener kararı: "Geri al" kararı siler (pending), gönderici yeniden onay bekler (API.md §11).
   const decide = async (s: Pending, d: 'accept' | 'block') => {
@@ -271,29 +273,20 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
   const topBar = tabs && !selMode && !native ? (
     <View pointerEvents="box-none" style={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 5 }}>
       {scrolled ? <Blur dark={dark} fallback={c.barBg} style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, borderBottomWidth: hair, borderBottomColor: c.line }} /> : null}
-      <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, paddingHorizontal: 4 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: size.hit + space.s, paddingHorizontal: space.l, paddingVertical: space.xs }}>
         <View style={{ flex: 1, alignItems: 'flex-start' }}>
-          {tabs.onBoxes ? (
-            <Pressable accessibilityRole="button" onPress={tabs.onBoxes} hitSlop={8} style={{ flexDirection: 'row', alignItems: 'center', minHeight: 44 }}>
-              <Icon name="back" size={24} color={c.accent} />
-              <Text style={{ fontSize: 17, color: c.accent }}>{t('m.boxes')}</Text>
-            </Pressable>
-          ) : null}
+          {tabs.onBoxes ? <IconButton circle name="folder" label={t('m.boxes')} onPress={tabs.onBoxes} /> : null}
         </View>
-        <Text numberOfLines={1} style={{ fontSize: 17, fontWeight: '600', color: c.text, opacity: scrolled ? 1 : 0, maxWidth: '50%' }}>{bigTitle}</Text>
+        <Text numberOfLines={1} style={{ ...type.headline, color: c.text, opacity: scrolled ? 1 : 0, maxWidth: '50%' }}>{bigTitle}</Text>
         <View style={{ flex: 1, alignItems: 'flex-end' }}>
-          {threads.length ? (
-            <Pressable accessibilityRole="button" onPress={() => setPicking(true)} hitSlop={8} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 }}>
-              <Text style={{ fontSize: 17, color: c.accent }}>{t('m.select')}</Text>
-            </Pressable>
-          ) : null}
+          {threads.length ? <IconButton circle name="check" label={t('m.select')} onPress={() => setPicking(true)} /> : null}
         </View>
       </View>
     </View>
   ) : null;
   if (drafts) {
     return (
-      <View style={{ flex: 1, backgroundColor: c.base }}>
+      <View style={{ flex: 1, ...screenBg(c) }}>
         {topBar}
         <FlatList data={drafts} keyExtractor={(d) => `d${d.id}`} ListHeaderComponent={native ? undefined : header} contentInsetAdjustmentBehavior={native ? 'automatic' : undefined} ListFooterComponent={footer ?? undefined}
           renderItem={({ item: d }) => <DraftRow d={d} onPress={() => onOpenDraft(d)} phone={phone} />} />
@@ -302,7 +295,7 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
   }
   if (outbox) {
     return (
-      <View style={{ flex: 1, backgroundColor: c.base }}>
+      <View style={{ flex: 1, ...screenBg(c) }}>
         {topBar}
         <FlatList data={outbox} keyExtractor={(o) => `o${o.id}`} ListHeaderComponent={native ? undefined : header} contentInsetAdjustmentBehavior={native ? 'automatic' : undefined} ListFooterComponent={footer ?? undefined}
           renderItem={({ item: o }) => <OutboxRow o={o} onCancel={() => cancelOut(o)} onRetry={() => retryOut(o)} />} />
@@ -315,7 +308,7 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
     act(k, [th.id]);
   };
   return (
-    <View style={{ flex: 1, backgroundColor: c.base }}>
+    <View style={{ flex: 1, ...screenBg(c) }}>
       {bulkBar}
       {topBar}
       <List
@@ -323,11 +316,11 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
         data={gone.size ? threads.filter((x) => !gone.has(x.id)) : threads} keyExtractor={(x) => String(x.id)} ListHeaderComponent={selMode ? undefined : <>{native && !offline && !(route.box === 'inbox' && !route.q) && !tabs?.search && !route.q ? null : header}{senders.length && route.box === 'screener' ? <ScreenerSenders senders={senders} decide={decide} /> : null}</>} ListFooterComponent={footer ?? undefined}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); setPulls((n) => n + 1); setPulled(true); onSync?.(); load(false); }} tintColor={c.text3} />}
         onEndReachedThreshold={0.5} onEndReached={() => { if (cursor && !loading) load(true); }}
-        renderItem={({ item }) => (
-          <Row th={item} route={route} terms={route.q ? meta?.terms : undefined} mine={mine} accounts={accounts} phone={phone} open={openId === item.id} picked={sel.has(item.id)} selMode={selMode}
+        renderItem={({ item, index }) => (
+          <Rise i={index}><Row th={item} route={route} terms={route.q ? meta?.terms : undefined} mine={mine} accounts={accounts} phone={phone} open={openId === item.id} picked={sel.has(item.id)} selMode={selMode}
             swipe={touch && !selMode} notify={notify}
             onPress={() => (selMode ? toggle(item.id) : onOpen(item.id))} onLongPress={() => (tabs && !selMode ? tabs.onPeek(item) : toggle(item.id))}
-            onSwipe={(k) => swiped(item, k)} />
+            onSwipe={(k) => swiped(item, k)} /></Rise>
         )} />
     </View>
   );
@@ -355,7 +348,7 @@ function SaveView({ client, q, saved, onViews, notify }: { client: KumruClient; 
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.s, marginHorizontal: space.l, marginBottom: space.m }}>
         <TextInput value={name} onChangeText={setName} placeholder={t('view.name')} placeholderTextColor={c.text3} accessibilityLabel={t('view.name')} autoFocus
           returnKeyType="done" onSubmitEditing={() => { if (name.trim()) save(); }} maxLength={100}
-          style={{ flex: 1, minWidth: 160, minHeight: 36, paddingHorizontal: space.m, borderRadius: 10, backgroundColor: c.surface2, color: c.text, fontSize: font.sub, outlineStyle: 'none' } as never} />
+          style={{ ...card(c, radius.full), ...type.sub, flex: 1, minWidth: 160, minHeight: 40, paddingHorizontal: space.l, color: c.text, outlineStyle: 'none' } as never} />
         <Pill primary label={t('save')} a11y={t('view.save')} disabled={!name.trim()} onPress={save} />
         <Pill label={t('cancel')} onPress={() => setName(null)} />
       </View>
@@ -365,7 +358,7 @@ function SaveView({ client, q, saved, onViews, notify }: { client: KumruClient; 
     <Pressable accessibilityRole="button" onPress={() => (saved ? remove(saved) : setName(q))} hitSlop={space.xs}
       style={{ flexDirection: 'row', alignItems: 'center', gap: space.xs, alignSelf: 'flex-start', minHeight: 36, marginHorizontal: space.l, marginBottom: space.s }}>
       <Icon name="bookmark" size={16} color={c.accent} filled={!!saved} />
-      <Text style={{ fontSize: font.sub, fontWeight: '600', color: c.accent }}>{t(saved ? 'view.del' : 'view.save')}</Text>
+      <Text style={{ ...type.sub, fontWeight: '600', color: c.accent }}>{t(saved ? 'view.del' : 'view.save')}</Text>
     </Pressable>
   );
 }
@@ -377,11 +370,11 @@ function ListSkeleton({ phone }: { phone: boolean }) {
   return (
     <View accessibilityLabel={t('loading')} accessibilityLiveRegion="polite">
       {[0, 1, 2, 3, 4, 5].map((i) => (
-        <View key={i} style={{ flexDirection: 'row', gap: 12, paddingVertical: sh.padV + 4, paddingLeft: phone ? 20 : 24, paddingRight: 16 }}>
-          <View style={{ width: sh.avatar, height: sh.avatar, borderRadius: sh.avatar / 2, backgroundColor: c.fill2 }} />
-          <View style={{ flex: 1, gap: 8, paddingTop: 4 }}>
-            <View style={{ height: 12, width: '45%', borderRadius: 6, backgroundColor: c.fill2 }} />
-            <View style={{ height: 12, width: i % 2 ? '70%' : '85%', borderRadius: 6, backgroundColor: c.fill2 }} />
+        <View key={i} style={[card(c, sh.radius), { flexDirection: 'row', gap: space.m, padding: space.m, marginHorizontal: phone ? space.l : space.s, marginBottom: space.s }] as never}>
+          <View style={{ width: sh.avatar, height: sh.avatar, borderRadius: sh.avatar / 2, backgroundColor: c.track }} />
+          <View style={{ flex: 1, gap: space.s, paddingTop: space.xs }}>
+            <View style={{ height: 12, width: '45%', borderRadius: 6, backgroundColor: c.track }} />
+            <View style={{ height: 12, width: i % 2 ? '70%' : '85%', borderRadius: 6, backgroundColor: c.track }} />
           </View>
         </View>
       ))}
@@ -390,24 +383,25 @@ function ListSkeleton({ phone }: { phone: boolean }) {
 }
 
 function DraftRow({ d, onPress, phone }: { d: Draft; onPress: () => void; phone: boolean }) {
-  const { c } = useTheme();
+  const { c, look } = useTheme();
+  const sh = rowShape(look, phone);
   const to = (d.to || []).map((x) => (typeof x === 'string' ? x : nameOf(x))).join(', ');
   return (
-    <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => ({ flexDirection: 'row', gap: 10, paddingVertical: 10, paddingLeft: 20, paddingRight: 16, backgroundColor: pressed ? c.surface2 : c.base })}>
-      <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: c.surface2, alignItems: 'center', justifyContent: 'center' }}><Icon name="draft" size={18} color={c.text2} /></View>
-      <View style={{ flex: 1, minWidth: 0, borderBottomWidth: hair, borderBottomColor: c.line, paddingBottom: 10 }}>
+    <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [card(c, sh.radius), { flexDirection: 'row', gap: space.m, padding: space.m, marginHorizontal: phone ? space.l : space.s, marginBottom: space.s,
+      transform: [{ scale: pressed ? 0.985 : 1 }] }] as never}>
+      <View style={{ width: sh.avatar, height: sh.avatar, borderRadius: sh.avatar / 2, backgroundColor: c.tile, alignItems: 'center', justifyContent: 'center' }}><Icon name="draft" size={20} color={c.text2} /></View>
+      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          <Text numberOfLines={1} style={{ flex: 1, fontSize: phone ? 17 : 15.5, fontWeight: '500', color: c.text }}>{to || t('draft.norecipient')}</Text>
+          <Text numberOfLines={1} style={{ ...type.headline, flex: 1, color: c.text }}>{to || t('draft.norecipient')}</Text>
           <Chip text={t('draft.local')} />
-          <Text style={{ fontSize: 13.5, color: c.text3 }}>{fmtShort(d.updated_at)}</Text>
+          <Text style={{ ...type.foot, color: c.text3 }}>{fmtShort(d.updated_at)}</Text>
         </View>
-        <Text numberOfLines={1} style={{ fontSize: 15, color: c.text }}>{d.subject || t('nosubject')}</Text>
-        <Text numberOfLines={1} style={{ fontSize: 15, color: c.text3 }}>{d.text || ''}</Text>
+        <Text numberOfLines={1} style={{ ...type.sub, fontWeight: '600', color: c.text }}>{d.subject || t('nosubject')}</Text>
+        <Text numberOfLines={1} style={{ ...type.sub, color: c.text3 }}>{d.text || ''}</Text>
       </View>
     </Pressable>
   );
 }
-
 type RowProps = {
   th: Thread; route: Route; terms?: string[]; mine: Set<string>; accounts: Account[]; phone: boolean; open: boolean; picked: boolean; selMode: boolean; swipe: boolean;
   onPress: () => void; onLongPress: () => void; onSwipe: (k: SwipeKind) => void; notify: (s: string) => void;
@@ -432,7 +426,7 @@ export function Row({ th, route, terms, mine, accounts, phone, open, picked, sel
   // Sağa: kısa okundu/okunmadı (mavi), uzun ertele (turuncu, yalnız gelen kutusu). Sola: kısa arşiv (yeşil), uzun sil (kırmızı).
   const sw = (k: SwipeKind, color: string, icon: string, remove?: boolean): SwipeAct => ({
     color, label: t(k === 'read' ? 'act.read' : k === 'unread' ? 'act.unread' : `act.${k}`), remove, run: () => onSwipe(k),
-    icon: <View style={{ alignItems: 'center', gap: 2 }}><Icon name={icon} size={24} color="#ffffff" /><Text style={{ color: '#ffffff', fontWeight: '600', fontSize: 13 }}>{t(k === 'read' ? 'act.read' : k === 'unread' ? 'act.unread' : `act.${k}`)}</Text></View>,
+    icon: <View style={{ alignItems: 'center', gap: 2 }}><Icon name={icon} size={24} color={c.swArchiveInk} /><Text style={{ ...type.foot, fontWeight: '600', color: c.swArchiveInk }}>{t(k === 'read' ? 'act.read' : k === 'unread' ? 'act.unread' : `act.${k}`)}</Text></View>,
   });
   const inbox = th.folder_roles.includes('inbox');
   const right = [sw(th.unread ? 'read' : 'unread', c.swArchive, th.unread ? 'mailOpen' : 'mail'), ...(inbox ? [sw('snooze', c.swSnooze, 'clock')] : [])];
@@ -440,51 +434,56 @@ export function Row({ th, route, terms, mine, accounts, phone, open, picked, sel
   // Aramada eşleşen ifade: seçili satırda (vurgu zemini) altı çizili, diğerlerinde yumuşak vurgu zemini.
   const mark = hl ? { textDecorationLine: 'underline' as const } : { backgroundColor: c.accentSoft, color: c.text };
   const label = `${th.unread ? `${t('unread')}. ` : ''}${p.text}. ${th.subject || t('nosubject')}. ${fmtShort(th.date)}`;
+  // Kart: dışta gölge (kırpılmasın), içte yuvarlak kırpma (kaydırma eyleminin rengi kartın şeklini alır).
+  const ink2 = hl ? c.selInk : c.text2;
   return (
-    <SwipeRow enabled={swipe} right={right} left={left}>
-        <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: picked }} onPress={onPress} onLongPress={onLongPress} delayLongPress={480}
-          style={({ pressed }) => ({ flexDirection: 'row', gap: 8, paddingVertical: sh.padV, paddingLeft: phone ? 4 : 2, paddingRight: phone ? 16 : 12,
-            marginHorizontal: phone ? 0 : 8, borderRadius: phone ? 0 : sh.radius, backgroundColor: hl ? c.selBg : picked ? c.accentSoft : pressed ? c.surface2 : c.base })}>
-          <View style={{ width: phone ? 16 : 14, alignItems: 'center', paddingTop: 15 }}>
-            {th.unread ? <Dot style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: hl ? c.selInk : c.accentFill }} /> : null}
-          </View>
-          {selMode ? (
-            <View style={{ width: sh.avatar, height: sh.avatar, alignItems: 'center', justifyContent: 'center' }}>
-              <Icon name={picked ? 'boxOn' : 'box'} size={24} color={picked ? (hl ? c.selInk : c.accent) : c.text3} />
-            </View>
-          ) : <Avatar who={p.first} size={sh.avatar} />}
-          <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: phone ? 17 : 15.5, lineHeight: phone ? 22 : 21, fontWeight: th.unread ? '700' : '500', color: ink }}>{p.text}</Text>
-              {th.count > 1 ? <Text style={{ fontSize: 11.5, fontWeight: '600', color: hl ? c.selInk : c.text2, backgroundColor: hl ? 'rgba(255,255,255,.22)' : c.surface2, borderRadius: 99, paddingHorizontal: 6, lineHeight: 17, overflow: 'hidden' }}>{th.count}</Text> : null}
-              <View style={{ marginLeft: 'auto', flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 6 }}>
-                {accounts.length > 1 && !route.accountId ? <View style={{ width: 7, height: 7, borderRadius: 2.5, backgroundColor: accDot(c, accIdx) }} /> : null}
-                {th.has_attachments ? <Icon name="attach" size={14} color={ink3} /> : null}
-                {th.flagged ? <Icon name="star" size={14} color={hl ? c.selInk : c.warn} filled /> : null}
-                <Text style={{ fontSize: phone ? 15 : 13.5, fontVariant: ['tabular-nums'], color: th.unread && !hl ? c.accent : ink3, fontWeight: th.unread ? '600' : '400' }}>{fmtShort(th.date)}</Text>
+    <View style={{ marginHorizontal: phone ? space.l : space.s, marginBottom: space.s, borderRadius: sh.radius, boxShadow: hl ? 'none' : c.shadow } as never}>
+      <View style={{ borderRadius: sh.radius, overflow: 'hidden', borderCurve: 'continuous' }}>
+        <SwipeRow enabled={swipe} right={right} left={left}>
+          <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: picked }} onPress={onPress} onLongPress={onLongPress} delayLongPress={480}
+            style={({ pressed }) => [card(c, sh.radius), { boxShadow: 'none', flexDirection: 'row', gap: space.m, paddingVertical: sh.padV, paddingLeft: space.m, paddingRight: space.l,
+              transform: [{ scale: pressed && !selMode ? 0.985 : 1 }] },
+              hl ? { backgroundColor: c.selBg, borderColor: c.selBg } : picked ? { backgroundColor: c.accentSoft, borderColor: c.accent } : null] as never}>
+            {selMode ? (
+              <View style={{ width: sh.avatar, height: sh.avatar, alignItems: 'center', justifyContent: 'center' }}>
+                <Icon name={picked ? 'boxOn' : 'box'} size={26} color={picked ? (hl ? c.selInk : c.ink) : c.text3} />
               </View>
-            </View>
-            <Text numberOfLines={1} style={{ fontSize: phone ? 15 : 14.5, lineHeight: 20, fontWeight: th.unread ? '600' : '400', color: ink }}>{marked(th.subject || t('nosubject'), terms, mark)}</Text>
-            <Text numberOfLines={sh.lines} style={{ fontSize: phone ? 15 : 14.5, lineHeight: 20, color: ink3 }}>
-              {chips.length ? <>{chips.map((ch, i) => <React.Fragment key={i}>{ch}{' '}</React.Fragment>)}</> : null}
-              {marked(th.snippet, terms, mark)}
-            </Text>
-          </View>
-        </Pressable>
-        {otp ? (
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: sh.avatar + (phone ? 36 : 32), paddingBottom: 10, marginTop: -4, marginHorizontal: phone ? 0 : 8, borderBottomLeftRadius: phone ? 0 : sh.radius, borderBottomRightRadius: phone ? 0 : sh.radius, backgroundColor: hl ? c.selBg : c.base }}>
-                <Text accessibilityLabel={`${t('otp.label')}: ${otp.code}`} style={{ fontSize: 17, fontWeight: '600', letterSpacing: 2.4, color: ink, fontFamily: 'monospace' }}>{otp.code}</Text>
-                <Pressable accessibilityRole="button" onPress={() => copyText(otp.code).then((ok) => notify(t(ok ? 'otp.copied' : 'otp.failed')))}
-                  style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, minHeight: 30, borderRadius: 99, backgroundColor: hl ? 'rgba(255,255,255,.22)' : c.accentSoft, opacity: pressed ? 0.6 : 1 })}>
-                  <Icon name="copy" size={15} color={hl ? c.selInk : c.accent} />
-                  <Text style={{ fontSize: 13.5, fontWeight: '600', color: hl ? c.selInk : c.accent }}>{t('otp.copy')}</Text>
-                </Pressable>
+            ) : <Avatar who={p.first} size={sh.avatar} />}
+            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Text numberOfLines={1} style={{ ...type.headline, flexShrink: 1, fontWeight: th.unread ? '700' : '600', color: ink }}>{p.text}</Text>
+                {th.count > 1 ? <Text style={{ ...type.tiny, lineHeight: 18, ...tab, color: ink2, backgroundColor: hl ? c.track : c.surface2, borderRadius: radius.chip, paddingHorizontal: 6, overflow: 'hidden' }}>{th.count}</Text> : null}
+                <View style={{ marginLeft: 'auto', flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 6 }}>
+                  {accounts.length > 1 && !route.accountId ? <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: accDot(c, accIdx) }} /> : null}
+                  {th.has_attachments ? <Icon name="attach" size={14} color={ink3} /> : null}
+                  {th.flagged ? <Icon name="star" size={14} color={hl ? c.selInk : c.swSnooze} filled /> : null}
+                  <Text style={{ ...type.foot, ...tab, color: ink3, fontWeight: th.unread ? '600' : '500' }}>{fmtShort(th.date)}</Text>
+                  {th.unread ? <Dot style={{ width: 9, height: 9, borderRadius: 5, backgroundColor: hl ? c.selInk : c.accentFill }} /> : null}
+                </View>
               </View>
-            ) : null}
-        {phone || !hl ? <View style={{ height: hair, backgroundColor: c.line, marginLeft: sh.avatar + (phone ? 36 : 34), marginRight: phone ? 0 : 20 }} /> : null}
-    </SwipeRow>
+              <Text numberOfLines={1} style={{ ...type.sub, fontWeight: th.unread ? '700' : '600', color: ink }}>{marked(th.subject || t('nosubject'), terms, mark)}</Text>
+              <Text numberOfLines={sh.lines} style={{ ...type.sub, color: ink3 }}>
+                {chips.length ? <>{chips.map((ch, i) => <React.Fragment key={i}>{ch}{' '}</React.Fragment>)}</> : null}
+                {marked(th.snippet, terms, mark)}
+              </Text>
+              {otp ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.s, marginTop: space.s }}>
+                  <Text accessibilityLabel={`${t('otp.label')}: ${otp.code}`} style={{ ...type.title3, letterSpacing: 2.4, ...tab, color: ink, fontFamily: 'monospace' }}>{otp.code}</Text>
+                  <Pressable accessibilityRole="button" onPress={() => copyText(otp.code).then((ok) => notify(t(ok ? 'otp.copied' : 'otp.failed')))}
+                    style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.m, minHeight: 32, borderRadius: radius.full, backgroundColor: hl ? c.track : c.ink, opacity: pressed ? 0.7 : 1 })}>
+                    <Icon name="copy" size={15} color={hl ? c.selInk : c.onInk} />
+                    <Text style={{ ...type.foot, fontWeight: '600', color: hl ? c.selInk : c.onInk }}>{t('otp.copy')}</Text>
+                  </Pressable>
+                </View>
+              ) : null}
+            </View>
+          </Pressable>
+        </SwipeRow>
+      </View>
+    </View>
   );
 }
+const tab = { fontVariant: ['tabular-nums' as const] };
 
 // --- Arama süzgeçleri (API.md §6 v0.6) ---
 const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -544,26 +543,26 @@ function SearchFilters({ q, setQ, ft, setFt, open, setOpen, meta, folders, sort,
   const chip = (key: string, label: string, onPress: () => void, on?: boolean, drop?: boolean) => (
     <Pressable key={key} accessibilityRole="button" accessibilityLabel={drop ? t('sf.remove', { f: label }) : label} accessibilityState={{ selected: !!on, expanded: drop ? undefined : open === key ? true : undefined }}
       onPress={onPress} hitSlop={{ top: 6, bottom: 6 }}
-      style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 32, paddingHorizontal: 12, borderRadius: 99,
-        backgroundColor: on ? c.accentFill : drop ? c.accentSoft : pressed ? c.fill2 : c.surface2 })}>
-      <Text numberOfLines={1} style={{ fontSize: 14, fontWeight: '600', color: on ? c.onAccent : drop ? c.accent : c.text2, maxWidth: 220 }}>{label}</Text>
+      style={({ pressed }) => [on ? { backgroundColor: c.ink } : drop ? { backgroundColor: c.accentSoft } : card(c, radius.full),
+        { flexDirection: 'row', alignItems: 'center', gap: space.xs, minHeight: 36, paddingHorizontal: space.l, borderRadius: radius.full, transform: [{ scale: pressed ? 0.97 : 1 }] }] as never}>
+      <Text numberOfLines={1} style={{ ...type.sub, fontWeight: '600', color: on ? c.onInk : drop ? c.accent : c.text, maxWidth: 220 }}>{label}</Text>
       {drop ? <Icon name="close" size={13} color={c.accent} /> : null}
     </Pressable>
   );
   const input = (ph: string, kb: 'default' | 'numbers-and-punctuation', ok: (v: string) => boolean, tok: (v: string) => string) => (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16 }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.s, marginHorizontal: space.l }}>
       <TextInput value={val} onChangeText={setVal} placeholder={ph} placeholderTextColor={c.text3} accessibilityLabel={ph} autoFocus autoCapitalize="none" autoCorrect={false} keyboardType={kb}
         returnKeyType="done" onSubmitEditing={() => { if (ok(val.trim())) add(tok(val.trim())); }}
-        style={{ flex: 1, minHeight: 36, paddingHorizontal: 10, borderRadius: 10, backgroundColor: c.surface2, color: c.text, fontSize: 15, outlineStyle: 'none' } as never} />
+        style={{ ...card(c, radius.full), ...type.sub, flex: 1, minHeight: 40, paddingHorizontal: space.l, color: c.text, outlineStyle: 'none' } as never} />
       <Pressable accessibilityRole="button" disabled={!ok(val.trim())} onPress={() => add(tok(val.trim()))} hitSlop={8}
-        style={{ minHeight: 36, justifyContent: 'center', paddingHorizontal: 8, opacity: ok(val.trim()) ? 1 : 0.4 }}>
-        <Text style={{ fontSize: 15, fontWeight: '600', color: c.accent }}>{t('sch.add')}</Text>
+        style={{ minHeight: 40, justifyContent: 'center', paddingHorizontal: space.l, borderRadius: radius.full, backgroundColor: c.ink, opacity: ok(val.trim()) ? 1 : 0.4 }}>
+        <Text style={{ ...type.sub, fontWeight: '600', color: c.onInk }}>{t('sch.add')}</Text>
       </Pressable>
     </View>
   );
   return (
-    <View accessibilityLabel={t('sf.title')} style={{ gap: 8, paddingBottom: 10 }}>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 8, paddingHorizontal: 16 }}>
+    <View accessibilityLabel={t('sf.title')} style={{ gap: space.s, paddingBottom: space.m }}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: space.s, paddingHorizontal: space.l, paddingVertical: space.xs }}>
         {chip('from', t('sf.from'), () => { setVal(''); pane('from'); }, open === 'from')}
         {chip('attach', t('sf.attach'), () => toggle(attach, 'has:attachment'), !!attach)}
         {chip('unread', t('sf.unread'), () => toggle(unread, 'is:unread'), !!unread)}
@@ -573,23 +572,18 @@ function SearchFilters({ q, setQ, ft, setFt, open, setOpen, meta, folders, sort,
       {open === 'from' ? input(t('sf.from.ph'), 'default', (v) => !!v, (v) => token('from', v)) : null}
       {open === 'pick' ? input('YYYY-AA-GG', 'numbers-and-punctuation', (v) => /^\d{4}-\d{2}-\d{2}$/.test(v), (v) => `after:${v}`) : null}
       {open === 'folder' || open === 'date' ? (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 8, paddingHorizontal: 16 }}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: space.s, paddingHorizontal: space.l, paddingVertical: space.xs }}>
           {open === 'folder' ? fl.map((f) => chip(f.tok, f.label, () => add(f.tok)))
             : [chip('d-today', t('sf.today'), () => setDate(['after:today'])), chip('d-yday', t('sf.yesterday'), () => setDate(['after:yesterday', 'before:today'])),
               chip('d-week', t('sf.week'), () => setDate(['after:week'])), chip('d-pick', t('sf.pick'), () => { setVal(iso); setOpen('pick'); })]}
         </ScrollView>
       ) : null}
       {shown.length || sort ? (
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, paddingHorizontal: 16 }}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.s, paddingHorizontal: space.l }}>
           {shown.map((f, i) => chip(`f${i}`, filterLabel(f), () => drop(f), false, true))}
           {sort ? (
-            <View accessibilityRole="radiogroup" accessibilityLabel={t('sort.label')} style={{ flexDirection: 'row', marginLeft: 'auto', padding: 2, borderRadius: 99, backgroundColor: c.surface2 }}>
-              {(['date', 'relevance'] as const).map((v) => (
-                <Pressable key={v} accessibilityRole="radio" accessibilityState={{ checked: sort === v }} aria-checked={sort === v} onPress={() => setSort(v)} hitSlop={{ top: 8, bottom: 8 }}
-                  style={{ minHeight: 28, justifyContent: 'center', paddingHorizontal: 10, borderRadius: 99, backgroundColor: sort === v ? c.raised : 'transparent' }}>
-                  <Text style={{ fontSize: phone ? 13 : 12.5, fontWeight: sort === v ? '600' : '400', color: sort === v ? c.text : c.text3 }}>{t(`sort.${v}`)}</Text>
-                </Pressable>
-              ))}
+            <View style={{ marginLeft: 'auto' }}>
+              <Segment small label={t('sort.label')} value={sort} onChange={setSort} options={(['date', 'relevance'] as const).map((v) => ({ key: v, label: t(`sort.${v}`) }))} />
             </View>
           ) : null}
         </View>
@@ -611,12 +605,12 @@ function SyncLine({ accounts, retry }: { accounts: Account[]; retry: () => void 
     text = `${accounts.length > 1 ? `${bad.email}: ` : ''}${t(`acc.st.${st}`)}${why ? `. ${why}` : ''}`;
   } else text = busy ? t('acc.st.syncing') : times.length ? t('sync.line', { when: ago(Math.min(...times)) }) : t('sync.never');
   return (
-    <View accessibilityLiveRegion="polite" style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 28, marginHorizontal: 16, marginBottom: 6 }}>
+    <View accessibilityLiveRegion="polite" style={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 28, marginHorizontal: space.edge, marginBottom: space.s }}>
       {bad ? <Icon name="alert" size={14} color={c.warn} /> : null}
-      <Text numberOfLines={2} style={{ flex: 1, fontSize: 13, color: bad ? c.text2 : c.text3 }}>{text}</Text>
+      <Text numberOfLines={2} style={{ ...type.foot, flex: 1, color: bad ? c.text2 : c.text3 }}>{text}</Text>
       {bad ? (
         <Pressable accessibilityRole="button" onPress={retry} hitSlop={10} style={{ minHeight: 28, justifyContent: 'center' }}>
-          <Text style={{ fontSize: 13, fontWeight: '600', color: c.accent }}>{t('retry')}</Text>
+          <Text style={{ ...type.foot, fontWeight: '600', color: c.accent }}>{t('retry')}</Text>
         </Pressable>
       ) : null}
     </View>

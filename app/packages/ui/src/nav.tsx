@@ -3,7 +3,7 @@
 // İki sürümün dışa aktarımları aynı olmalı (nav.ios.tsx sonunda tür denetimi var).
 import React from 'react';
 import { Pressable, View, type ColorValue } from 'react-native';
-import { useTheme } from './theme';
+import { radius, screenBg, space, useTheme } from './theme';
 
 /** true ise başlık, geri düğmesi, arama ve sekme çubuğu sistemin; ekranlar kendi üst çubuğunu çizmez. */
 export const nativeChrome: boolean = false;
@@ -47,11 +47,11 @@ export function NavStack({ screens, onPop }: { screens: NavScreen[]; onPop: (id:
           return (
             <View key={s.id} style={[FILL, { zIndex: 70, justifyContent: 'flex-end' }]}>
               <Pressable accessibilityRole="button" onPress={() => onPop(s.id)} style={[FILL, { backgroundColor: c.scrim }]} />
-              <View style={{ backgroundColor: c.raised, borderTopLeftRadius: 16, borderTopRightRadius: 16, maxHeight: '80%', paddingBottom: 24 }}>{s.node}</View>
+              <View style={{ backgroundColor: c.raised, borderTopLeftRadius: radius.block, borderTopRightRadius: radius.block, borderCurve: 'continuous', maxHeight: '80%', paddingBottom: space.xl }}>{s.node}</View>
             </View>
           );
         }
-        return <View key={s.id} style={[FILL, { zIndex: s.present === 'modal' ? 50 : 10, backgroundColor: s.present === 'modal' ? c.raised : c.bg }]}>{s.node}</View>;
+        return <View key={s.id} style={[FILL, { zIndex: s.present === 'modal' ? 50 : 10 }, s.present === 'modal' ? { backgroundColor: c.raised } : screenBg(c)]}>{s.node}</View>;
       })}
     </View>
   );

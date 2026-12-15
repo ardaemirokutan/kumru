@@ -2,10 +2,11 @@
 // sunucunun yeniden yazdığı belge kendi CSP'sini taşır, uzak görseller varsayılan kapalıdır (images=1 ile vekilden gelir).
 // Bağlantılar WebView içinde açılmaz, sistem tarayıcısına gider. Koyu temada da açık "kâğıt" üstünde gösterilir.
 import React, { useRef, useState } from 'react';
-import { Linking, Pressable, Text, View } from 'react-native';
+import { Linking, Pressable, View } from 'react-native';
+import { Text } from '../text';
 import { WebView } from 'react-native-webview';
 import { t } from '../i18n';
-import { useTheme } from '../theme';
+import { radius, space, type, useTheme } from '../theme';
 
 const SHORT = 420, TALL = 1400;   // içerik yüksekliği ölçülemez (JS kapalı): sabit yükseklik + büyüt düğmesi, web ile aynı yaklaşım
 
@@ -31,10 +32,10 @@ export function MailBody({ html, text }: { html: string | null; text: string }) 
   const shown = useRef(html);
   if (shown.current !== html) { shown.current = html; nav.current.loaded = false; }
   const touch = () => { nav.current.touchAt = Date.now(); };
-  if (!html) return <Text selectable style={{ fontSize: 15.5, lineHeight: 24, color: c.text }}>{text}</Text>;
+  if (!html) return <Text selectable style={{ ...type.read, color: c.text }}>{text}</Text>;
   return (
     <View>
-      <View onTouchStart={touch} onTouchEnd={touch} style={{ height: tall ? TALL : SHORT, backgroundColor: c.paper, borderRadius: 8, overflow: 'hidden' }}>
+      <View onTouchStart={touch} onTouchEnd={touch} style={{ height: tall ? TALL : SHORT, backgroundColor: c.paper, borderRadius: radius.chip, overflow: 'hidden' }}>
         <WebView
           source={{ html, baseUrl: 'about:blank' }}
           // '*': kütüphane listeye uymayan URL'yi bize sormadan Linking ile açar; her karar allowLoad'da verilsin.
@@ -50,8 +51,8 @@ export function MailBody({ html, text }: { html: string | null; text: string }) 
           style={{ backgroundColor: c.paper }}
         />
       </View>
-      <Pressable accessibilityRole="button" onPress={() => setTall(!tall)} hitSlop={8} style={{ alignSelf: 'flex-start', paddingVertical: 8 }}>
-        <Text style={{ color: c.accent, fontSize: 14.5 }}>{t(tall ? 'thread.shrink' : 'thread.grow')}</Text>
+      <Pressable accessibilityRole="button" onPress={() => setTall(!tall)} hitSlop={space.s} style={{ alignSelf: 'flex-start', paddingVertical: space.s }}>
+        <Text style={{ ...type.sub, fontWeight: '600', color: c.accent }}>{t(tall ? 'thread.shrink' : 'thread.grow')}</Text>
       </Pressable>
     </View>
   );

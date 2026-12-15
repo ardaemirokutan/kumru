@@ -1,6 +1,8 @@
 // Hesap ekleme sihirbazı: sağlayıcı seç -> uygulama şifresi / OAuth / elle IMAP+SMTP -> bitti.
 import React, { useEffect, useState } from 'react';
-import { Text, View } from 'react-native';
+import { View } from 'react-native';
+import { Text } from '@kumru/ui/src/text';
+import { type } from '@kumru/ui/src/theme';
 import { SchoolSuggest } from './SchoolPane';
 import { Appear } from '@kumru/ui/src/motion';
 import { OAuthFlow, tOr } from './OAuthFlow';
@@ -18,7 +20,7 @@ export function WizardScreen(props: ScreenProps & { first?: boolean; onAdded?: (
 
 function Avatar({ p }: { p: Prov }) {
   const { theme: th } = useK();
-  return <View accessibilityElementsHidden style={{ width: 36, height: 36, borderRadius: th.style === 'sade' ? 18 : th.style === 'canli' ? 13 : 6, backgroundColor: AV[p.id] || '#5b5b63', alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#fff', fontWeight: '700', fontSize: 16 }}>{p.id === 'other' ? '@' : p.name[0]}</Text></View>;
+  return <View accessibilityElementsHidden style={{ width: 36, height: 36, borderRadius: th.style === 'sade' ? 18 : th.style === 'canli' ? 13 : 6, backgroundColor: AV[p.id] || '#5b5b63', alignItems: 'center', justifyContent: 'center' }}><Text style={{ ...type.body, color: '#fff', fontWeight: '700',  }}>{p.id === 'other' ? '@' : p.name[0]}</Text></View>;
 }
 
 function Wizard({ first, onClose, onAdded, phone }: { first?: boolean; onClose?: () => void; onAdded?: () => void; phone?: PhoneKit }) {
@@ -96,12 +98,12 @@ function MsEmail({ p, oa, help, back, go }: { p: Prov; oa: any; help: string[]; 
     <Screen title={p.name} onBack={back} backLabel={t('back')}>
       {!st?.available ? <Unavailable kind="microsoft" st={st} /> : (
         <>
-          <Text style={{ color: th.colors.text, fontSize: 16 }}>{t('oauth.ms.lead')}</Text>
+          <Text style={{ ...type.body, color: th.colors.text,  }}>{t('oauth.ms.lead')}</Text>
           <Field label={t('wiz.email')} value={email} onChange={setEmail} keyboard="email-address" placeholder="ad@outlook.com" autoFocus />
           <Field label={t('wiz.name')} hint={t('wiz.name.h')} value={name} onChange={setName} />
           <Btn kind="primary" label={t('oauth.ms.go')} disabled={!/.+@.+/.test(email.trim())} onPress={() => go({ provider: p.id, email: email.trim(), name: name.trim() || undefined })} />
           <Section title={t('oauth.ms.help')}><View style={{ padding: 16, gap: 8 }}><Steps items={help} />{p.help_url ? <Btn small label={t('wiz.help.link')} onPress={() => openUrl(p.help_url)} /> : null}</View></Section>
-          <Text style={{ color: th.colors.text3, fontSize: 13 }}>{t('oauth.safe')}</Text>
+          <Text style={{ ...type.foot, color: th.colors.text3,  }}>{t('oauth.safe')}</Text>
         </>
       )}
     </Screen>
@@ -115,9 +117,9 @@ export function Unavailable({ kind, st }: { kind: 'microsoft' | 'google'; st: an
   if (reason !== 'no_client_id') return <Note kind="warn">{tOr(t, `oauth.why.${reason}`, st?.message || t('oauth.why.unknown'))}</Note>;
   return (
     <View style={{ gap: 10 }}>
-      <Text style={{ color: th.colors.text, fontSize: 20, fontWeight: '700' }}>{t('oauth.need.t')}</Text>
-      <Text style={{ color: th.colors.text, fontSize: 16 }}>{t('oauth.need.d', { name: kind === 'microsoft' ? 'Microsoft' : 'Google' })}</Text>
-      <Text style={{ color: th.colors.text3, fontSize: 14 }}>{t(`oauth.need.${kind}`)}</Text>
+      <Text style={{ ...type.title2, color: th.colors.text, fontWeight: '700' }}>{t('oauth.need.t')}</Text>
+      <Text style={{ ...type.body, color: th.colors.text,  }}>{t('oauth.need.d', { name: kind === 'microsoft' ? 'Microsoft' : 'Google' })}</Text>
+      <Text style={{ ...type.sub, color: th.colors.text3,  }}>{t(`oauth.need.${kind}`)}</Text>
       {steps.length ? <Steps items={steps} /> : null}
       {/^https:\/\//.test(st?.setup?.url || '') ? <Btn small label={t('oauth.need.doc')} onPress={() => openUrl(st.setup.url)} /> : null}
     </View>
@@ -148,8 +150,8 @@ function Creds({ p, help, oa, demo, back, onAdded, startGoogle, phone }: { p: Pr
   const problem = (label: string, r: any) => (r && !r.ok ? (
     <Note key={label} kind="bad" title={`${label}: ${tOr(t, `conn.${r.code}`, r.message || '')}`}>
       <View style={{ gap: 4 }}>
-        {tOr(t, `conn.${r.code}.fix`, '') ? <Text style={{ color: th.colors.text, fontSize: 15 }}>{tOr(t, `conn.${r.code}.fix`, '')}</Text> : null}
-        {r.detail ? <Text selectable style={{ color: th.colors.text3, fontSize: 13 }}>{t('wiz.detail')}: {r.detail}</Text> : null}
+        {tOr(t, `conn.${r.code}.fix`, '') ? <Text style={{ ...type.body, color: th.colors.text,  }}>{tOr(t, `conn.${r.code}.fix`, '')}</Text> : null}
+        {r.detail ? <Text selectable style={{ ...type.foot, color: th.colors.text3,  }}>{t('wiz.detail')}: {r.detail}</Text> : null}
       </View>
     </Note>) : null);
   const valid = /.+@.+/.test(f.email.trim()) && !!f.password && (!other || (imap.host.trim() && smtp.host.trim() && Number(imap.port) > 0 && Number(smtp.port) > 0));
@@ -165,14 +167,14 @@ function Creds({ p, help, oa, demo, back, onAdded, startGoogle, phone }: { p: Pr
     <Screen title={other ? t('wiz.other') : p.name} onBack={back} backLabel={t('back')}>
       {gmail && phone?.googleSignIn && !demo ? <GooglePhone signIn={phone.googleSignIn} onDone={onAdded} /> : null}
       <Section>
-        <Row label={t(other ? 'wiz.help.other' : 'wiz.help', { name: p.name })} onPress={() => setShowHelp((v) => !v)} right={<Text style={{ color: th.colors.accent, fontSize: 18 }}>{showHelp ? '▴' : '▾'}</Text>} />
+        <Row label={t(other ? 'wiz.help.other' : 'wiz.help', { name: p.name })} onPress={() => setShowHelp((v) => !v)} right={<Text style={{ ...type.title3, color: th.colors.accent,  }}>{showHelp ? '▴' : '▾'}</Text>} />
         {showHelp ? <View style={{ padding: 16, gap: 10 }}>
           {gmail ? <Note kind="warn">{t('wiz.gmail.2fa')}</Note> : null}
           <Steps items={help} />
           {gmail ? <Btn small label={t('wiz.gmail.open')} onPress={() => openUrl('https://myaccount.google.com/apppasswords')} /> : null}
-          {gmail ? <Text style={{ color: th.colors.text3, fontSize: 13 }}>{t('wiz.gmail.tip')}</Text> : null}
+          {gmail ? <Text style={{ ...type.foot, color: th.colors.text3,  }}>{t('wiz.gmail.tip')}</Text> : null}
           {p.help_url ? <Btn small label={t('wiz.help.link')} onPress={() => openUrl(p.help_url)} /> : null}
-          <Text style={{ color: th.colors.text3, fontSize: 13 }}>{t('wiz.help.safe')}</Text>
+          <Text style={{ ...type.foot, color: th.colors.text3,  }}>{t('wiz.help.safe')}</Text>
         </View> : null}
       </Section>
       <Field label={t('wiz.email')} value={f.email} onChange={set('email')} keyboard="email-address" placeholder="ad@example.com" />
@@ -184,8 +186,8 @@ function Creds({ p, help, oa, demo, back, onAdded, startGoogle, phone }: { p: Pr
       <Btn kind="primary" label={busy ? t('wiz.connecting') : t('wiz.connect')} busy={busy} disabled={!valid} onPress={submit} />
       {/* Google ile giriş ikincil seçenek: yalnız kullanılabilirken görünür; değilse nedeni kısaca yazılır. */}
       {p.oauth === 'google' && !phone?.googleSignIn && g && g.reason !== 'demo' ? (g.available
-        ? <View style={{ gap: 8 }}><Text style={{ color: th.colors.text3, fontSize: 14 }}>{t('oauth.g.or')}</Text><Btn label={t('oauth.g.go')} disabled={!/.+@.+/.test(f.email.trim())} onPress={() => startGoogle({ email: f.email.trim(), name: f.name.trim() || undefined })} /></View>
-        : <Text style={{ color: th.colors.text3, fontSize: 13 }}>{t('oauth.g.off')} {tOr(t, `oauth.why.${['no_client_id', 'not_loopback'].includes(g.reason) ? g.reason : 'unknown'}`, '')}</Text>) : null}
+        ? <View style={{ gap: 8 }}><Text style={{ ...type.sub, color: th.colors.text3,  }}>{t('oauth.g.or')}</Text><Btn label={t('oauth.g.go')} disabled={!/.+@.+/.test(f.email.trim())} onPress={() => startGoogle({ email: f.email.trim(), name: f.name.trim() || undefined })} /></View>
+        : <Text style={{ ...type.foot, color: th.colors.text3,  }}>{t('oauth.g.off')} {tOr(t, `oauth.why.${['no_client_id', 'not_loopback'].includes(g.reason) ? g.reason : 'unknown'}`, '')}</Text>) : null}
     </Screen>
   );
 }
@@ -210,7 +212,7 @@ export function GooglePhone({ signIn, onDone, accountId }: { signIn: NonNullable
   return (
     <View style={{ gap: 8 }}>
       <Btn kind="primary" label={busy ? t('wiz.connecting') : t('oauth.g.go')} busy={busy} onPress={go} />
-      {accountId ? null : <Text style={{ color: th.colors.text3, fontSize: 14 }}>{t('oauth.g.phone.or')}</Text>}
+      {accountId ? null : <Text style={{ ...type.sub, color: th.colors.text3,  }}>{t('oauth.g.phone.or')}</Text>}
       {err ? <Note kind="bad">{err}</Note> : null}
     </View>
   );

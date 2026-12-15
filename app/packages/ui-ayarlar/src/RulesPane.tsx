@@ -1,6 +1,8 @@
 // Kurallar: liste, aç/kapat, düz dille (AI) ya da elle yeni kural, önizleme + onay. Kural metinleri düz metin basılır.
 import React, { useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, View } from 'react-native';
+import { Text } from '@kumru/ui/src/text';
+import { type } from '@kumru/ui/src/theme';
 import { Btn, Field, Loading, Note, P, Row, Screen, Section, Toggle, errText, useConfirm, useK, useLoad } from './kit';
 
 const CATS = ['important', 'other', 'newsletter', 'notification', 'invoice'];
@@ -120,9 +122,9 @@ function Editor({ rule, aiRules, back, saved }: { rule: any | null; aiRules: boo
         {err ? <Note kind="bad">{err.code ? errText(t, err) : err.message}</Note> : null}
         {prev ? (
           <View style={{ backgroundColor: th.colors.surface, borderRadius: th.radius.row, padding: 14, gap: 6 }} accessibilityLiveRegion="polite">
-            <Text style={{ color: th.colors.text, fontWeight: '700', fontSize: 16 }}>{ruleText(t, prev.rule)}</Text>
+            <Text style={{ ...type.body, color: th.colors.text, fontWeight: '700',  }}>{ruleText(t, prev.rule)}</Text>
             <P size={15}>{t('rule.affects', { n: prev.count })}</P>
-            {prev.samples.slice(0, 5).map((s, i) => <Text key={i} numberOfLines={1} style={{ color: th.colors.text2, fontSize: 14 }}>{s.from?.name || s.from?.email} · {s.subject}</Text>)}
+            {prev.samples.slice(0, 5).map((s, i) => <Text key={i} numberOfLines={1} style={{ ...type.sub, color: th.colors.text2,  }}>{s.from?.name || s.from?.email} · {s.subject}</Text>)}
             <P dim size={13}>{t(prev.rule.actions && Object.keys(prev.rule.actions).length ? 'rule.note.act' : 'rule.note')}</P>
           </View>) : null}
         {!rule ? <Toggle label={t('rule.existing')} value={existing} onChange={setExisting} /> : null}

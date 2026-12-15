@@ -1,7 +1,9 @@
 // AI ayarları: hazır sağlayıcılar (OpenRouter ile bağlan / anahtar yapıştır), model listesi (alt sayfa), aylık bütçe,
 // bağlantı sına, özellik anahtarları. Anahtar yalnız yazılır, geri okunmaz.
 import React, { useMemo, useRef, useState } from 'react';
-import { ScrollView, Text, TextInput, View } from 'react-native';
+import { ScrollView, View } from 'react-native';
+import { Text, TextInput } from '@kumru/ui/src/text';
+import { type } from '@kumru/ui/src/theme';
 import { Sheet, type PushHandle } from '@kumru/ui/src/motion';
 import { Btn, Field, Note, P, Row, Screen, Section, Toggle, errText, useK, useLoad } from './kit';
 import type { PhoneKit } from './phone';
@@ -79,7 +81,7 @@ export function AiPane({ back, settings, save, phone }: { back: () => void; sett
         {pre === 'openrouter' && phone?.openRouterSignIn ? (
           <View style={{ gap: 6 }}>
             <Btn kind="primary" label={t('ai.or.connect')} busy={busy === 'or'} onPress={connectOr} />
-            <Text style={{ color: th.colors.text3, fontSize: 13 }}>{t('ai.or.h')}</Text>
+            <Text style={{ ...type.foot, color: th.colors.text3,  }}>{t('ai.or.h')}</Text>
           </View>) : null}
         {pre === 'custom' || pre === 'ollama' ? <Field label={t('ai.base')} value={base} onChange={setBase} keyboard="url" placeholder={pre === 'ollama' ? 'http://127.0.0.1:11434' : 'https://sunucu.example.com/v1'} /> : null}
         {needKey ? <Field label={pre === 'openrouter' && phone?.openRouterSignIn ? t('ai.key.or') : t('ai.key')} hint={t('ai.key.h')} value={key} onChange={setKey} secure placeholder={s.ai_has_key && savedHere ? t('ai.key.saved') : ''} /> : null}
@@ -89,7 +91,7 @@ export function AiPane({ back, settings, save, phone }: { back: () => void; sett
           </Section>) : null}
         <Btn label={t('ai.test')} onPress={test} />
         <Btn kind="primary" label={t('save')} onPress={doSave} busy={busy === 'save'} />
-        {res ? <Text accessibilityLiveRegion="polite" style={{ color: res.ok ? th.colors.ok : th.colors.danger, fontSize: 15 }}>{res.text}</Text> : null}
+        {res ? <Text accessibilityLiveRegion="polite" style={{ ...type.body, color: res.ok ? th.colors.ok : th.colors.danger,  }}>{res.text}</Text> : null}
         {budget.data && cfg ? <Budget b={budget.data} /> : null}
         {cfg ? (
           <>
@@ -115,7 +117,7 @@ function Budget({ b }: { b: { limit_usd: number; spent_usd: number; estimated?: 
   return (
     <Section title={t('ai.budget')} hint={t(b.exceeded ? 'ai.budget.over' : 'ai.budget.h')}>
       <View style={{ padding: 14, gap: 8 }} accessibilityLabel={t('ai.budget.a', { spent: usd(b.spent_usd), limit: usd(b.limit_usd) })}>
-        <Text style={{ color: th.colors.text, fontSize: 17 }}>{usd(b.spent_usd)} / {usd(b.limit_usd)}{b.estimated ? ` (${t('ai.budget.est')})` : ''}</Text>
+        <Text style={{ ...type.body, color: th.colors.text,  }}>{usd(b.spent_usd)} / {usd(b.limit_usd)}{b.estimated ? ` (${t('ai.budget.est')})` : ''}</Text>
         <View style={{ height: 6, borderRadius: 3, backgroundColor: th.colors.fill2, overflow: 'hidden' }}>
           <View style={{ width: `${r * 100}%`, height: 6, backgroundColor: b.exceeded ? th.colors.danger : r > 0.8 ? th.colors.warn : th.colors.okFill }} />
         </View>
@@ -148,10 +150,10 @@ function ModelSheet({ preset, current, onPick, onClose }: { preset: Preset; curr
   return (
     <Sheet ref={ref} onClosed={onClose} scrim={th.colors.scrim} style={{ backgroundColor: th.colors.raised, borderTopLeftRadius: th.radius.sheet, borderTopRightRadius: th.radius.sheet, maxHeight: '85%', paddingBottom: 28 }}>
       <View style={{ alignItems: 'center', paddingVertical: 8 }}><View style={{ width: 36, height: 5, borderRadius: 3, backgroundColor: th.colors.line }} /></View>
-      <Text accessibilityRole="header" style={{ fontSize: 17, fontWeight: '600', color: th.colors.text, textAlign: 'center', paddingBottom: 8 }}>{t('ai.model.pick')}</Text>
+      <Text accessibilityRole="header" style={{ ...type.body, fontWeight: '600', color: th.colors.text, textAlign: 'center', paddingBottom: 8 }}>{t('ai.model.pick')}</Text>
       <View style={{ paddingHorizontal: 16, paddingBottom: 8 }}>
         <TextInput accessibilityLabel={t('ai.model.search')} placeholder={t('ai.model.search')} placeholderTextColor={th.colors.text3} value={q} onChangeText={setQ} autoCapitalize="none" autoCorrect={false}
-          style={{ minHeight: 40, backgroundColor: th.colors.surface2, color: th.colors.text, borderRadius: th.radius.field, paddingHorizontal: 12, fontSize: 16 }} />
+          style={{ ...type.body, minHeight: 40, backgroundColor: th.colors.surface2, color: th.colors.text, borderRadius: th.radius.field, paddingHorizontal: 12,  }} />
       </View>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 16, gap: 12 }}>
         {list.error ? <Note kind="warn">{errText(t, list.error)}</Note> : !list.data ? <P dim>{t('loading')}</P> : null}

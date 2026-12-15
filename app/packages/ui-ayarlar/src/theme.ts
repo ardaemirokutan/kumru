@@ -25,7 +25,8 @@ const keskin: Record<Mode, Partial<Colors>> = {
     text: '#eef1f6', text2: '#c0c7d4', text3: '#949cac', accent: '#9eb1ff', accentFill: '#9eb1ff', accentSoft: 'rgba(158,177,255,0.16)', onAccent: '#0b1026' },
 };
 const SHAPE: Record<StyleName, Pick<Theme, 'radius' | 'title'>> = {
-  sade: { radius: { btn: 99, field: 11, row: 12, sheet: 22, chip: 99 }, title: { size: 34, weight: '700' } },
+  // Sade = Iconly (ui theme.ts radius): şerit grubu 18 (karo), alan 18, sayfa 36 (blok).
+  sade: { radius: { btn: 999, field: 18, row: 18, sheet: 36, chip: 999 }, title: { size: 34, weight: '800' } },
   canli: { radius: { btn: 99, field: 14, row: 18, sheet: 22, chip: 99 }, title: { size: 32, weight: '800' } },
   keskin: { radius: { btn: 6, field: 6, row: 6, sheet: 10, chip: 4 }, title: { size: 30, weight: '650' } },
 };

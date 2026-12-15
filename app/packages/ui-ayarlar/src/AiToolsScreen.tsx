@@ -1,11 +1,12 @@
 // AI araçları: "Bugün" özeti ve "Gelen kutusuna sor". Model çıktısı yalnız düz metin basılır; hiçbir şey kendiliğinden uygulanmaz.
 // Bugün (Arda, 2026-12-09 "A-B karma"): AI özeti + iş sayacı, gruplar; satırda yapıldı işareti, avatar, öz, saat, eylem çipi.
 import React, { useEffect, useState } from 'react';
-import { Platform, Pressable, Text, View } from 'react-native';
-import { Avatar, Icon, IconButton } from '@kumru/ui/src/ui';
+import { Platform, Pressable, View } from 'react-native';
+import { Text } from '@kumru/ui/src/text';
+import { Avatar, Icon, IconButton, Stat } from '@kumru/ui/src/ui';
 import { SwipeRow, haptic } from '@kumru/ui/src/motion';
 import { fmtShort, nameOf } from '@kumru/ui/src/format';
-import { card, hair } from '@kumru/ui/src/theme';
+import { card, radius, size, space, type } from '@kumru/ui/src/theme';
 import type { Addr } from '@kumru/ui/src/api';
 import { Btn, Field, Loading, Note, P, Provider, Row, Screen, Section, errText, useK, useLoad, type ScreenProps } from './kit';
 
@@ -66,9 +67,9 @@ function AskEntry({ onPress }: { onPress: () => void }) {
   const { theme: th, t } = useK();
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={t('ask.title')} onPress={onPress}
-      style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingHorizontal: 12, marginTop: -8, borderRadius: th.radius.field, backgroundColor: th.colors.surface2, opacity: pressed ? 0.7 : 1 })}>
+      style={({ pressed }) => ({ ...card(th.colors, radius.full), flexDirection: 'row', alignItems: 'center', gap: space.s, minHeight: size.hit + 4, paddingHorizontal: space.l, marginTop: -space.s, transform: [{ scale: pressed ? 0.98 : 1 }] })}>
       <Icon name="sparkles" size={17} color={th.colors.accent} />
-      <Text numberOfLines={1} style={{ flex: 1, fontSize: 17, color: th.colors.text3 }}>{t('ask.title')}</Text>
+      <Text numberOfLines={1} style={{ ...type.body, flex: 1, color: th.colors.text3 }}>{t('ask.title')}</Text>
     </Pressable>
   );
 }
@@ -78,32 +79,42 @@ function Today({ r, busy, retry, onOpenThread }: { r: any; busy: boolean; retry:
   const [hidden, setHidden] = useState<number[]>([]);   // sola kaydırıp gizlenenler (yalnız bu ekranda; postaya dokunulmaz)
   const [done, setDone] = useState<number[]>([]);       // "yapıldı" işaretleri (yalnız bu ekranda)
   if (!r) return <Loading />;
-  if (r.error) return <View style={{ gap: 12 }}><Note kind="bad" title={t('today.error')}>{errText(t, r.error)}</Note><Btn small label={t('retry')} onPress={retry} busy={busy} /></View>;
+  if (r.error) return <View style={{ gap: space.m }}><Note kind="bad" title={t('today.error')}>{errText(t, r.error)}</Note><Btn small label={t('retry')} onPress={retry} busy={busy} /></View>;
   if (r.empty || !r.items?.length) return <Note title={t('today.empty.t')}>{t('today.empty.d')}</Note>;
   const items: Item[] = r.items.map(norm);
   const open = (it: Item) => onOpenThread?.(it.thread_id);
   const note = (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-      <Text style={{ flex: 1, color: th.colors.text3, fontSize: 13 }}>{t('ai.note')}</Text>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.s }}>
+      <Text style={{ ...type.foot, flex: 1, color: th.colors.text3 }}>{t('ai.note')}</Text>
       {desk ? <IconButton name="undo" label={t('today.refresh')} onPress={retry} color={th.colors.text3} size={18} /> : null}
     </View>
   );
   // Yapıldı işareti bir seçim değişimi: hafif tık (İzRota Chip selectionTick).
   const toggle = (id: number) => { haptic.tick(); setDone((d) => (d.includes(id) ? d.filter((x) => x !== id) : [...d, id])); };
   const body = <Brief summary={r.summary} items={items.filter((x) => !hidden.includes(x.thread_id))} done={done} toggle={toggle} hide={(id) => setHidden((h) => [...h, id])} open={open} />;
-  return <View style={{ gap: 24 }}>{body}{note}</View>;
+  return <View style={{ gap: space.xl }}>{body}{note}</View>;
 }
 
-/** AI özeti paragrafı: tek AI işareti (sparkles) + düz metin; altında küçük iş sayacı. */
-function Summary({ text, left }: { text?: string; left: number }) {
-  const { t, theme: th } = useK();
+/** Iconly "Today's tasks": büyük kalın sayı + soluk birim, kalın ilerleme çubuğu (yapılan / toplam), altında AI özeti düz metin. */
+function Summary({ text, left, total }: { text?: string; left: number; total: number }) {
+  const { t, theme: th, lang } = useK();
+  const c = th.colors, p = total ? (total - left) / total : 1;
+  const date = new Date().toLocaleDateString(lang, { weekday: 'long', day: 'numeric', month: 'long' });
   return (
-    <View style={{ flexDirection: 'row', gap: 8 }}>
-      <View style={{ paddingTop: 4 }}><Icon name="sparkles" size={15} color={th.colors.accent} /></View>
-      <View style={{ flex: 1, gap: 4 }}>
-        {text ? <Text selectable style={{ color: th.colors.text, fontSize: 17, lineHeight: 24 }}>{text}</Text> : null}
-        <Text accessibilityLiveRegion="polite" style={{ color: th.colors.text3, fontSize: 13 }}>{left ? t('today.todo.n', { n: left }) : t('today.todo.all')}</Text>
+    <View style={{ ...card(c, radius.card), padding: space.edge, gap: space.m }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.s }}>
+        <Text style={{ ...type.sub, flex: 1, color: c.text3, textTransform: 'capitalize' }}>{date}</Text>
+        <Icon name="sparkles" size={18} color={c.accent} />
       </View>
+      {/* Büyük sayı: kalan iş, soluk birim: toplam; altında tek cümle (sayaç metni). */}
+      <View accessibilityLiveRegion="polite" style={{ gap: space.xs }}>
+        <Stat big n={left} unit={`/ ${total}`} label={left ? t('today.todo.n', { n: left }) : t('today.todo.all')} />
+        <Text style={{ ...type.headline, color: c.text }}>{left ? t('today.todo.n', { n: left }) : t('today.todo.all')}</Text>
+      </View>
+      <View accessibilityElementsHidden style={{ height: 10, borderRadius: 5, backgroundColor: c.track, overflow: 'hidden' }}>
+        <View style={{ width: `${Math.round(p * 100)}%`, height: '100%', borderRadius: 5, backgroundColor: c.ink }} />
+      </View>
+      {text ? <Text selectable style={{ ...type.body, color: c.text2 }}>{text}</Text> : null}
     </View>
   );
 }
@@ -115,47 +126,52 @@ const time = (it: Item) => (it.date ? fmtShort(it.date) : '');
  *  Sola kaydırınca gizle. Yapıldı ve gizle yalnız bu ekranda tutulur; çip ve satır yalnız konuşmayı açar. */
 function Brief({ summary, items, done, toggle, hide, open }: { summary?: string; items: Item[]; done: number[]; toggle: (id: number) => void; hide: (id: number) => void; open: (it: Item) => void }) {
   const { t, theme: th } = useK();
-  const left = items.filter((x) => x.group !== 'info' && !done.includes(x.thread_id)).length;
+  const todo = items.filter((x) => x.group !== 'info'), left = todo.filter((x) => !done.includes(x.thread_id)).length;
   return (
     <>
-      <Summary text={summary} left={left} />
+      <Summary text={summary} left={left} total={todo.length} />
       {GROUPS.map((g) => {
         const list = items.filter((x) => x.group === g);
         if (!list.length) return null;
         const act = g === 'info' ? null : t(g === 'reply' ? 'today.act.reply' : 'today.act.read');
         return (
-          <View key={g} style={{ gap: 8 }}>
-            <Text accessibilityRole="header" style={{ color: th.colors.text2, fontSize: 15, fontWeight: '600', paddingHorizontal: 16 }}>{t(`today.g.${g}`)}</Text>
-            <View style={{ ...card(th.colors, th.radius.row), overflow: 'hidden' }}>
-              {list.map((it, i) => {
+          <View key={g} style={{ gap: space.s }}>
+            {/* Bölüm: kalın başlık + soluk sayı rozeti (Pano Bolum); her iş kendi kartında. */}
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.s, paddingHorizontal: space.xs }}>
+              <Text accessibilityRole="header" style={{ ...type.title3, color: th.colors.text }}>{t(`today.g.${g}`)}</Text>
+              <View style={{ minWidth: 26, height: 24, paddingHorizontal: space.s, borderRadius: radius.chip, ...card(th.colors, radius.chip), boxShadow: 'none', alignItems: 'center', justifyContent: 'center' }}>
+                <Text style={{ ...type.label, color: th.colors.text3, fontVariant: ['tabular-nums'] }}>{list.length}</Text>
+              </View>
+            </View>
+            <View style={{ gap: space.s }}>
+              {list.map((it) => {
                 const ok = done.includes(it.thread_id);
                 return (
-                  <View key={it.thread_id}>
-                    {i ? <View style={{ height: hair, marginLeft: act ? 92 : 68, backgroundColor: th.colors.line }} /> : null}
+                  <View key={it.thread_id} style={{ ...card(th.colors, radius.card), overflow: 'hidden' }}>
                     <SwipeRow enabled={touch} left={[{ color: th.colors.text3, label: t('today.hide'), remove: true, run: () => hide(it.thread_id), icon: <Icon name="eyeOff" size={22} color={th.colors.onAccent} /> }]}>
                       <Pressable accessibilityRole="button" accessibilityLabel={`${nameOf(it.from)}, ${it.text}, ${time(it)}`}
                         accessibilityActions={[{ name: 'hide', label: t('today.hide') }]} onAccessibilityAction={(e) => e.nativeEvent.actionName === 'hide' && hide(it.thread_id)}
-                        onPress={() => open(it)} style={({ pressed }) => ({ flexDirection: 'row', gap: 12, paddingLeft: act ? 4 : 16, paddingRight: 16, paddingVertical: 12, backgroundColor: pressed ? th.colors.fill2 : th.colors.surface })}>
+                        onPress={() => open(it)} style={({ pressed }) => ({ flexDirection: 'row', gap: space.m, paddingLeft: act ? space.xs : space.l, paddingRight: space.l, paddingVertical: space.m, backgroundColor: pressed ? th.colors.surface2 : 'transparent' })}>
                         {act ? (
                           <Pressable accessibilityRole="checkbox" accessibilityLabel={t('today.done')} accessibilityState={{ checked: ok }} onPress={() => toggle(it.thread_id)} hitSlop={8}
-                            style={{ width: 32, height: 40, alignItems: 'center', justifyContent: 'center', marginRight: -4 }}>
-                            <View style={{ width: 20, height: 20, borderRadius: 10, borderWidth: ok ? 0 : 1.5, borderColor: th.colors.text3, backgroundColor: ok ? th.colors.accentFill : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
-                              {ok ? <Icon name="check" size={13} color={th.colors.onAccent} /> : null}
+                            style={{ width: 36, height: size.avatar, alignItems: 'center', justifyContent: 'center', marginRight: -space.xs }}>
+                            <View style={{ width: 24, height: 24, borderRadius: 12, borderWidth: ok ? 0 : 1.5, borderColor: th.colors.lineStrong, backgroundColor: ok ? th.colors.ink : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
+                              {ok ? <Icon name="check" size={14} color={th.colors.onInk} /> : null}
                             </View>
                           </Pressable>
                         ) : null}
-                        <View style={{ flexDirection: 'row', gap: 12, flex: 1, minWidth: 0, opacity: ok ? 0.45 : 1 }}>
-                          <Avatar who={it.from} size={40} />
+                        <View style={{ flexDirection: 'row', gap: space.m, flex: 1, minWidth: 0, opacity: ok ? 0.45 : 1 }}>
+                          <Avatar who={it.from} size={size.avatar} />
                           <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                             <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
-                              <Text numberOfLines={1} style={{ flex: 1, color: th.colors.text, fontSize: 16, fontWeight: '600' }}>{nameOf(it.from)}</Text>
-                              <Text style={{ color: th.colors.text3, fontSize: 14, fontVariant: ['tabular-nums'] }}>{time(it)}</Text>
+                              <Text numberOfLines={1} style={{ ...type.headline, flex: 1, color: th.colors.text }}>{nameOf(it.from)}</Text>
+                              <Text style={{ ...type.foot, color: th.colors.text3, fontVariant: ['tabular-nums'] }}>{time(it)}</Text>
                             </View>
-                            <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8 }}>
-                              <Text numberOfLines={2} style={{ flex: 1, color: th.colors.text2, fontSize: 15, lineHeight: 20 }}>{it.text}</Text>
+                            <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: space.s }}>
+                              <Text numberOfLines={2} style={{ ...type.sub, flex: 1, color: th.colors.text2 }}>{it.text}</Text>
                               {act && !ok ? (
-                                <View style={{ paddingHorizontal: 8, minHeight: 20, justifyContent: 'center', borderRadius: th.radius.chip, backgroundColor: th.colors.surface2 }}>
-                                  <Text numberOfLines={1} maxFontSizeMultiplier={1.4} style={{ color: th.colors.text2, fontSize: 12, fontWeight: '600' }}>{act}</Text>
+                                <View style={{ paddingHorizontal: space.s, minHeight: 22, justifyContent: 'center', borderRadius: radius.chip, backgroundColor: g === 'reply' ? th.colors.warnSoft : th.colors.surface2 }}>
+                                  <Text numberOfLines={1} maxFontSizeMultiplier={1.4} style={{ ...type.label, color: g === 'reply' ? th.colors.warn : th.colors.text2 }}>{act}</Text>
                                 </View>
                               ) : null}
                             </View>
@@ -186,20 +202,20 @@ function Ask({ onOpenThread, focus }: { onOpenThread?: (id: number) => void; foc
     setBusy(false);
   };
   return (
-    <View style={{ gap: 12 }}>
+    <View style={{ gap: space.m }}>
       <Field label={t('ask.title')} value={q} onChange={setQ} placeholder={t('ask.ph')} autoFocus={focus} />
       <Btn kind="primary" label={t('ask.go')} onPress={go} busy={busy} disabled={!q.trim()} />
       {!r && !busy ? <P dim size={14}>{t('ask.hint')}</P> : null}
       {r?.error ? <Note kind="bad">{errText(t, r.error)}</Note> : null}
       {r && !r.error && r.no_results ? <Note>{t('ask.none')}</Note> : null}
       {r && !r.error && !r.no_results ? (
-        <View accessibilityLiveRegion="polite" style={{ gap: 12 }}>
-          <View style={{ ...card(th.colors, th.radius.row), padding: 16 }}><P>{r.answer}</P></View>
+        <View accessibilityLiveRegion="polite" style={{ gap: space.m }}>
+          <View style={{ ...card(th.colors, radius.card), padding: space.edge }}><P>{r.answer}</P></View>
           {r.sources?.length ? (
             <Section title={t('ask.sources')}>
               {r.sources.map((s: any, i: number) => <Row key={i} label={s.subject} sub={`${s.from?.name || s.from?.email || ''} · ${day(s.date, lang)}`} chevron={!!onOpenThread} onPress={onOpenThread ? () => onOpenThread(s.thread_id) : undefined} />)}
             </Section>) : null}
-          <Text style={{ color: th.colors.text3, fontSize: 13 }}>{t('ai.note')}</Text>
+          <Text style={{ ...type.foot, color: th.colors.text3 }}>{t('ai.note')}</Text>
         </View>) : null}
     </View>
   );

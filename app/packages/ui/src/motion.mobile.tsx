@@ -1,12 +1,12 @@
 // Hareket katmanı, TELEFON sürümü (iOS + Android; motion.ios.tsx / motion.android.tsx buraya yönlenir).
 // Reanimated (hareket UI iş parçacığında, JS meşgulken de akar) + Gesture Handler (parmakla sürüklenen her şey).
 // Ekran geçişi, sayfa ve sekme burada YOK: sistemin (nav.ios.tsx). Burada yalnız parmağın sürdüğü kaydırma eylemleri, basma
-// geri bildirimi (0.96: 70 ms iner, 260 ms kalkar; İzRota pressScale), okunmadı noktası ve satır kapanması kalır. Azaltılmış hareket: ölçek düşer, solma kalır.
+// geri bildirimi (0.97, yaylı; Pano useBasma), okunmadı noktası ve satır kapanması kalır. Azaltılmış hareket: ölçek düşer, solma kalır.
 // useAnimatedStyle bağımlılık dizileri yalnız Babel eklentisiz web önizlemesi için (telefonda eklenti var, zararsız).
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useState } from 'react';
 import { AccessibilityInfo, FlatList, Modal, Pressable, View, useWindowDimensions, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, {
-  Easing, FadeIn, FadeOut, LinearTransition, ReduceMotion, cancelAnimation,
+  Easing, FadeIn, FadeInDown, FadeOut, LinearTransition, ReduceMotion, cancelAnimation,
   useAnimatedReaction, useAnimatedStyle, useReducedMotion, useSharedValue, withSpring, withTiming, type SharedValue,
 } from 'react-native-reanimated';
 import { requireOptionalNativeModule } from 'expo';
@@ -17,12 +17,12 @@ import type * as Flat from './motion';
 // Değerler './swipe'tan: telefonda './motion' bu dosyanın kendisine döner (motion.ios → motion.mobile), oradan yalnız tür alınır.
 import type { AppearFrom } from './motion';
 import { SWIPE, swipePick, type SwipeAct, type SwipeProps } from './swipe';
-import { press } from './theme';
+import { motion, press } from './theme';
 export { SWIPE, swipePick, type AppearFrom, type SwipeAct, type SwipeProps };
 
 type Kids = { children?: React.ReactNode };
 const SYS = ReduceMotion.System;
-const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
+const EASE_OUT = Easing.bezier(...motion.ease);
 
 export function MotionRoot({ children }: Kids) {
   return <GestureHandlerRootView style={{ flex: 1 }}>{children}</GestureHandlerRootView>;
@@ -30,7 +30,15 @@ export function MotionRoot({ children }: Kids) {
 
 // Takılıp çıkan katman (yatay ekranda çekmece/perde, geniş düzende yazma): seyrek, yalnız kısa solma; yönlü kayma yok.
 export function Appear({ children, style, pointerEvents }: Kids & { from: AppearFrom; style?: StyleProp<ViewStyle>; pointerEvents?: 'box-none' | 'auto' }) {
-  return <Animated.View pointerEvents={pointerEvents} entering={FadeIn.duration(200)} exiting={FadeOut.duration(160)} style={style}>{children}</Animated.View>;
+  return <Animated.View pointerEvents={pointerEvents} entering={FadeIn.duration(motion.enter)} exiting={FadeOut.duration(motion.exit)} style={style}>{children}</Animated.View>;
+}
+
+// Liste öğesi girişi (Pano giris): 250 ms, 40 ms kademe, ilk 8 öğe, 10 pt aşağıdan; azaltılmış harekette yalnız solma.
+export function Rise({ children, style, i }: Kids & { i: number; style?: StyleProp<ViewStyle> }) {
+  const reduced = useReducedMotion();
+  const enter = reduced ? FadeIn.duration(motion.enter)
+    : FadeInDown.duration(motion.enter).delay(Math.min(i, motion.staggerMax) * motion.stagger).easing(EASE_OUT).withInitialValues({ opacity: 0, transform: [{ translateY: motion.rise }] });
+  return <Animated.View entering={enter} style={style}>{children}</Animated.View>;
 }
 
 export type PushHandle = { close: () => void };
@@ -79,8 +87,8 @@ export function Press({ style, onPressIn, onPressOut, ...p }: Omit<PressableProp
   const anim = useAnimatedStyle(() => ({ transform: [{ scale: s.get() }] }), [s]);
   return (
     <APress {...p} style={[style, anim]}
-      onPressIn={(e) => { if (!reduced) s.set(withTiming(press.scale, { duration: press.downMs, easing: EASE_OUT })); onPressIn?.(e); }}
-      onPressOut={(e) => { s.set(withTiming(1, { duration: press.upMs, easing: EASE_OUT })); onPressOut?.(e); }} />
+      onPressIn={(e) => { if (!reduced) s.set(withSpring(press.scale, motion.pressSpring)); onPressIn?.(e); }}
+      onPressOut={(e) => { s.set(withSpring(1, motion.pressSpring)); onPressOut?.(e); }} />
   );
 }
 
@@ -184,5 +192,5 @@ export function Pager({ children, onPrev, onNext }: Kids & { onPrev?: () => void
 }
 
 // İki sürüm aynı arayüzü vermeli (motion.tsx).
-const _ayni: typeof Flat = { MotionRoot, Appear, Sheet, Blur, List, Dot, Press, haptic, SWIPE, swipePick, SwipeRow, Pager };
+const _ayni: typeof Flat = { MotionRoot, Appear, Rise, Sheet, Blur, List, Dot, Press, haptic, SWIPE, swipePick, SwipeRow, Pager };
 void _ayni;
