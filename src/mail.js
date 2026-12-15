@@ -7,6 +7,7 @@ import { parseListUnsubscribe } from './unsubscribe.js';
 import { screenFor, userRules, myEmails } from './store.js';
 import { ruleMatches } from './classify.js';
 import { HttpError } from './http-error.js';
+import { parseIcs, replyIcs, PARTSTATS } from './ics.js';
 
 export const ACTIONS = ['read', 'unread', 'star', 'unstar', 'archive', 'trash', 'spam', 'not_spam', 'inbox', 'move'];
 
@@ -183,7 +184,9 @@ const notified = new WeakMap(); // app -> Map(konuşma -> son posta anı)
 function shouldNotify(app, m, now) {
   const s = app.settings.get();
   const scope = s.notify_scope;
-  const ok = scope === 'all' || (scope === 'important' && m.category === 'important') || (scope === 'school' && ['important', 'school'].includes(m.category))
+  // Önemli gönderen (vip_senders) her kapsamda bildirilir (off hariç); 'vip' kapsamında yalnız onlar.
+  const vip = s.vip_senders.includes(m.from_email);
+  const ok = (scope !== 'off' && vip) || scope === 'all' || (scope === 'important' && m.category === 'important') || (scope === 'school' && ['important', 'school'].includes(m.category))
     || (scope === 'approved' && !!app.db.prepare("SELECT 1 FROM contacts WHERE email = ? AND (sent_to = 1 OR screen = 'accepted')").get(m.from_email));
   if (!ok || inQuietHours(s.quiet_hours, s.quiet_tz_offset, now)) return false;
   const seen = notified.get(app) || notified.set(app, new Map()).get(app);
@@ -405,4 +408,28 @@ export async function unsubscribe(app, { message_id, method }) {
     return { ok: true, method, outbox_id: r.id, to: lu.mailto.to, subject, send_at: r.send_at };
   }
   throw new HttpError(400, 'bad_request', "method 'one_click' ya da 'mailto' olmalı (bağlantı için arayüz url'i açar)");
+}
+
+const RSVP_SUBJECT = { tr: { accepted: 'Kabul edildi', tentative: 'Belki', declined: 'Reddedildi' }, en: { accepted: 'Accepted', tentative: 'Tentative', declined: 'Declined' } };
+
+/** Takvim davetine yanıt (yalnız kullanıcı düğmeye basınca): düzenleyene METHOD:REPLY .ics ekli posta, olağan geri alma süresiyle kuyruğa. */
+export async function respondInvite(app, { message_id, response }) {
+  if (!(response in PARTSTATS)) throw new HttpError(400, 'bad_request', "response 'accepted', 'tentative' ya da 'declined' olmalı");
+  const db = app.db;
+  const m = db.prepare('SELECT * FROM messages WHERE id = ?').get(Number(message_id));
+  if (!m) throw new HttpError(404, 'not_found', 'posta yok');
+  const a = db.prepare("SELECT content FROM attachments WHERE message_id = ? AND content IS NOT NULL AND (lower(mime) LIKE 'text/calendar%' OR lower(filename) LIKE '%.ics') ORDER BY id LIMIT 1").get(m.id);
+  const cal = a ? parseIcs(Buffer.from(a.content).toString('utf8')) : null;
+  if (!cal || cal.method !== 'REQUEST' || cal.cancelled || !cal.uid || !cal.organizer?.email) throw new HttpError(400, 'no_invite', 'Bu postada yanıtlanabilir takvim daveti yok');
+  const acc = db.prepare('SELECT name, email FROM accounts WHERE id = ?').get(m.account_id);
+  const { queueSend, saveUpload } = await import('./outbox.js');
+  const ics = Buffer.from(replyIcs(cal, { name: acc.name, email: acc.email.toLowerCase(), response, stamp: Date.now() }));
+  const up = saveUpload(app, { filename: 'invite.ics', mime: 'text/calendar', content: ics });
+  const label = RSVP_SUBJECT[app.settings.get().language === 'en' ? 'en' : 'tr'][response];
+  const summary = cal.summary.replace(/\s+/g, ' ').trim();
+  const subject = summary ? `${label}: ${summary}` : label;
+  try {
+    const r = queueSend(app, { account_id: m.account_id, to: [{ name: cal.organizer.name, email: cal.organizer.email }], subject, text: subject, attachments: [up.id], reply_to_message_id: m.id });
+    return { ok: true, response, outbox_id: r.id, to: cal.organizer.email, subject, send_at: r.send_at };
+  } catch (e) { db.prepare('DELETE FROM uploads WHERE id = ?').run(up.id); throw e; }
 }

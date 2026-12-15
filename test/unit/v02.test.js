@@ -325,7 +325,8 @@ test('.ics özeti ve .eml indirme', async () => {
     'SUMMARY:Proje toplantısı\\, 2. tur', 'LOCATION:Oda 3\\nKat 2', 'ORGANIZER;CN="Selin Aydın":mailto:Selin@Example.com', 'ATTENDEE:mailto:a@example.com', 'ATTENDEE:mailto:b@example.com',
     'DESCRIPTION:uzun açıklama satırı', ' devamı', 'END:VEVENT', 'BEGIN:VEVENT', 'SUMMARY:ikinci', 'DTSTART:20270101', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
   assert.deepEqual(parseIcs(ics), { summary: 'Proje toplantısı, 2. tur', location: 'Oda 3\nKat 2', start: { date: '2026-12-15', time: '14:00', all_day: false, utc: false, tzid: 'Europe/Istanbul' },
-    end: { date: '2026-12-15', time: '15:00', all_day: false, utc: false, tzid: 'Europe/Istanbul' }, organizer: { name: 'Selin Aydın', email: 'selin@example.com' }, attendees: 2, method: 'REQUEST', cancelled: false });
+    end: { date: '2026-12-15', time: '15:00', all_day: false, utc: false, tzid: 'Europe/Istanbul' }, organizer: { name: 'Selin Aydın', email: 'selin@example.com' }, attendees: 2,
+    attendee_list: [{ name: '', email: 'a@example.com', status: 'needs-action' }, { name: '', email: 'b@example.com', status: 'needs-action' }], uid: null, sequence: 0, method: 'REQUEST', cancelled: false });
   assert.deepEqual(parseIcs('BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART;VALUE=DATE:20261224\nSTATUS:CANCELLED\nEND:VEVENT\nEND:VCALENDAR').start, { date: '2026-12-24', all_day: true });
   assert.equal(parseIcs('BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:20261224T090000Z\nEND:VEVENT').start.epoch, Date.UTC(2026, 11, 24, 9, 0));
   assert.equal(parseIcs('saçma'), null);

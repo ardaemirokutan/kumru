@@ -1,5 +1,5 @@
-// .ics (iCalendar) ekinden ilk etkinliğin özeti. Yalnız gösterim için: yanıt gönderilmez, tekrar kuralları açılmaz.
-use crate::util::{cut, J};
+// .ics (iCalendar) ekinden ilk etkinliğin özeti ve davete yanıt (METHOD:REPLY) metni. Tekrar kuralları açılmaz (src/ics.js).
+use crate::util::{cut, str_num, J};
 use crate::{fre, re};
 use serde_json::json;
 
@@ -25,13 +25,23 @@ fn when(value: &str, params: &str) -> J {
     o
 }
 
-/// -> {summary, location, start, end, organizer, attendees, method, cancelled} ya da Null
+fn cn(params: &str) -> String {
+    let c = fre!(r#"(?i)CN=("?)([^";:]*)\1"#).captures(params).ok().flatten().and_then(|c| c.get(2).map(|x| x.as_str().to_string())).unwrap_or_default();
+    unesc(&c)
+}
+fn mailto(val: &str) -> String {
+    cut(&re!(r"(?i)^mailto:").replace(val, "").trim().to_lowercase(), 200).to_string()
+}
+pub const MAX_ATTENDEES: usize = 50;
+
+/// -> {summary, location, start, end, organizer, attendees, attendee_list, uid, sequence, method, cancelled} ya da Null
 pub fn parse_ics(text: &str) -> J {
     let text = re!(r"\r?\n[ \t]").replace_all(cut(text, 200000), "");
     let mut stack: Vec<String> = Vec::new();
     let (mut method, mut status): (Option<String>, Option<String>) = (None, None);
     let (mut summary, mut location, mut start, mut end, mut organizer) = (None, None, J::Null, J::Null, J::Null);
     let (mut attendees, mut done) = (0, false);
+    let (mut list, mut uid, mut sequence): (Vec<J>, Option<String>, i64) = (Vec::new(), None, 0);
     for line in re!(r"\r?\n").split(&text) {
         let Some(m) = re!(r"^([A-Za-z-]+)((?:;[^:]*)?):(.*)$").captures(line) else { continue };
         let (key, params, val) = (m[1].to_ascii_uppercase(), &m[2], &m[3]);
@@ -62,12 +72,19 @@ pub fn parse_ics(text: &str) -> J {
             "DTSTART" => start = when(val, params),
             "DTEND" => end = when(val, params),
             "STATUS" => status = Some(val.trim().to_uppercase()),
-            "ORGANIZER" => {
-                let cn = fre!(r#"(?i)CN=("?)([^";:]*)\1"#).captures(params).ok().flatten().and_then(|c| c.get(2).map(|x| x.as_str().to_string())).unwrap_or_default();
-                let email = re!(r"(?i)^mailto:").replace(val, "").trim().to_lowercase();
-                organizer = json!({ "name": unesc(&cn), "email": cut(&email, 200) });
+            "ORGANIZER" => organizer = json!({ "name": cn(params), "email": mailto(val) }),
+            "UID" => uid = Some(cut(val.trim(), 500).to_string()).filter(|u| !u.is_empty()),
+            "SEQUENCE" => {
+                let n = str_num(val.trim()).trunc();
+                sequence = if n.is_nan() { 0 } else { n.clamp(0.0, 1e6) as i64 };
             }
-            "ATTENDEE" => attendees += 1,
+            "ATTENDEE" => {
+                attendees += 1;
+                if list.len() < MAX_ATTENDEES {
+                    let st = re!(r"(?i)PARTSTAT=([A-Za-z-]+)").captures(params).map(|c| c[1].to_lowercase()).unwrap_or_else(|| "needs-action".into());
+                    list.push(json!({ "name": cn(params), "email": mailto(val), "status": st }));
+                }
+            }
             _ => {}
         }
     }
@@ -75,5 +92,34 @@ pub fn parse_ics(text: &str) -> J {
         return J::Null;
     }
     json!({ "summary": summary.unwrap_or_default(), "location": location.filter(|l| !l.is_empty()), "start": start, "end": end, "organizer": organizer, "attendees": attendees,
-        "method": method, "cancelled": method.as_deref() == Some("CANCEL") || status.as_deref() == Some("CANCELLED") })
+        "attendee_list": list, "uid": uid, "sequence": sequence, "method": method, "cancelled": method.as_deref() == Some("CANCEL") || status.as_deref() == Some("CANCELLED") })
+}
+
+fn ics_text(s: &str) -> String {
+    s.replace('\\', "\\\\").replace(';', "\\;").replace(',', "\\,").replace("\r\n", "\\n").replace('\n', "\\n")
+}
+// RFC 5545 satır katlama (75 bayt). shortcut: ASCII olmayan satır (ör. Türkçe ad) katlanmaz; okuyucular uzun satırı çoğunlukla kabul eder.
+fn fold(l: &str) -> String {
+    if l.len() <= 75 || !l.is_ascii() {
+        return l.to_string();
+    }
+    l.as_bytes().chunks(74).map(|c| String::from_utf8_lossy(c).into_owned()).collect::<Vec<_>>().join("\r\n ")
+}
+pub fn partstat(response: &str) -> Option<&'static str> {
+    Some(match response { "accepted" => "ACCEPTED", "tentative" => "TENTATIVE", "declined" => "DECLINED", _ => return None })
+}
+
+/// Davete yanıt (iTIP METHOD:REPLY, RFC 5546): yalnız UID, SEQUENCE, ORGANIZER ve yanıtlayan ATTENDEE. stamp: epoch ms.
+pub fn reply_ics(cal: &J, name: &str, email: &str, response: &str, stamp: i64) -> String {
+    let t = chrono::DateTime::from_timestamp_millis(stamp).unwrap_or_default().format("%Y%m%dT%H%M%SZ").to_string();
+    let clean = |x: &str| x.replace(['\r', '\n', '"'], "");
+    let mut lines = vec!["BEGIN:VCALENDAR".to_string(), "VERSION:2.0".into(), "PRODID:-//Kumru//Kumru//TR".into(), "METHOD:REPLY".into(), "BEGIN:VEVENT".into(),
+        format!("UID:{}", clean(cal["uid"].as_str().unwrap_or(""))), format!("SEQUENCE:{}", cal["sequence"].as_i64().unwrap_or(0)), format!("DTSTAMP:{t}"),
+        format!("ORGANIZER:mailto:{}", clean(cal["organizer"]["email"].as_str().unwrap_or(""))),
+        format!("ATTENDEE;PARTSTAT={}{}:mailto:{}", partstat(response).unwrap_or("NEEDS-ACTION"), if name.is_empty() { String::new() } else { format!(";CN=\"{}\"", clean(name)) }, clean(email))];
+    if let Some(sm) = cal["summary"].as_str().filter(|s| !s.is_empty()) {
+        lines.push(format!("SUMMARY:{}", ics_text(sm)));
+    }
+    lines.extend(["END:VEVENT".into(), "END:VCALENDAR".into(), String::new()]);
+    lines.iter().map(|l| fold(l)).collect::<Vec<_>>().join("\r\n")
 }

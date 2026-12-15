@@ -1,4 +1,4 @@
-// .ics (iCalendar) ekinden ilk etkinliğin özeti. Yalnız gösterim için: yanıt gönderilmez, tekrar kuralları açılmaz.
+// .ics (iCalendar) ekinden ilk etkinliğin özeti ve davete yanıt (METHOD:REPLY) metni. Tekrar kuralları açılmaz.
 const unesc = (s) => s.replace(/\\n/gi, '\n').replace(/\\([,;\\])/g, '$1').trim();
 
 function when(value, params) {
@@ -11,14 +11,18 @@ function when(value, params) {
     ...(z ? { epoch: Date.UTC(+y, +mo - 1, +d, +h, +mi, +(sec || 0)) } : {}) };
 }
 
-/** -> {summary, location, start, end, organizer, attendees, method, cancelled} ya da null */
+const cn = (params) => unesc(/CN=("?)([^";:]*)\1/i.exec(params)?.[2] || '');
+const mailto = (val) => val.replace(/^mailto:/i, '').trim().toLowerCase().slice(0, 200);
+export const MAX_ATTENDEES = 50;
+
+/** -> {summary, location, start, end, organizer, attendees, attendee_list, uid, sequence, method, cancelled} ya da null */
 export function parseIcs(text) {
   const lines = String(text || '').slice(0, 200000).replace(/\r?\n[ \t]/g, '').split(/\r?\n/);
   // Bileşen yığını: özellikler yalnız doğrudan VEVENT içindeyken okunur (iç içe VALARM'ın SUMMARY/ATTENDEE'si ya da
   // VTIMEZONE'un DTSTART'ı etkinliğe karışmasın).
   const stack = [];
   let method = null;
-  const ev = { attendees: 0 };
+  const ev = { attendees: 0, list: [] };
   for (const line of lines) {
     const m = /^([A-Za-z-]+)((?:;[^:]*)?):(.*)$/.exec(line);
     if (!m) continue;
@@ -33,10 +37,29 @@ export function parseIcs(text) {
     else if (key === 'DTSTART') ev.start = when(val, params);
     else if (key === 'DTEND') ev.end = when(val, params);
     else if (key === 'STATUS') ev.status = val.trim().toUpperCase();
-    else if (key === 'ORGANIZER') ev.organizer = { name: unesc(/CN=("?)([^";:]*)\1/i.exec(params)?.[2] || ''), email: val.replace(/^mailto:/i, '').trim().toLowerCase().slice(0, 200) };
-    else if (key === 'ATTENDEE') ev.attendees++;
+    else if (key === 'ORGANIZER') ev.organizer = { name: cn(params), email: mailto(val) };
+    else if (key === 'UID') ev.uid = val.trim().slice(0, 500);
+    else if (key === 'SEQUENCE') ev.sequence = Math.max(0, Math.min(1e6, Math.trunc(Number(val.trim())) || 0));
+    else if (key === 'ATTENDEE') {
+      ev.attendees++;
+      if (ev.list.length < MAX_ATTENDEES) ev.list.push({ name: cn(params), email: mailto(val), status: (/PARTSTAT=([A-Za-z-]+)/i.exec(params)?.[1] || 'NEEDS-ACTION').toLowerCase() });
+    }
   }
   if (!ev.done || !ev.start) return null;
   return { summary: ev.summary || '', location: ev.location || null, start: ev.start, end: ev.end || null, organizer: ev.organizer || null, attendees: ev.attendees,
-    method, cancelled: method === 'CANCEL' || ev.status === 'CANCELLED' };
+    attendee_list: ev.list, uid: ev.uid || null, sequence: ev.sequence || 0, method, cancelled: method === 'CANCEL' || ev.status === 'CANCELLED' };
+}
+
+const icsText = (s) => String(s).replace(/\\/g, '\\\\').replace(/[;,]/g, '\\$&').replace(/\r?\n/g, '\\n');
+// RFC 5545 satır katlama (75 bayt). shortcut: ASCII olmayan satır (ör. Türkçe ad) katlanmaz; okuyucular uzun satırı çoğunlukla kabul eder.
+const fold = (l) => (l.length <= 75 || /[^\x00-\x7f]/.test(l) ? l : l.match(/.{1,74}/g).join('\r\n '));
+export const PARTSTATS = { accepted: 'ACCEPTED', tentative: 'TENTATIVE', declined: 'DECLINED' };
+
+/** Davete yanıt (iTIP METHOD:REPLY, RFC 5546): yalnız UID, SEQUENCE, ORGANIZER ve yanıtlayan ATTENDEE. stamp: epoch ms. */
+export function replyIcs(cal, { name, email, response, stamp }) {
+  const t = new Date(stamp).toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+  const clean = (x) => String(x).replace(/[\r\n"]/g, '');
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Kumru//Kumru//TR', 'METHOD:REPLY', 'BEGIN:VEVENT', `UID:${clean(cal.uid)}`, `SEQUENCE:${cal.sequence}`, `DTSTAMP:${t}`,
+    `ORGANIZER:mailto:${clean(cal.organizer.email)}`, `ATTENDEE;PARTSTAT=${PARTSTATS[response]}${name ? `;CN="${clean(name)}"` : ''}:mailto:${clean(email)}`,
+    ...(cal.summary ? [`SUMMARY:${icsText(cal.summary)}`] : []), 'END:VEVENT', 'END:VCALENDAR', ''].map(fold).join('\r\n');
 }

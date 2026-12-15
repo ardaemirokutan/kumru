@@ -88,7 +88,7 @@ test('bildirim kuralları: kapsam, sessiz saatler, engelli/sessize alınmış hi
   app.settings.patch({ notify_scope: 'off' });
   await gelsin({ from: 'Elif <elif@example.net>', subject: 'Kapalıyken' });
   assert.deepEqual(got.splice(0), ['Bülten 3']);
-  assert.throws(() => app.settings.patch({ notify_scope: 'vip' }), /notify_scope/);
+  assert.throws(() => app.settings.patch({ notify_scope: 'hepsi' }), /notify_scope/);
 
   // Engellenen gönderici ve sessize alınmış konuşma "Hepsi"nde bile bildirilmez.
   app.settings.patch({ notify_scope: 'all' });

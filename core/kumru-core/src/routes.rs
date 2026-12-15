@@ -38,7 +38,7 @@ const TABLE: &[(&str, &str)] = &[
     ("GET", "/api/attachments/:id"), ("POST", "/api/uploads"), ("DELETE", "/api/uploads/:id"),
     ("GET", "/api/compose/prefill"), ("GET", "/api/drafts"), ("POST", "/api/drafts"), ("PUT", "/api/drafts/:id"), ("DELETE", "/api/drafts/:id"),
     ("POST", "/api/send"), ("GET", "/api/outbox"), ("DELETE", "/api/outbox/:id"), ("POST", "/api/outbox/:id/retry"),
-    ("GET", "/api/contacts"), ("GET", "/api/screener"), ("POST", "/api/screener"), ("POST", "/api/senders/images"), ("POST", "/api/unsubscribe"),
+    ("GET", "/api/contacts"), ("GET", "/api/contacts/:email"), ("POST", "/api/calendar/respond"), ("GET", "/api/screener"), ("POST", "/api/screener"), ("POST", "/api/senders/images"), ("POST", "/api/unsubscribe"),
     ("GET", "/api/rules"), ("POST", "/api/rules/preview"), ("POST", "/api/rules"), ("PATCH", "/api/rules/:id"), ("PUT", "/api/rules/order"), ("DELETE", "/api/rules/:id"),
     ("GET", "/api/subscriptions"), ("POST", "/api/subscriptions/archive"), ("GET", "/api/attachments"), ("GET", "/api/messages/:id/eml"),
     ("POST", "/api/threads/mute"), ("POST", "/api/senders/block"), ("GET", "/api/reminders"), ("DELETE", "/api/reminders/:id"), ("POST", "/api/threads/remind/dismiss"),
@@ -212,7 +212,30 @@ pub async fn handle(app: &Arc<App>, rq: &Req<'_>) -> Res<Reply> {
                 ("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox".into()),
             ] });
         }
-        ("POST", "/api/actions") => mail::apply_action(app, &json()?, &LOUD).await?,
+        ("POST", "/api/actions") => {
+            let b = json()?;
+            match b.get("query") {
+                None => mail::apply_action(app, &b, &LOUD).await?,
+                // "Listenin tamamını seç": kimlikler sorgudan çözülür (en çok MAX_IDS konuşma; more: true ise kalanlar için yeniden çağrılır).
+                Some(query) => {
+                    if !g(&b, "thread_ids").is_null() || !g(&b, "message_ids").is_null() {
+                        return Err(bad("query ile thread_ids/message_ids birlikte verilmez"));
+                    }
+                    if !mail::ACTIONS.contains(&gs(&b, "action")) {
+                        return Err(bad("geçersiz action"));
+                    }
+                    let (ids, more) = store::thread_ids_for(app, &app.db(), query, MAX_IDS)?;
+                    if ids.is_empty() {
+                        json!({ "ok": true, "affected": 0, "undo_token": null, "more": false })
+                    } else {
+                        let body = json!({ "action": b["action"], "folder_id": g(&b, "folder_id"), "thread_ids": ids });
+                        let mut r = mail::apply_action(app, body.as_object().unwrap_or(&Obj::new()), &LOUD).await?;
+                        r["more"] = json!(more);
+                        r
+                    }
+                }
+            }
+        }
         ("POST", "/api/undo") => mail::undo(app, &js_str(g(&json()?, "token"))).await?,
         ("POST", "/api/threads/mute") => mail::mute_threads(app, &json()?).await?,
         ("POST", "/api/rules") => {
@@ -322,6 +345,8 @@ fn sync_route(app: &Arc<App>, db: &Connection, rq: &Req, pat: &str, p: &[String]
         ("DELETE", "/api/outbox/:id") => outbox::cancel_outbox(app, db, p0)?,
         ("POST", "/api/outbox/:id/retry") => outbox::retry_outbox(db, p0)?,
 
+        ("GET", "/api/contacts/:email") => json!({ "contact": store::contact_card(app, db, p.first().map(|s| s.as_str()).unwrap_or(""))?.ok_or_else(|| err(404, "not_found", "kişi yok"))? }),
+        ("POST", "/api/calendar/respond") => mail::respond_invite(app, db, &json()?)?,
         ("GET", "/api/contacts") => json!({ "contacts": store::suggest_contacts(db, q("q"), q("limit"))? }),
         ("GET", "/api/screener") => json!({ "senders": mail::screener_list(db)?,
             "blocked": rows(db, "SELECT email FROM contacts WHERE screen = 'blocked' ORDER BY email", [])?.iter().map(|r| r["email"].clone()).collect::<Vec<_>>() }),

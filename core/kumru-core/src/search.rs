@@ -51,6 +51,9 @@ fn day(s: &str, now: i64) -> Option<i64> {
     chrono::Local.from_local_datetime(&d.and_hms_opt(0, 0, 0)?).earliest().map(|t| t.timestamp_millis())
 }
 
+/// Önemli göndericiler (ayar vip_senders) SQL alt sorgusu olarak: parametresiz, search.js VIP_SQL ile aynı metin.
+pub const VIP_SQL: &str = "(SELECT value FROM json_each(COALESCE((SELECT value FROM settings WHERE key = 'vip_senders'), '[]')))";
+
 /// Sayfa boyu: tam sayı, 1..max (kesirli değer aşağı yuvarlanır, 1'in altı 1 olur; sayı değilse varsayılan).
 pub fn page_size(v: Option<&str>, def: i64, max: i64) -> i64 {
     let n = v.map(str_num).unwrap_or(f64::NAN);
@@ -96,6 +99,7 @@ pub fn parse_query(q: &str, now: i64) -> Parsed {
             "is" if ["unread", "okunmamış", "okunmamis"].contains(&lv.as_str()) => where_.push("m.seen = 0".into()),
             "is" if ["read", "okunmuş", "okunmus"].contains(&lv.as_str()) => where_.push("m.seen = 1".into()),
             "is" if ["starred", "yıldızlı", "yildizli"].contains(&lv.as_str()) => where_.push("m.flagged = 1".into()),
+            "is" if ["vip", "önemli", "onemli"].contains(&lv.as_str()) => where_.push(format!("m.from_email IN {VIP_SQL}")),
             "in" if ROLES.contains(&lv.as_str()) => { where_.push("f.role = ?".into()); params.push(Sql::Text(lv)); }
             // Rol değilse klasör adı ya da yolu (ör. in:"Okul/Duyurular").
             "in" => { where_.push(format!("({} = ? OR {} = ?)", tr_lower_sql("f.name"), tr_lower_sql("f.path"))); params.extend([Sql::Text(v.clone()), Sql::Text(v)]); }

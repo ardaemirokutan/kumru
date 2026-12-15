@@ -57,7 +57,7 @@ pub fn screen_for(app: &App, db: &Connection, from_email: &str, folder_role: Opt
     if folder_role != Some("inbox") || !gb(&s, "screener") || (date as f64) < js_num(g(&s, "screener_since")) {
         return Ok(None);
     }
-    if gs(&c, "screen") == "accepted" || gb(&c, "sent_to") || my_emails(db)?.contains(from_email) {
+    if gs(&c, "screen") == "accepted" || gb(&c, "sent_to") || my_emails(db)?.contains(from_email) || is_vip(app, db, from_email)? {
         return Ok(None);
     }
     Ok(Some("pending"))
@@ -136,6 +136,11 @@ pub fn school_domains(app: &App, db: &Connection) -> Res<Vec<String>> {
     Ok(crate::settings::get(app, db)?["school_domains"].as_array().map(|a| a.iter().filter_map(|d| d.as_str().map(String::from)).collect()).unwrap_or_default())
 }
 
+/// Önemli gönderen mi (ayar vip_senders; adresler küçük harfle saklanır).
+pub fn is_vip(app: &App, db: &Connection, email: &str) -> Res<bool> {
+    Ok(crate::settings::get(app, db)?["vip_senders"].as_array().is_some_and(|a| a.iter().any(|e| e.as_str() == Some(email))))
+}
+
 pub fn ingest(app: &App, db: &Connection, m: &NewMessage) -> Res<i64> {
     let folder_role = row(db, "SELECT role FROM folders WHERE id = ?", [m.folder_id])?.and_then(|f| f["role"].as_str().map(String::from));
     let refs: Vec<String> = {
@@ -160,6 +165,10 @@ pub fn ingest(app: &App, db: &Connection, m: &NewMessage) -> Res<i64> {
         &|e| mine.contains(e),
         &|e| exists(db, "SELECT 1 FROM contacts WHERE email = ? AND (sent_to = 1 OR screen = 'accepted')", [e]).unwrap_or(false),
     );
+    // Önemli gönderen (vip_senders): kural tabanlı sınıf ne derse desin Önemli; kullanıcı kuralı yine üstündür.
+    if is_vip(app, db, &m.from.email)? {
+        category = "important";
+    }
     let mut source = "rule";
     let view = RuleView { from_email: &m.from.email, subject: &m.subject, text: &text, to: &to_all };
     if let Some(cat) = user_rules(db)?.iter().find(|r| gb(r, "category") && rule_matches(r, &view)).and_then(|r| crate::classify::CATEGORIES.iter().find(|c| **c == gs(r, "category"))) {
@@ -391,6 +400,7 @@ fn thread_summary(db: &Connection, thread_id: i64, box_: &str, sort_key: J) -> R
         "snoozed_until": if snoozed > 0 { json!(snoozed) } else { J::Null },
         "woke": gb(lead, "woke_at"), "folder_roles": roles,
         "muted": gb(&t, "muted"), "reminded": gb(&t, "reminded_at"),
+        "vip": exists(db, &format!("SELECT 1 FROM messages WHERE thread_id = ? AND from_email IN {}", crate::search::VIP_SQL), [thread_id])?,
         // Doğrulama kodu: konuşmadaki en yeni kodlu posta ("Kodu kopyala").
         "otp": coded.map(|c| json!({ "code": c["otp"], "message_id": c["id"], "date": c["date"] })),
     }))
@@ -552,6 +562,57 @@ pub fn suggest_contacts(db: &Connection, q: Option<&str>, limit: Option<&str>) -
     let mut list: Vec<C> = found.into_iter().filter(|c| needle.is_empty() || fold(&format!("{} {}", c.name, c.email)).contains(&needle)).collect();
     list.sort_by(|a, b| b.written.cmp(&a.written).then(b.score.cmp(&a.score)).then(b.date.cmp(&a.date)));
     Ok(J::Array(list.iter().take(page_size(limit, 8, 20) as usize).map(|c| json!({ "name": c.name, "email": c.email })).collect()))
+}
+
+/// Kişi kartı (GET /api/contacts/:email): yazışma sayıları ve tarihleri, önemli/engel durumu. Hiç iz yoksa None (store.js contactCard).
+pub fn contact_card(app: &App, db: &Connection, email: &str) -> Res<Option<J>> {
+    let e = email.trim().to_lowercase();
+    let got = row(db, "SELECT COUNT(DISTINCT COALESCE(m.msgid, m.id)) n, MIN(m.date) first, MAX(m.date) last FROM messages m JOIN folders f ON f.id = m.folder_id
+    WHERE m.from_email = ? AND COALESCE(f.role, '') NOT IN ('trash','spam')", [&e])?.unwrap_or_default();
+    // Alıcı listeleri JSON metni olarak saklanır; "email":"..." parçası iki motorda aynıdır.
+    let needle = format!("\"email\":{}", json!(e));
+    let sent = row(db, "SELECT COUNT(DISTINCT COALESCE(m.msgid, m.id)) n, MIN(m.date) first, MAX(m.date) last FROM messages m JOIN folders f ON f.id = m.folder_id
+    WHERE f.role = 'sent' AND (instr(lower(m.to_json), ?) > 0 OR instr(lower(m.cc_json), ?) > 0)", [&needle, &needle])?.unwrap_or_default();
+    let c = row(db, "SELECT screen, show_images FROM contacts WHERE email = ?", [&e])?;
+    if gi(&got, "n") == 0 && gi(&sent, "n") == 0 && c.is_none() {
+        return Ok(None);
+    }
+    let c = c.unwrap_or_default();
+    let name = row(db, "SELECT from_name n FROM messages WHERE from_email = ? AND from_name <> '' ORDER BY date DESC LIMIT 1", [&e])?.map(|r| gs(&r, "n").to_string()).unwrap_or_default();
+    let first = [gio(&got, "first"), gio(&sent, "first")].into_iter().flatten().min();
+    Ok(Some(json!({
+        "email": e, "name": name, "vip": is_vip(app, db, &e)?, "sender_status": c.get("screen").cloned().unwrap_or(J::Null), "images": gb(&c, "show_images"),
+        "received": gi(&got, "n"), "sent": gi(&sent, "n"), "first_date": first, "last_received": gio(&got, "last"), "last_sent": gio(&sent, "last"),
+    })))
+}
+
+/// "Listenin tamamını seç": sorgunun (box/tab/folder_id/account_id/q) konuşma kimlikleri, en çok max tane; ikinci değer: kalan var.
+pub fn thread_ids_for(app: &App, db: &Connection, query: &J, max: usize) -> Res<(Vec<i64>, bool)> {
+    let Some(o) = query.as_object() else { return Err(bad("query nesne olmalı")) };
+    let mut q: HashMap<String, String> = HashMap::new();
+    for k in ["box", "tab", "folder_id", "account_id", "q"] {
+        match g(o, k) {
+            J::Null => {}
+            J::String(s) if s.is_empty() => {}
+            J::Number(n) => { q.insert(k.into(), n.to_string()); }
+            v => { q.insert(k.into(), js_str(v)); }
+        }
+    }
+    q.insert("limit".into(), "200".into());
+    let mut ids: Vec<i64> = Vec::new();
+    // shortcut: sayfalar özetleriyle kurulur (kimlik için fazlası); binlerce konuşmada yavaşlarsa yalnız kimlik dönen sorgu yazılmalı.
+    loop {
+        let r = list_threads(app, db, &q)?;
+        ids.extend(r["threads"].as_array().into_iter().flatten().map(|t| t["id"].as_i64().unwrap_or(0)));
+        match r["next_cursor"].as_str() {
+            Some(c) if ids.len() <= max => { q.insert("cursor".into(), c.into()); }
+            c => {
+                let more = ids.len() > max || c.is_some();
+                ids.truncate(max);
+                return Ok((ids, more));
+            }
+        }
+    }
 }
 
 pub fn message_refs(db: &Connection, message_id: i64) -> Res<Vec<String>> {
