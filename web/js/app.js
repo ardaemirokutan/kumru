@@ -69,6 +69,9 @@ cmd.back = () => { if (S.narrow && S.fromList) history.back(); else go({ t: null
 cmd.goBox = (box, extra = {}) => go({ box, tab: cmd.tools[box] ? null : 'important', q: '', folder: null, t: null, ...extra });
 const listKey = (r) => [r.box, r.box === 'inbox' ? r.tab || 'important' : cmd.tools[r.box] ? r.tab || '' : '', r.q, r.account, r.folder, r.q ? r.sort : ''].join('|');
 
+// Klasör/araç değişince satırlar kademeli girer (açılıştaki boot.js animasyonunun kısası; kenar çubuğu tekrar oynamaz).
+let enterT;
+function replayEnter() { const c = document.documentElement.classList; c.add('enter-l'); clearTimeout(enterT); enterT = setTimeout(() => c.remove('enter-l'), 900); }
 function onRoute() {
   const prev = S.route, r = parseRoute();
   S.route = r;
@@ -76,7 +79,7 @@ function onRoute() {
   if (!r.t) S.fromList = false; else if (!prev.t && S.listLoaded && listKey(prev) === listKey(r)) S.fromList = true;
   document.body.classList.toggle('has-thread', !!r.t);
   document.body.classList.remove('nav-open');
-  if (listKey(prev) !== listKey(r) || !S.listLoaded) { cmd.clearSel(true); renderSidebar(); renderListHead(); renderNotice(); loadList(); }
+  if (listKey(prev) !== listKey(r) || !S.listLoaded) { cmd.clearSel(true); renderSidebar(); renderListHead(); renderNotice(); loadList(); replayEnter(); }
   else markSelected();
   if (r.t) cmd.openThread(r.t); else cmd.closeThread();
 }
