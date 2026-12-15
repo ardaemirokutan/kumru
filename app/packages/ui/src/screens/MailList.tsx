@@ -1,11 +1,11 @@
 // Konuşma listesi: büyük başlık, arama, sekmeler, satırlar, çoklu seçim, çek-yenile, sonsuz kaydırma, kaydırarak arşivle/sil.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { FlatList, Pressable, RefreshControl, ScrollView, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import { Text, TextInput } from '../text';
 import { t, errText, lang } from '../i18n';
 import { useTheme, accDot, card, hair, radius, rowShape, screenBg, size, space, type } from '../theme';
 import { ago, fmtShort, freshOtp, nameOf, people } from '../format';
-import { Avatar, Chip, Empty, Haps, Icon, IconButton, Segment, Stat } from '../ui';
+import { Avatar, Button, Chip, Empty, Haps, Icon, IconButton, Segment, Stat } from '../ui';
 import { copyText } from '../clipboard';
 import { Blur, Dot, List, Rise, SwipeRow, haptic, type SwipeAct } from '../motion';
 import { nativeChrome, useNavHeader } from '../nav';
@@ -13,6 +13,7 @@ import { ApiError, type Account, type Counts, type Draft, type Folder, type Kumr
 import { CATS, type Route } from '../App';
 import { AskBox, TodayCard, type AiState } from './Ai';
 import { BOXES } from './Sidebar';
+import { VipBadge } from './People';
 import { OutboxRow, Pill, ScreenerSenders, type Notify, type OutboxItem, type Pending } from './Tools';
 
 type Props = {
@@ -36,6 +37,7 @@ type Props = {
 };
 // Boş kutunun simgesi: kenar çubuğundaki simgesi.
 const EMPTY_ICON: Record<string, string> = { ...Object.fromEntries(BOXES), outbox: 'outbox', folder: 'folder' };
+let noQueryAct = false;   // eski motor sorguyla toplu eylemi bilmiyor: "Tümünü seç" yalnız yüklü satırları seçer
 export type SwipeKind = 'read' | 'unread' | 'snooze' | 'archive' | 'trash';
 
 export function title(r: Route, folderName?: string) {
@@ -56,6 +58,9 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sel, setSel] = useState<Set<number>>(new Set());
+  // "Tümünü seç": yüklü sayfalar değil, sorguya uyan hepsi (API.md §8 v0.7, actQuery + next_cursor). work: işlenen sayısı.
+  const [all, setAll] = useState(false);
+  const [work, setWork] = useState<number | null>(null);
   // Kaydırarak arşivlenen/silinen satır sunucu yanıtını beklemeden düşer; liste yeniden yüklenince sıfırlanır.
   const [gone, setGone] = useState<Set<number>>(new Set());
   // Arama = yazılan metin (q) + süzgeç çiplerinin eklediği işleçler (ft). Ayrı tutulur: iOS'ta metin sistem çubuğunda,
@@ -107,7 +112,7 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
   }, [client, params, cursor]);
 
   useEffect(() => {
-    setLoading(true); setSel(new Set()); setPicking(false);
+    setLoading(true); setSel(new Set()); setPicking(false); setAll(false);
     if (route.q !== query) { setQ(route.q); setFt([]); setSfOpen(null); }   // dışarıdan değişti (sekme, temizle)
     load(false);
   }, [key]);
@@ -123,10 +128,34 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
     return () => clearTimeout(h);
   }, [q, ft]);
 
-  const toggle = (id: number) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
-  const bulk = (a: string) => { const ids = [...sel]; setSel(new Set()); setPicking(false); act(a, ids); };
-  const selMode = sel.size > 0 || picking;
-  const endSel = () => { setSel(new Set()); setPicking(false); };
+  const toggle = (id: number) => { setAll(false); setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; }); };
+  const bulkAll = async (a: string) => {
+    const query = { box: route.box, tab: route.box === 'inbox' && !route.q ? route.tab : undefined, q: route.q || undefined,
+      folder_id: route.box === 'folder' ? route.folderId : undefined, account_id: route.accountId };
+    const tokens: string[] = [];
+    let n = 0, cur: string | null = null;
+    setWork(0);
+    try {
+      do {
+        const r = await client.actQuery(a, query, { cursor: cur });
+        n += r.affected; if (r.undo_token) tokens.push(r.undo_token);
+        setWork(n); cur = r.more ? r.next_cursor : null;
+      } while (cur);
+      haptic.success();
+      notify(t('done.n', { n, what: t(`done.${a}`, null, a) }), tokens.length ? { label: t('undo'), run: () => {
+        Promise.all(tokens.map((x) => client.undo(x))).then(() => { notify(t('undo.done')); load(false); onChanged?.(); }, () => notify(t('undo.expired')));
+      } } : undefined);
+    } catch (e) {
+      haptic.error();
+      if (e instanceof ApiError && (e.status === 400 || e.status === 404)) { noQueryAct = true; notify(t('sel.unsupported')); } else notify(errText(e as Error));
+    } finally { setWork(null); endSel(); load(false); onChanged?.(); }
+  };
+  const bulk = (a: string) => { if (all) { bulkAll(a); return; } const ids = [...sel]; setSel(new Set()); setPicking(false); act(a, ids); };
+  const selMode = sel.size > 0 || picking || all;
+  const endSel = () => { setSel(new Set()); setPicking(false); setAll(false); };
+  const selectAll = () => { setSel(new Set(threads.map((x) => x.id))); if (cursor && !noQueryAct) setAll(true); };
+  const allLabel = t('sel.everything', { n: cursor ? `${threads.length}+` : threads.length });
+  const selTitle = all ? t('sel.everything.on') : t('sel.count', { n: sel.size });
   const anyUnread = threads.some((x) => sel.has(x.id) && x.unread);
 
   const native = nativeChrome && !!tabs;   // iOS: başlık, arama, Seç/Yeni posta ve toplu eylemler sistemin üst çubuğunda
@@ -134,14 +163,14 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
   const view = route.q ? views.find((v) => v.query === route.q) : undefined;
   const bigTitle = view ? view.name : tabs?.search ? t('search') : title(route);
   useNavHeader(native ? {
-    title: selMode ? t('sel.count', { n: sel.size }) : bigTitle, large: !selMode,
+    title: selMode ? selTitle : bigTitle, large: !selMode,
     search: selMode ? undefined : { placeholder: t('search.ph'), onChange: setQ, autoFocus: tabs!.search },
     right: selMode ? [
       { key: 'acts', label: t('sel.actions'), sf: 'ellipsis.circle', menu: [
         ...(route.box === 'inbox' ? [{ label: t('act.archive'), sf: 'archivebox', run: () => bulk('archive') }] : []),
         { label: t(anyUnread ? 'act.read' : 'act.unread'), sf: anyUnread ? 'envelope.open' : 'envelope.badge', run: () => bulk(anyUnread ? 'read' : 'unread') },
         { label: t('act.star'), sf: 'star', run: () => bulk('star') },
-        { label: t('sel.all'), sf: 'checkmark.circle', run: () => setSel(new Set(threads.map((x) => x.id))) },
+        { label: allLabel, sf: 'checkmark.circle', run: selectAll },
         ...(route.box !== 'trash' ? [{ label: t('act.trash'), sf: 'trash', danger: true, run: () => bulk('trash') }] : []),
       ] },
       { key: 'done', label: t('ok'), onPress: endSel, prominent: true },
@@ -211,11 +240,15 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
     <View style={[card(c, radius.card), { marginHorizontal: space.l, marginTop: space.s, marginBottom: space.s, paddingHorizontal: space.s, paddingVertical: space.xs }] as never}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.s }}>
         <IconButton name="close" label={t('sel.clear')} onPress={endSel} />
-        <Text style={{ ...type.title3, flex: 1, color: c.text }}>{t('sel.count', { n: sel.size })}</Text>
-        <Pressable accessibilityRole="button" onPress={() => setSel(new Set(threads.map((x) => x.id)))} hitSlop={space.s}>
-          <Text style={{ ...type.sub, fontWeight: '600', color: c.text, paddingHorizontal: space.s }}>{t('sel.all')}</Text>
-        </Pressable>
+        <Text numberOfLines={1} style={{ ...type.title3, flex: 1, color: c.text }}>{selTitle}</Text>
+        {all ? null : <Button small kind="secondary" label={allLabel} onPress={selectAll} />}
       </View>
+      {work !== null ? (
+        <View accessibilityLiveRegion="polite" style={{ flexDirection: 'row', alignItems: 'center', gap: space.s, paddingHorizontal: space.m, paddingVertical: space.s }}>
+          <ActivityIndicator color={c.text} />
+          <Text style={{ ...type.sub, color: c.text2 }}>{t('sel.working', { n: work })}</Text>
+        </View>
+      ) : null}
       <View style={{ flexDirection: 'row', justifyContent: 'space-around', paddingBottom: space.xs }}>
         {route.box === 'inbox' ? <IconButton circle name="archive" label={t('act.archive')} onPress={() => bulk('archive')} /> : null}
         {route.box !== 'trash' ? <IconButton circle name="trash" label={t('act.trash')} onPress={() => bulk('trash')} color={c.danger} /> : null}
@@ -452,6 +485,7 @@ export function Row({ th, route, terms, mine, accounts, phone, open, picked, sel
             <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                 <Text numberOfLines={1} style={{ ...type.headline, flexShrink: 1, fontWeight: th.unread ? '700' : '600', color: ink }}>{p.text}</Text>
+                {th.vip ? <VipBadge /> : null}
                 {th.count > 1 ? <Text style={{ ...type.tiny, lineHeight: 18, ...tab, color: ink2, backgroundColor: hl ? c.track : c.surface2, borderRadius: radius.chip, paddingHorizontal: 6, overflow: 'hidden' }}>{th.count}</Text> : null}
                 <View style={{ marginLeft: 'auto', flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 6 }}>
                   {accounts.length > 1 && !route.accountId ? <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: accDot(c, accIdx) }} /> : null}

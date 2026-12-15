@@ -254,8 +254,10 @@ describe('AI araçları', () => {
     expect(screen.getAllByText(T('today.act.reply'))).toHaveLength(1);
     expect(screen.queryByText(T('today.act.read'))).toBeNull();
     expect(screen.getAllByRole('checkbox')).toHaveLength(1);          // yalnız eylem isteyen satırda
+    expect(screen.getByLabelText(`0 / 1 ${T('today.done.unit')}`)).toBeTruthy();   // yapılan / toplam, çubukla aynı oran
     fireEvent.click(screen.getByRole('checkbox', { name: T('today.done') }));
     expect(screen.getByText(T('today.todo.all'))).toBeTruthy();
+    expect(screen.getByLabelText(`1 / 1 ${T('today.done.unit')}`)).toBeTruthy();
     expect(screen.queryByText(T('today.act.reply'))).toBeNull();
     expect(calls.filter((c) => c[0] !== 'GET' && c[1] !== '/api/ai/today')).toHaveLength(0);
     fireEvent.click(screen.getByText('Yeni dönem başladı.'));

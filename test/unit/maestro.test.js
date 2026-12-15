@@ -7,6 +7,7 @@ import path from 'node:path';
 const dir = new URL('../../app/mobile/.maestro/', import.meta.url).pathname;
 const kaynak = [
   fs.readFileSync(new URL('../../app/packages/ui/src/i18n/strings.ts', import.meta.url), 'utf8'),
+  fs.readFileSync(new URL('../../app/packages/ui/src/i18n/index.ts', import.meta.url), 'utf8'),   // Bugün metinleri burada
   fs.readFileSync(new URL('../../core/kumru-core/data/seed.json', import.meta.url), 'utf8').replace(/\\u([0-9a-f]{4})/gi, (_, h) => String.fromCharCode(parseInt(h, 16))),
   fs.readFileSync(new URL('../../app/packages/ui-ayarlar/src/WizardScreen.tsx', import.meta.url), 'utf8'),
 ].join('\n');

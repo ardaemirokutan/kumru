@@ -26,7 +26,8 @@ module.exports = ({ config }) => ({
   // eski kurulu derlemeye uyumsuz JS gitmez (2026-12-09: appVersion ile yeni yerel modüllü OTA 0.0.1 derlemesine gitti,
   // uygulama açılışta kapandı). Derlemede üretilen Rust çıktıları .fingerprintignore ile parmak izi dışında.
   runtimeVersion: { policy: 'fingerprint' },
-  updates: { url: `https://u.expo.dev/${APP.easProjectId}` },
+  // Kanal başlığı gömülü: derlemede kanal yoksa EAS Update sunucusu 400 veriyordu (2026-12-15); OTA bu kanaldan gelir.
+  updates: { url: `https://u.expo.dev/${APP.easProjectId}`, requestHeaders: { 'expo-channel-name': 'production' } },
   // Yalnız telefon: yerelde react-native-web kurulu olduğu için 'web' eklenip parmak izini EAS'takinden ayırıyordu.
   platforms: ['ios', 'android'],
   orientation: 'default',

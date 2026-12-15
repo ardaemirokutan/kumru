@@ -23,6 +23,8 @@ export interface SettingsProps extends ScreenProps {
   look?: Look;                                       // stil, vurgu, yoğunluk (bu cihazda saklanır, sunucuda değil)
   onLookChange?: (l: Look) => void;
   onSettingsChange?: (settings: any) => void;        // tema / dil kaydedilince ana uygulama yeniden boyasın
+  themePref?: string;                                // uygulamanın uyguladığı tema (cihazda seçim yoksa 'auto' yerine açık)
+  onThemePick?: (v: string) => void;                 // kullanıcı temayı bilerek seçti (cihazda işaretlenir)
   initialPage?: string;                              // doğrudan bir alt sayfada aç (kökün üstüne itilir; ör. 'ai')
   extra?: React.ReactNode;                           // kök sayfanın altına (telefon: "Bu telefon" bölümü); kit bileşenleriyle kurulur
   phone?: PhoneKit;                                  // yalnız telefon: Google girişi, ev sunucusu eşleştirme, OpenRouter
@@ -39,7 +41,7 @@ export function SettingsScreen(props: SettingsProps) {
 
 const PROVIDER: Record<string, string> = { openrouter: 'OpenRouter', anthropic: 'Anthropic', openai: 'OpenAI', ollama: 'Ollama', mock: 'Demo' };
 
-function Settings({ onClose, look = defaultLook, onLookChange, onSettingsChange, initialPage = 'root', extra, phone, renderStack, keys }: SettingsProps) {
+function Settings({ onClose, look = defaultLook, onLookChange, onSettingsChange, initialPage = 'root', extra, phone, renderStack, keys, themePref, onThemePick }: SettingsProps) {
   const { api, t, theme, lang } = useK();
   const [stack, setStack] = useState<Page[]>(initialPage === 'root' ? ['root'] : ['root', initialPage]);
   const push = (p: Page) => setStack((s) => [...s, p]);
@@ -91,7 +93,7 @@ function Settings({ onClose, look = defaultLook, onLookChange, onSettingsChange,
         {/* Tema: Açık / Koyu / Sistem hap seçici (Iconly Quick Settings), siyah gösterge seçime kayar. */}
         <View style={{ gap: space.s }}>
           <Text accessibilityRole="header" style={{ ...type.title3, color: theme.colors.text, paddingHorizontal: space.xs }}>{t('set.theme')}</Text>
-          <HapSel label={t('set.theme')} value={(settings.theme || 'auto') as 'auto' | 'light' | 'dark'} onChange={(v) => save({ theme: v })}
+          <HapSel label={t('set.theme')} value={(themePref || settings.theme || 'auto') as 'auto' | 'light' | 'dark'} onChange={(v) => { onThemePick?.(v); save({ theme: v }); }}
             options={[['light', t('set.light')], ['dark', t('set.dark')], ['auto', t('set.auto')]]} />
         </View>
         <Section title={t('set.style')} hint={t('set.style.dev')}>
@@ -119,8 +121,10 @@ function Settings({ onClose, look = defaultLook, onLookChange, onSettingsChange,
       <>
         <Section hint={t('set.notify.h')}><Toggle label={t('set.notify')} value={!!settings.notify} onChange={(v) => save({ notify: v })} /></Section>
         <Section title={t('set.nscope')} hint={t('set.nscope.h')}>
-          {['important', 'approved', 'school', 'all', 'off'].map((k) => <Row key={k} label={t(`nscope.${k}`)} selected={(settings.notify_scope || 'important') === k} onPress={() => save({ notify_scope: k })} />)}
+          {/* 'vip' yalnız v0.7 motorda (vip_senders ayarı varsa). */}
+          {['important', ...(settings.vip_senders ? ['vip'] : []), 'approved', 'school', 'all', 'off'].map((k) => <Row key={k} label={t(`nscope.${k}`)} selected={(settings.notify_scope || 'important') === k} onPress={() => save({ notify_scope: k })} />)}
         </Section>
+        {settings.vip_senders ? <VipList list={settings.vip_senders} save={(l) => save({ vip_senders: l })} /> : null}
         <Section title={t('set.quiet')} hint={t('set.quiet.h')}>
           {[...new Set(['', '22:00-07:00', '23:00-07:00', '00:00-08:00', settings.quiet_hours || ''])].map((q) => (
             <Row key={q || 'off'} label={q || t('set.off')} selected={(settings.quiet_hours || '') === q} onPress={() => save({ quiet_hours: q, quiet_tz_offset: new Date().getTimezoneOffset() })} />))}
@@ -417,5 +421,25 @@ function TemplatesPane({ back }: { back: () => void }) {
       ) : <Note>{t('tpl.none')}</Note>}
       <Btn kind="primary" label={t('tpl.new')} onPress={() => open(null)} />
     </Screen>
+  );
+}
+
+/** Önemli kişiler (vip_senders, API.md §12 v0.7): adres ekle / çıkar; motor tam listeyi yazar. */
+function VipList({ list, save }: { list: string[]; save: (l: string[]) => void }) {
+  const { t } = useK();
+  const [add, setAdd] = useState('');
+  const ok = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(add.trim());
+  return (
+    <>
+      <Section title={t('set.vips')} hint={t('set.vips.h')}>
+        {list.length ? list.map((e) => <Row key={e} label={e} left={<Avatar who={{ name: '', email: e }} size={32} />}
+          right={<Btn small kind="danger" label={t('set.vips.remove')} onPress={() => save(list.filter((x) => x !== e))} />} />)
+          : <Row label={t('set.vips.none')} />}
+      </Section>
+      <View style={{ flexDirection: 'row', gap: space.s, alignItems: 'flex-end' }}>
+        <View style={{ flex: 1 }}><Field label={t('set.vips.add')} value={add} onChange={setAdd} keyboard="email-address" placeholder="ad@example.com" /></View>
+        <Btn kind="primary" label={t('compose.suggest.pick')} disabled={!ok} onPress={() => { save([...new Set([...list, add.trim().toLowerCase()])]); setAdd(''); }} />
+      </View>
+    </>
   );
 }

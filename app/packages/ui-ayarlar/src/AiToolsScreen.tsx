@@ -106,9 +106,9 @@ function Summary({ text, left, total }: { text?: string; left: number; total: nu
         <Text style={{ ...type.sub, flex: 1, color: c.text3, textTransform: 'capitalize' }}>{date}</Text>
         <Icon name="sparkles" size={18} color={c.accent} />
       </View>
-      {/* Büyük sayı: kalan iş, soluk birim: toplam; altında tek cümle (sayaç metni). */}
+      {/* Büyük sayı: yapılan, soluk birim: "/ toplam yapıldı"; çubuk yapılanla dolar; altında kalan iş cümlesi. */}
       <View accessibilityLiveRegion="polite" style={{ gap: space.xs }}>
-        <Stat big n={left} unit={`/ ${total}`} label={left ? t('today.todo.n', { n: left }) : t('today.todo.all')} />
+        <Stat big n={total - left} unit={`/ ${total} ${t('today.done.unit')}`} label={`${total - left} / ${total} ${t('today.done.unit')}`} />
         <Text style={{ ...type.headline, color: c.text }}>{left ? t('today.todo.n', { n: left }) : t('today.todo.all')}</Text>
       </View>
       <View accessibilityElementsHidden style={{ height: 10, borderRadius: 5, backgroundColor: c.track, overflow: 'hidden' }}>

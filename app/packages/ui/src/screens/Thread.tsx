@@ -6,14 +6,15 @@ import { t, errText } from '../i18n';
 import { useTheme, card, radius, screenBg, size, space, type } from '../theme';
 import { fmtFull, fmtShort, fmtSize, nameOf } from '../format';
 import { Avatar, Chip, Empty, Icon, IconButton } from '../ui';
-import { Pager } from '../motion';
+import { Pager, Sheet } from '../motion';
+import { ContactCard, InviteCard, VipBadge } from './People';
 import { nativeChrome, useNavHeader } from '../nav';
 import { QuickReply, type Option } from './Mobile';
 import { MailBody } from './MailBody';
 import { Pill, unsubQuestion, unsubscribe, type Notify } from './Tools';
 import { ThreadAi, useThreadAi, type AiAct, type AiState } from './Ai';
 import { copyText } from '../clipboard';
-import { ApiError, type Account, type AiSource, type KumruClient, type Message, type Thread as Th } from '../api';
+import { ApiError, type Account, type Addr, type AiSource, type KumruClient, type Message, type Thread as Th } from '../api';
 
 type Props = {
   client: KumruClient; id: number; phone: boolean; accounts: Account[]; backLabel?: string; onBack?: () => void;
@@ -21,10 +22,12 @@ type Props = {
   /** Telefon: alttan hızlı yanıt, "Diğer eylemler" alt sayfası, yana kaydırarak önceki/sonraki konuşma. */
   /** AI durumu: konuşmanın AI çubuğu (özet, yanıt öner, çevir, sor) ya da kapalıyken "AI'yı aç". */
   ai?: AiState; onAsk?: () => void;
+  /** Kişi kartındaki "Postalarını göster": arama sorgusuyla listeye döner. */
+  onSearch?: (q: string) => void;
   mobile?: { aiDraft: boolean; onMore: (th: Th) => void; onAiMenu?: (acts: AiAct[]) => void; options: (th: Th) => Option[]; onSent: (id: number) => void; onPrev?: () => void; onNext?: () => void };
 };
 
-export function ThreadView({ client, id, phone, accounts, backLabel, onBack, act, onReply, notify, reloadKey, mobile, ai, onAsk }: Props) {
+export function ThreadView({ client, id, phone, accounts, backLabel, onBack, act, onReply, notify, reloadKey, mobile, ai, onAsk, onSearch }: Props) {
   const { c } = useTheme();
   const [data, setData] = useState<{ thread: Th; messages: Message[]; auto_summary?: boolean } | null>(null);
   // Özet dayanağı: o posta düz metin olarak açılır, alıntı vurgulanır ve oraya kaydırılır.
@@ -35,6 +38,7 @@ export function ThreadView({ client, id, phone, accounts, backLabel, onBack, act
   const [open, setOpen] = useState<Set<number>>(new Set());
   const [suggest, setSuggest] = useState(0);   // "Yanıt öner" basıldı: alttaki yanıt kutusu önerileri yükler
   const mine = new Set(accounts.map((a) => a.email.toLowerCase()));
+  const [who, setWho] = useState<Addr | null>(null);   // kişi kartı açık
 
   const load = async (images = false) => {
     try {
@@ -108,6 +112,7 @@ export function ThreadView({ client, id, phone, accounts, backLabel, onBack, act
             {th!.category ? <Chip text={t(`cat.${th!.category}`)} /> : null}
             {th!.needs_reply ? <Chip text={t('row.needs_reply')} tone="reply" /> : null}
             {th!.muted ? <Chip text={t('row.muted')} /> : null}
+            {th!.vip ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.xs }}><VipBadge /><Chip text={t('vip')} /></View> : null}
           </View>
           {th!.reminded ? (
             <View accessibilityRole="alert" style={{ flexDirection: 'row', alignItems: 'center', gap: space.s, marginVertical: space.s, padding: space.m, borderRadius: radius.tile, backgroundColor: c.warnSoft }}>
@@ -122,13 +127,18 @@ export function ThreadView({ client, id, phone, accounts, backLabel, onBack, act
               onLayoutY={(y) => { cardY.current[m.id] = y; }} quote={quote?.message_id === m.id ? quote : null} clearQuote={() => setQuote(null)}
               onQuoteY={(y) => scroll.current?.scrollTo({ y: Math.max(0, (cardY.current[m.id] || 0) + y - 96), animated: true })}
               toggle={() => setOpen((s) => { const n = new Set(s); if (n.has(m.id)) n.delete(m.id); else n.add(m.id); return n; })}
-              onReply={onReply} notify={notify} onUnsub={() => unsub(m)} onUnblock={() => unblock(m)}
+              onReply={onReply} notify={notify} onUnsub={() => unsub(m)} onUnblock={() => unblock(m)} client={client} onContact={mine.has(m.from.email.toLowerCase()) ? undefined : () => setWho(m.from)}
               showImages={() => load(true)}
               alwaysImages={() => client.allowImages(m.from.email).then(() => { notify(t('img.always.done', { who: nameOf(m.from) })); load(); }).catch(() => notify(t('err.internal')))} />
           ))}
         </ScrollView>
         </Pager>
       )}
+      {who ? (
+        <Sheet onClosed={() => setWho(null)} scrim={c.scrim} style={{ backgroundColor: c.raised, borderTopLeftRadius: radius.block, borderTopRightRadius: radius.block, maxHeight: '86%' }}>
+          <ContactCard client={client} who={who} notify={notify} onChanged={() => load()} onSearch={onSearch ? (q) => { setWho(null); onSearch(q); } : undefined} />
+        </Sheet>
+      ) : null}
       {mobile && last && canReply ? (
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <QuickReply key={last.id} client={client} last={last} aiDraft={mobile.aiDraft} suggest={suggest}
@@ -144,7 +154,8 @@ export function ThreadView({ client, id, phone, accounts, backLabel, onBack, act
   );
 }
 
-function MessageCard({ m, me, open, phone, toggle, onReply, notify, showImages, alwaysImages, quote, clearQuote, onLayoutY, onQuoteY, onUnsub, onUnblock }: {
+function MessageCard({ m, me, open, phone, toggle, onReply, notify, showImages, alwaysImages, quote, clearQuote, onLayoutY, onQuoteY, onUnsub, onUnblock, client, onContact }: {
+  client: KumruClient; onContact?: () => void;
   m: Message; me: boolean; open: boolean; phone: boolean; toggle: () => void; onReply: Props['onReply']; notify: Notify; onUnsub: () => void; onUnblock: () => void;
   showImages: () => void; alwaysImages: () => void;
   quote?: AiSource | null; clearQuote?: () => void; onLayoutY?: (y: number) => void; onQuoteY?: (y: number) => void;
@@ -165,7 +176,7 @@ function MessageCard({ m, me, open, phone, toggle, onReply, notify, showImages, 
         </View>
       ) : null}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.m }}>
-        <Avatar who={m.from} size={size.avatar} />
+        {onContact ? <Pressable accessibilityRole="button" accessibilityLabel={`${t('contact.open')}: ${who}`} onPress={onContact} hitSlop={space.xs}><Avatar who={m.from} size={size.avatar} /></Pressable> : <Avatar who={m.from} size={size.avatar} />}
         <Pressable accessibilityRole="button" accessibilityLabel={t('thread.msgFrom', { who })} accessibilityState={{ expanded: open }} onPress={toggle} style={{ flex: 1, minWidth: 0, minHeight: size.hit, justifyContent: 'center' }}>
           <Text numberOfLines={1} style={{ ...type.headline, color: c.text }}>{who}</Text>
           <Text numberOfLines={1} style={{ ...type.foot, color: c.text3 }}>{open ? m.from.email : m.text.replace(/\s+/g, ' ').slice(0, 140)}</Text>
@@ -211,6 +222,7 @@ function MessageCard({ m, me, open, phone, toggle, onReply, notify, showImages, 
               <Pressable accessibilityRole="button" onPress={alwaysImages} hitSlop={6}><Text style={{ ...type.foot, color: c.accent }}>{t('img.always')}</Text></Pressable>
             </View>
           ) : null}
+          {m.calendar ? <InviteCard client={client} messageId={m.id} cal={m.calendar} notify={notify} /> : null}
           {quote ? <QuoteBody text={m.text} q={quote} onY={(y) => onQuoteY?.(bodyY.current + y)} onFull={() => clearQuote?.()} /> : <MailBody html={m.html_view} text={m.text} />}
           {files.length ? (
             <View style={{ gap: space.s }}>

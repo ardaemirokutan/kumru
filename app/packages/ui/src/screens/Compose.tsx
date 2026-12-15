@@ -5,12 +5,17 @@ import { Text, TextInput } from '../text';
 import { t, errText } from '../i18n';
 import { useTheme, card, hair, radius, screenBg, size, space, type } from '../theme';
 import { addrText, fmtFull } from '../format';
-import { Button, Icon, IconButton } from '../ui';
+import { Avatar, Button, Icon, IconButton } from '../ui';
 import { AiError, AiSetup, Skeleton, type AiState } from './Ai';
 import { snoozeTimes } from './Mobile';
 import { ApiError, type Account, type Addr, type ComposeBody, type Draft, type KumruClient } from '../api';
 
 export type ComposeReq = { mode: 'new' | 'reply' | 'reply_all' | 'forward'; messageId?: number; draft?: Draft };
+/** Alıcı kutusundaki son (yazılmakta olan) adres parçası; öneri buna göre istenir. */
+export const lastToken = (v: string) => (v.split(',').pop() || '').trim();
+/** Öneri seçilince son parça seçilen adresle değişir, ardından ", " gelir. */
+export const pickToken = (v: string, a: Addr) => { const i = v.lastIndexOf(','); return `${i < 0 ? '' : `${v.slice(0, i + 1)} `}${addrText(a)}, `; };
+let noContacts = false;   // eski motor (uç yok): öneri bu oturumda bir daha istenmez
 const list = (v?: (string | Addr)[]) => (v || []).map((x) => (typeof x === 'string' ? x : addrText(x))).join(', ');
 
 type Props = {
@@ -63,6 +68,21 @@ export function Compose({ client, req, accounts, onClose, onSent, notify, ai, cl
   const loadTpls = () => { setTplErr(false); client.request<{ templates: Template[] }>('GET', '/api/templates').then((r) => setTpls(r.templates), () => setTplErr(true)); };
   useEffect(() => { if (opts && !tpls) loadTpls(); }, [opts]);   // eslint-disable-line react-hooks/exhaustive-deps
   const [rw, setRw] = useState<null | { mode?: RwMode; src?: string; out?: string; err?: Error; busy?: boolean }>(null);
+  // Alıcı önerisi (API.md §9): odaktaki Kime/Bilgi kutusunun son parçası için, 200 ms bekleyip en çok 5 kişi.
+  const [focus, setFocus] = useState<string | null>(null);
+  const [sug, setSug] = useState<Addr[]>([]);
+  const sugKey = focus === 'to' || focus === 'cc' ? focus : null;
+  const sugQ = sugKey ? lastToken(f[sugKey]) : '';
+  useEffect(() => {
+    setSug([]);
+    if (!sugKey || !sugQ || noContacts || !client.contacts) return;
+    let live = true;
+    const h = setTimeout(() => {
+      client.contacts(sugQ, 5).then((r) => { if (live) setSug(r.contacts.filter((a) => !f[sugKey].toLowerCase().includes(a.email.toLowerCase()))); },
+        (e) => { if (e instanceof ApiError && e.status === 404) noContacts = true; });
+    }, 200);
+    return () => { live = false; clearTimeout(h); };
+  }, [sugKey, sugQ]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (req.mode === 'new' || d || !req.messageId) return;
@@ -213,7 +233,7 @@ export function Compose({ client, req, accounts, onClose, onSent, notify, ai, cl
   const field = (label: string, k: 'to' | 'cc' | 'subject', props: object = {}) => (
     <View style={{ flexDirection: 'row', alignItems: 'center', borderTopWidth: k === 'to' && accounts.length < 2 ? 0 : hair, borderTopColor: c.line, minHeight: size.hit + 8, gap: space.s, paddingHorizontal: space.l }}>
       <Text style={{ ...type.sub, color: c.text3, width: 64 }}>{label}</Text>
-      <TextInput value={f[k]} onChangeText={set(k)} accessibilityLabel={label} editable={ready} placeholderTextColor={c.text3}
+      <TextInput value={f[k]} onChangeText={set(k)} accessibilityLabel={label} editable={ready} placeholderTextColor={c.text3} onFocus={() => setFocus(k)}
         style={{ ...type.body, flex: 1, color: c.text, minHeight: size.hit, outlineStyle: 'none' } as never} {...props} />
       {k === 'to' && !showCc ? <Pressable accessibilityRole="button" onPress={() => setShowCc(true)} hitSlop={space.s}><Text style={{ ...type.sub, fontWeight: '600', color: c.accent }}>{t('compose.cc')}</Text></Pressable> : null}
     </View>
@@ -245,10 +265,25 @@ export function Compose({ client, req, accounts, onClose, onSent, notify, ai, cl
         {showCc ? field(t('compose.cc'), 'cc', { keyboardType: 'email-address', autoCapitalize: 'none', autoCorrect: false }) : null}
         {field(t('compose.subject'), 'subject')}
         </View>
+        {sug.length && sugKey ? (
+          <View accessibilityLabel={t('compose.suggest')} style={{ ...card(c, radius.card), marginTop: space.s, padding: space.xs + 2 }}>
+            {sug.map((a) => (
+              <Pressable key={a.email} accessibilityRole="button" accessibilityLabel={`${t('compose.suggest.pick')}: ${addrText(a)}`}
+                onPress={() => { set(sugKey)(pickToken(f[sugKey], a)); setSug([]); }}
+                style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: space.m, minHeight: size.hit + 8, paddingHorizontal: space.m, borderRadius: radius.tile, backgroundColor: pressed ? c.surface2 : 'transparent' })}>
+                <Avatar who={a} size={size.iconS + 8} />
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text numberOfLines={1} style={{ ...type.headline, color: c.text }}>{a.name || a.email}</Text>
+                  {a.name ? <Text numberOfLines={1} style={{ ...type.foot, color: c.text3 }}>{a.email}</Text> : null}
+                </View>
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
         {optPanel}
         {aiPanel}
         <TextInput value={f.text} onChangeText={set('text')} multiline editable={ready} accessibilityLabel={t('compose.body')} placeholder={t('compose.body.ph')} placeholderTextColor={c.text3}
-          textAlignVertical="top" onSelectionChange={(e) => { caret.current = e.nativeEvent.selection; }} autoFocus={req.mode === 'reply' || req.mode === 'reply_all'}
+          textAlignVertical="top" onFocus={() => setFocus('text')} onSelectionChange={(e) => { caret.current = e.nativeEvent.selection; }} autoFocus={req.mode === 'reply' || req.mode === 'reply_all'}
           style={{ ...card(c, radius.card), ...type.read, minHeight: 320, marginTop: space.s, color: c.text, padding: space.l, outlineStyle: 'none' } as never} />
       </ScrollView>
     </KeyboardAvoidingView>
