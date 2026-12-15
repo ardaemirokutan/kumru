@@ -34,6 +34,31 @@ describe('Daha eskileri getir', () => {
     expect(await screen.findByText(t('older.none'))).toBeTruthy();
     expect(request).toHaveBeenCalledWith('POST', '/api/folders/7/older', {});
   });
+  it('indirme bitince yüklü sayfalar korunur: liste yüklü sayı + inen kadar limitle yeniden çekilir', async () => {
+    const limits: number[] = [];
+    const many = Array.from({ length: 60 }, (_, i) => ({ ...th, id: i + 1, subject: `K${i + 1}` }));
+    render(<MailList client={{ threads: async (p: any) => { limits.push(p.limit); return { threads: many, next_cursor: null }; }, request: async () => ({ loaded: 30 }) } as any}
+      route={{ box: 'inbox', tab: 'important', q: '' } as any} go={jest.fn()} counts={{ inbox: {} }} accounts={[{ id: 1, email: 'd@example.com' }]}
+      folders={[{ id: 7, account_id: 1, path: 'INBOX', name: 'INBOX', role: 'inbox', synced: true, total: 1, unread: 0 }]}
+      openId={null} onOpen={jest.fn()} onOpenDraft={jest.fn()} act={jest.fn()} reloadKey={0} touch={false} phone={false} notify={jest.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: t('older') }));
+    await waitFor(() => expect(limits).toEqual([50, 90]));
+  });
+  it('indirme sürerken rota değişirse eski rotanın yeniden yüklemesi çalışmaz', async () => {
+    let done!: (v: any) => void;
+    const calls: any[] = [];
+    const client = { threads: async (p: any) => { calls.push(p); return { threads: [th], next_cursor: null }; }, request: () => new Promise((r) => { done = r; }) } as any;
+    const props = { client, go: jest.fn(), counts: { inbox: {} }, accounts: [{ id: 1, email: 'd@example.com' }],
+      folders: [{ id: 7, account_id: 1, path: 'INBOX', name: 'INBOX', role: 'inbox', synced: true, total: 1, unread: 0 }],
+      openId: null, onOpen: jest.fn(), onOpenDraft: jest.fn(), act: jest.fn(), reloadKey: 0, touch: false, phone: false, notify: jest.fn() } as any;
+    const { rerender } = render(<MailList {...props} route={{ box: 'inbox', tab: 'important', q: '' }} />);
+    fireEvent.click(await screen.findByRole('button', { name: t('older') }));
+    rerender(<MailList {...props} route={{ box: 'inbox', tab: 'other', q: '' }} />);
+    await waitFor(() => expect(calls.length).toBe(2));
+    done({ loaded: 5 });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(calls.length).toBe(2);
+  });
   it('eski motorda (404) düğme gizlenir', async () => {
     mk(jest.fn(async () => { throw new ApiError(404, 'not_found'); }));
     fireEvent.click(await screen.findByRole('button', { name: t('older') }));

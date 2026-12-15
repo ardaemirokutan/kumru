@@ -86,7 +86,7 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
     folder_id: route.box === 'folder' ? route.folderId : undefined, account_id: route.accountId, limit: 50,
   }), [key]);
 
-  const load = useCallback(async (more = false) => {
+  const load = useCallback(async (more = false, limit = 50) => {
     const my = ++seq.current;
     try {
       if (route.box === 'drafts' && !route.q) {
@@ -102,7 +102,7 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
       }
       if (route.box === 'screener' && !route.q && !more) client.request<{ senders: Pending[] }>('GET', '/api/screener').then((d) => { if (my === seq.current) setSenders(d.senders); }, () => {});
       else if (!more) setSenders([]);
-      const p = { ...params(), cursor: more ? cursor : undefined };
+      const p = { ...params(), limit, cursor: more ? cursor : undefined };
       // Aramada /api/search (süzgeçler + vurgulanacak parçalar); eski motorda yoksa düz liste.
       const r = route.q ? await client.search(p).catch((e) => { if (e instanceof ApiError && e.status === 404) return client.threads(p); throw e; }) : await client.threads(p);
       if (my !== seq.current) return;
@@ -112,6 +112,10 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
     } catch (e) { if (my === seq.current) setError((e as { code?: string })?.code === 'offline' ? 'offline' : 'error'); } finally { if (my === seq.current) { setLoading(false); setRefreshing(false); } }
   }, [client, params, cursor]);
 
+  // Eski posta indirmesi biterken rota değişmiş olabilir: en güncel yükleyici ve rota anahtarı ref'ten okunur.
+  const loadRef = useRef(load); loadRef.current = load;
+  const keyRef = useRef(key); keyRef.current = key;
+  const countRef = useRef(0); countRef.current = threads.length;
   useEffect(() => {
     setLoading(true); setSel(new Set()); setPicking(false); setAll(false);
     if (route.q !== query) { setQ(route.q); setFt([]); setSfOpen(null); }   // dışarıdan değişti (sekme, temizle)
@@ -274,6 +278,9 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
   const emptyIcon = route.box === 'inbox' ? (firstSync ? 'download' : 'check') : EMPTY_ICON[route.box] || 'inbox';
   // "Daha eskileri getir" (API.md §5): yalnız klasörlere bağlı kutularda, aramada değil; eski motorda (404) düğme kendini gizler.
   const olderIds = route.q ? [] : folders.filter((f) => f.synced !== false && (route.box === 'folder' ? f.id === route.folderId : f.role === route.box && (!route.accountId || f.account_id === route.accountId)) && !['drafts', 'outbox', 'screener'].includes(route.box)).map((f) => f.id);
+  // Yüklü sayfalar korunur: liste, yüklü sayı + inen kadar (en çok 200) büyütülerek yeniden çekilir; rota değiştiyse sonuç yok sayılır.
+  const older = olderIds.length ? <OlderMail key={olderIds.join()} client={client} ids={olderIds} notify={notify} rk={key}
+    onLoaded={(rk, n) => { if (rk === keyRef.current) loadRef.current(false, Math.min(200, Math.max(50, countRef.current + n))); }} /> : null;
   const footer = loading ? <ListSkeleton phone={phone} />
     : error ? <Empty icon="alert" warn title={t(error === 'offline' ? 'list.offline' : 'list.error')} detail={error === 'offline' ? t('err.offline') : undefined} action={{ label: t('retry'), run: retry }} />
     : drafts ? (drafts.length ? null : <Empty icon="draft" title={t('empty.drafts.t')} detail={t('empty.drafts.d')} />)
@@ -282,9 +289,9 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
     : !threads.length ? (route.q
       ? <Empty icon="search" title={t('empty.search.q', { q: route.q })} detail={t('empty.search.d')}
           action={{ secondary: true, label: t('search.clear'), run: () => { setQ(''); go(tabs?.search ? { box: 'all', q: '' } : { box: 'inbox', q: '' }); } }} />
-      : <Empty icon={emptyIcon} title={t(`${emptyKey}.t`)} detail={t(`${emptyKey}.d`)} />)
+      : <><Empty icon={emptyIcon} title={t(`${emptyKey}.t`)} detail={t(`${emptyKey}.d`)} />{older}</>)
     : !cursor ? <><Text style={{ ...type.foot, textAlign: 'center', color: c.text3, paddingTop: space.l }}>{t('list.end')}</Text>
-      {olderIds.length ? <OlderMail key={olderIds.join()} client={client} ids={olderIds} notify={notify} onLoaded={() => load(false)} /> : null}</> : null;
+      {older}</> : null;
 
   // Screener kararı: "Geri al" kararı siler (pending), gönderici yeniden onay bekler (API.md §11).
   const decide = async (s: Pending, d: 'accept' | 'block') => {
@@ -373,7 +380,7 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
 }
 
 /** Liste sonunda "Daha eskileri getir": kutunun klasörlerinde sunucudan daha eski postaları indirir; 0 inerse "daha eski posta yok". */
-function OlderMail({ client, ids, notify, onLoaded }: { client: KumruClient; ids: number[]; notify: Notify; onLoaded: () => void }) {
+function OlderMail({ client, ids, notify, rk, onLoaded }: { client: KumruClient; ids: number[]; notify: Notify; rk: string; onLoaded: (rk: string, n: number) => void }) {
   const { c } = useTheme();
   const [st, setSt] = useState<'idle' | 'busy' | 'none' | 'hidden'>('idle');
   const run = async () => {
@@ -381,7 +388,7 @@ function OlderMail({ client, ids, notify, onLoaded }: { client: KumruClient; ids
     try {
       let n = 0;
       for (const id of ids) n += (await client.request<{ loaded: number }>('POST', `/api/folders/${id}/older`, {})).loaded || 0;
-      if (n > 0) { notify(t('older.loaded', { n })); setSt('idle'); onLoaded(); } else setSt('none');
+      if (n > 0) { notify(t('older.loaded', { n })); setSt('idle'); onLoaded(rk, n); } else setSt('none');
     } catch (e) { if (e instanceof ApiError && (e.status === 404 || e.status === 405)) setSt('hidden'); else { setSt('idle'); notify(errText(e as Error)); } }
   };
   if (st === 'hidden') return null;

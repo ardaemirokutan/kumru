@@ -44,6 +44,7 @@ try {
   await shot('paylas');
   await p.getByRole('button', { name: 'Ertele' }).first().click();
   await p.getByRole('button', { name: 'Tarih ve saat seç' }).click();
+  await p.getByRole('button', { name: new Date(Date.now() + 864e5).toLocaleDateString('tr-TR', { weekday: 'short', day: 'numeric', month: 'short' }) }).click();   // yarın: 18:00 geçmişte kalmasın
   await p.getByRole('button', { name: '18:00' }).click();
   await shot('ertele-ozel');
   await ctx.close();
