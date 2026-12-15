@@ -140,6 +140,41 @@ export function snoozeTimes(now = new Date()) {
   return out;
 }
 
+/** Özel tarih/saat seçici (yerli paket yok): 14 günlük gün çipleri + saat ızgarası. Geçmiş saatler kapalı. */
+export const WHEN_HOURS = [6, 7, 8, 9, 10, 12, 14, 16, 17, 18, 20, 22];
+export function whenDays(now = new Date(), n = 14): number[] {
+  return Array.from({ length: n }, (_, i) => { const d = new Date(now); d.setDate(d.getDate() + i); d.setHours(0, 0, 0, 0); return d.getTime(); });
+}
+export const whenAt = (day: number, hour: number) => { const d = new Date(day); d.setHours(hour, 0, 0, 0); return d.getTime(); };
+export function WhenPicker({ label, onPick, onCancel, now = new Date() }: { label: string; onPick: (at: number) => void; onCancel?: () => void; now?: Date }) {
+  const { c } = useTheme();
+  const days = whenDays(now);
+  const [day, setDay] = useState(days[0]);
+  const [hour, setHour] = useState<number | null>(null);
+  const loc = lang() === 'tr' ? 'tr-TR' : 'en-US';
+  const chip = (key: string, text: string, on: boolean, off: boolean, run: () => void) => (
+    <Pressable key={key} accessibilityRole="button" accessibilityState={{ selected: on, disabled: off }} disabled={off} onPress={run}
+      style={({ pressed }) => [on ? { backgroundColor: c.ink } : { backgroundColor: c.tile }, { minHeight: size.hit, paddingHorizontal: space.l, borderRadius: radius.full, justifyContent: 'center', opacity: off ? 0.35 : 1, transform: [{ scale: pressed ? 0.97 : 1 }] }] as never}>
+      <Text style={{ ...type.sub, fontWeight: '600', color: on ? c.onInk : c.text }}>{text}</Text>
+    </Pressable>
+  );
+  const ok = hour != null && whenAt(day, hour) > now.getTime();
+  return (
+    <View style={{ gap: space.m, paddingHorizontal: space.l, paddingBottom: space.s }}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space.s }} keyboardShouldPersistTaps="handled">
+        {days.map((d) => chip(`d${d}`, new Date(d).toLocaleDateString(loc, { weekday: 'short', day: 'numeric', month: 'short' }), d === day, false, () => setDay(d)))}
+      </ScrollView>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.s }}>
+        {WHEN_HOURS.map((h) => chip(`h${h}`, `${String(h).padStart(2, '0')}:00`, hour === h, whenAt(day, h) <= now.getTime(), () => setHour(h)))}
+      </View>
+      <View style={{ flexDirection: 'row', gap: space.s }}>
+        <Button label={label} disabled={!ok} onPress={() => onPick(whenAt(day, hour!))} />
+        {onCancel ? <Button kind="secondary" label={t('cancel')} onPress={onCancel} /> : null}
+      </View>
+    </View>
+  );
+}
+
 /** Basılı tutunca açılan sayfanın üstündeki önizleme (gönderen, konu, son postanın başı); eylemler altında (OptionSheet). */
 export function Peek({ client, th, mine }: { client: KumruClient; th: Thread; mine: Set<string> }) {
   const { c } = useTheme();

@@ -133,6 +133,16 @@ export function ToolList({ client, box, phone, notify, onOpen, onChanged, onMenu
     } catch (e) { notify(errText(e as Error)); }
   };
 
+  // "Hep Bülten'e koy" (API.md §17.1): kural kurulur ya da (açıksa) silinir.
+  const news = async (s: Sub) => {
+    const who = s.name || s.email;
+    try {
+      if (s.newsletter_rule_id) { await client.request('DELETE', `/api/rules/${s.newsletter_rule_id}`); notify(t('subs.news.off', { who })); }
+      else { await client.request('POST', '/api/rules', { description: `${who} → ${t('cat.newsletter')}`, rule: { match: { from: s.email }, category: 'newsletter' } }); notify(t('subs.news.on', { who })); }
+      load(false); onChanged?.();
+    } catch (e) { notify(errText(e as Error)); }
+  };
+
   const chipItems: [string, string][] = subs
     ? [['', t('subs.all')], ['inbox', t('subs.inbox')], ['unread', t('subs.unread')]]
     : [['', t('subs.all')], ...FILE_TYPES.map((k) => [k, t(`files.t.${k}`)] as [string, string])];
@@ -162,7 +172,7 @@ export function ToolList({ client, box, phone, notify, onOpen, onChanged, onMenu
         contentInsetAdjustmentBehavior={native ? 'automatic' : undefined} ListHeaderComponent={header} ListFooterComponent={footer}
         onEndReachedThreshold={0.5} onEndReached={() => { if (!subs && cursor) load(true); }}
         renderItem={({ item }) => (subs
-          ? <SubRow s={item as Sub} asking={ask === (item as Sub).email} onAsk={() => setAsk((item as Sub).email)} onCancel={() => setAsk(null)} onLeave={() => leave(item as Sub)} onArchive={() => archiveAll(item as Sub)} />
+          ? <SubRow s={item as Sub} asking={ask === (item as Sub).email} onAsk={() => setAsk((item as Sub).email)} onCancel={() => setAsk(null)} onLeave={() => leave(item as Sub)} onArchive={() => archiveAll(item as Sub)} onNews={() => news(item as Sub)} />
           : <FileRow a={item as FileItem} onPress={() => onOpen((item as FileItem).thread_id)} />)} />
     </View>
   );
@@ -172,7 +182,7 @@ const rowBox = (_c: ReturnType<typeof useTheme>['c']) => ({ flex: 1, minWidth: 0
 // Satır kartı (gelen kutusu satırlarıyla aynı yüzey)
 const rowCard = (c: ReturnType<typeof useTheme>['c']) => ({ ...card(c, radius.card), flexDirection: 'row' as const, gap: space.m, padding: space.l, marginHorizontal: space.l, marginBottom: space.s });
 
-function SubRow({ s, asking, onAsk, onCancel, onLeave, onArchive }: { s: Sub; asking: boolean; onAsk: () => void; onCancel: () => void; onLeave: () => void; onArchive: () => void }) {
+function SubRow({ s, asking, onAsk, onCancel, onLeave, onArchive, onNews }: { s: Sub; asking: boolean; onAsk: () => void; onCancel: () => void; onLeave: () => void; onArchive: () => void; onNews: () => void }) {
   const { c } = useTheme();
   const who = s.name || s.email, u = s.unsubscribe;
   const meta = [t('subs.count', { n: s.count }), s.in_inbox ? t('subs.in_inbox', { n: s.in_inbox }) : '', s.unread ? t('n.unread', { n: s.unread }) : ''].filter(Boolean).join(' · ');
@@ -198,6 +208,7 @@ function SubRow({ s, asking, onAsk, onCancel, onLeave, onArchive }: { s: Sub; as
         ) : (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.s, marginTop: space.s }}>
             {question ? <Pill label={t('subs.leave')} a11y={t('subs.leave.h', { who })} onPress={onAsk} /> : null}
+            <Pill primary={!!s.newsletter_rule_id} label={t('subs.news')} a11y={t('subs.news.h')} onPress={onNews} />
             {s.in_inbox ? <Pill label={t('subs.archive')} a11y={t('subs.archive.h', { n: s.in_inbox })} onPress={onArchive} /> : null}
           </View>
         )}

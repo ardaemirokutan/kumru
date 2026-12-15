@@ -7,7 +7,7 @@ import { useTheme, card, hair, radius, screenBg, size, space, type } from '../th
 import { addrText, fmtFull } from '../format';
 import { Avatar, Button, Icon, IconButton } from '../ui';
 import { AiError, AiSetup, Skeleton, type AiState } from './Ai';
-import { snoozeTimes } from './Mobile';
+import { WhenPicker, snoozeTimes } from './Mobile';
 import { ApiError, type Account, type Addr, type ComposeBody, type Draft, type KumruClient } from '../api';
 
 export type ComposeReq = { mode: 'new' | 'reply' | 'reply_all' | 'forward'; messageId?: number; draft?: Draft };
@@ -46,8 +46,8 @@ export function ownPart(v: string): string {
 export function Compose({ client, req, accounts, onClose, onSent, notify, ai, closeRef }: Props) {
   const { c } = useTheme();
   const d = req.draft;
-  const [f, setF] = useState({ to: list(d?.to), cc: list(d?.cc), subject: d?.subject || '', text: d?.text || '' });
-  const [showCc, setShowCc] = useState(!!d?.cc?.length);
+  const [f, setF] = useState({ to: list(d?.to), cc: list(d?.cc), bcc: list(d?.bcc), subject: d?.subject || '', text: d?.text || '' });
+  const [showCc, setShowCc] = useState(!!d?.cc?.length || !!d?.bcc?.length);
   const [ready, setReady] = useState(req.mode === 'new' || !!d);
   const [busy, setBusy] = useState(false);
   // Arayüzün düzenlemediği alanlar da (gizli alıcı, ekler, iletilen ekler) taslakla birlikte korunur.
@@ -59,6 +59,7 @@ export function Compose({ client, req, accounts, onClose, onSent, notify, ai, cl
   const sending = useRef(false);   // gönderim sürerken otomatik kayıt taslak üretmez (gönderim draft_id'siz gidebilir)
   // Gönderim seçenekleri: sonra gönder (send_at), yanıt gelmezse hatırlat (remind_days), hazır yanıt.
   const [opts, setOpts] = useState(false);
+  const [pickWhen, setPickWhen] = useState(false);
   const [sendAt, setSendAt] = useState<number | null>(null);
   const [remind, setRemind] = useState(d?.remind_days || 0);
   const [tpls, setTpls] = useState<Template[] | null>(null);
@@ -71,7 +72,7 @@ export function Compose({ client, req, accounts, onClose, onSent, notify, ai, cl
   // Alıcı önerisi (API.md §9): odaktaki Kime/Bilgi kutusunun son parçası için, 200 ms bekleyip en çok 5 kişi.
   const [focus, setFocus] = useState<string | null>(null);
   const [sug, setSug] = useState<Addr[]>([]);
-  const sugKey = focus === 'to' || focus === 'cc' ? focus : null;
+  const sugKey = focus === 'to' || focus === 'cc' || focus === 'bcc' ? focus : null;
   const sugQ = sugKey ? lastToken(f[sugKey]) : '';
   useEffect(() => {
     setSug([]);
@@ -89,14 +90,14 @@ export function Compose({ client, req, accounts, onClose, onSent, notify, ai, cl
     client.prefill(req.mode, req.messageId).then((p) => {
       extra.current = { ...(extra.current.remind_days ? { remind_days: extra.current.remind_days } : {}), account_id: p.account_id, reply_to_message_id: p.reply_to_message_id, forward_attachment_ids: p.forward_attachment_ids };
       // İmza alıntının üstüne konur (API.md §9 prefill.signature).
-      setF({ to: list(p.to), cc: list(p.cc), subject: p.subject || '', text: (p.signature ? `\n\n${p.signature}` : '') + (p.text || '') });
+      setF({ to: list(p.to), cc: list(p.cc), bcc: '', subject: p.subject || '', text: (p.signature ? `\n\n${p.signature}` : '') + (p.text || '') });
       if (p.cc?.length) setShowCc(true);
       setReady(true);
     }).catch((e) => { notify(errText(e)); onClose(); });
   }, []);
 
   const fNow = useRef(f); fNow.current = f;   // sıradaki kayıt çalıştığı andaki metni gönderir
-  const body = (): ComposeBody => { const v = fNow.current; return { ...extra.current, to: v.to ? [v.to] : [], cc: v.cc ? [v.cc] : [], subject: v.subject, text: v.text }; };
+  const body = (): ComposeBody => { const v = fNow.current; return { ...extra.current, to: v.to ? [v.to] : [], cc: v.cc ? [v.cc] : [], bcc: v.bcc ? [v.bcc] : [], subject: v.subject, text: v.text }; };
   // Kayıtlar sıraya girer: önceki bitmeden yenisi başlamaz (ilk POST'un kimliği sonrakine geçer, çift taslak olmaz).
   const save = (): Promise<void> => {
     const prev = saving.current;
@@ -210,8 +211,10 @@ export function Compose({ client, req, accounts, onClose, onSent, notify, ai, cl
       {optHead(t('send.later'))}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.s }}>
         {chip('now', t('send.now'), !sendAt, () => setSendAt(null))}
-        {times.map((o) => chip(`at${o.at}`, o.label, sendAt === o.at, () => setSendAt(o.at), fmtFull(o.at)))}
+        {times.map((o) => chip(`at${o.at}`, o.label, sendAt === o.at, () => { setPickWhen(false); setSendAt(o.at); }, fmtFull(o.at)))}
+        {chip('custom', t('time.custom'), pickWhen || (!!sendAt && !times.some((o) => o.at === sendAt)), () => setPickWhen((v) => !v))}
       </View>
+      {pickWhen ? <WhenPicker label={t('send.schedule')} onCancel={() => setPickWhen(false)} onPick={(at) => { setSendAt(at); setPickWhen(false); }} /> : null}
       {optHead(t('remind.title'))}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.s }}>
         {REMIND.map((n) => chip(`r${n}`, n ? t(n === 7 ? 'remind.week' : 'remind.n', { n }) : t('remind.none'), remind === n, () => pickRemind(n)))}
@@ -230,12 +233,12 @@ export function Compose({ client, req, accounts, onClose, onSent, notify, ai, cl
   ) : null;
 
   // Alanlar tek beyaz kartta, aralarında ince ayraç (Iconly şerit grubu).
-  const field = (label: string, k: 'to' | 'cc' | 'subject', props: object = {}) => (
+  const field = (label: string, k: 'to' | 'cc' | 'bcc' | 'subject', props: object = {}) => (
     <View style={{ flexDirection: 'row', alignItems: 'center', borderTopWidth: k === 'to' && accounts.length < 2 ? 0 : hair, borderTopColor: c.line, minHeight: size.hit + 8, gap: space.s, paddingHorizontal: space.l }}>
       <Text style={{ ...type.sub, color: c.text3, width: 64 }}>{label}</Text>
       <TextInput value={f[k]} onChangeText={set(k)} accessibilityLabel={label} editable={ready} placeholderTextColor={c.text3} onFocus={() => setFocus(k)}
         style={{ ...type.body, flex: 1, color: c.text, minHeight: size.hit, outlineStyle: 'none' } as never} {...props} />
-      {k === 'to' && !showCc ? <Pressable accessibilityRole="button" onPress={() => setShowCc(true)} hitSlop={space.s}><Text style={{ ...type.sub, fontWeight: '600', color: c.accent }}>{t('compose.cc')}</Text></Pressable> : null}
+      {k === 'to' && !showCc ? <Pressable accessibilityRole="button" onPress={() => setShowCc(true)} hitSlop={space.s}><Text style={{ ...type.sub, fontWeight: '600', color: c.accent }}>{t('compose.ccbcc')}</Text></Pressable> : null}
     </View>
   );
   const title = t(`compose.title.${req.mode}`);
@@ -263,6 +266,7 @@ export function Compose({ client, req, accounts, onClose, onSent, notify, ai, cl
         ) : null}
         {field(t('compose.to'), 'to', { keyboardType: 'email-address', autoCapitalize: 'none', autoCorrect: false, autoFocus: req.mode === 'new' || req.mode === 'forward' })}
         {showCc ? field(t('compose.cc'), 'cc', { keyboardType: 'email-address', autoCapitalize: 'none', autoCorrect: false }) : null}
+        {showCc ? field(t('compose.bcc'), 'bcc', { keyboardType: 'email-address', autoCapitalize: 'none', autoCorrect: false }) : null}
         {field(t('compose.subject'), 'subject')}
         </View>
         {sug.length && sugKey ? (

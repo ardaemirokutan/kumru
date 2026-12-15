@@ -199,6 +199,7 @@ export const D: Record<string, [string, string]> = {
   'move.mixed': ['Seçilenler farklı hesaplardan; aynı klasöre taşınamaz. Tek hesaptan seçin.', 'The selection spans different accounts and cannot go to one folder. Select from a single account.'],
   'help.g.sel': ['Çoklu seçim', 'Selecting'], 'help.x': ['Konuşmayı seç / bırak', 'Select / deselect'], 'help.shift': ['+ tıklama: aralık seç', '+ click: select a range'], 'help.selact': ['Seçilileri arşivle / sil', 'Archive / delete selected'],
   // sessize al, engelle
+  'act.share': ['Paylaş', 'Share'],
   'act.mute': ['Sessize al', 'Mute'], 'act.unmute': ['Sesi aç', 'Unmute'], 'row.muted': ['Sessizde', 'Muted'], 'done.mute': ['Sessize alındı; yeni yanıtlar gelen kutusuna düşmeyecek', 'Muted; new replies will skip the inbox'], 'done.unmute': ['Ses açıldı', 'Unmuted'],
   'block.title': ['Göndereni engelle', 'Block sender'], 'block.ok': ['Bu göndericiyi engelle', 'Block this sender'], 'block.q': ['{who} ({email}) engellenecek. Şimdiki ve gelecekteki postaları gelen kutusunda ve aramada görünmez; silinmez. Ayarlardan geri alabilirsiniz.', '{who} ({email}) will be blocked. Their current and future mail stays out of your inbox and search; nothing is deleted. You can undo this in Settings.'],
   'block.done': ['{who} engellendi', '{who} blocked'], 'block.undone': ['{who} engeli kaldırıldı', '{who} unblocked'], 'block.undo': ['Engeli kaldır', 'Unblock'], 'block.already': ['Engellendi', 'Blocked'], 'block.note': ['Bu göndericiyi engellediniz.', 'You blocked this sender.'],

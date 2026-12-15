@@ -10,6 +10,7 @@ export const P: Record<string, string> = {
   draft: '<path d="M6 3.5h8l4.5 4.5v10.5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2z"/><path d="M14 3.5V8h4.5M8 13h8M8 16.5h5"/>',
   reply: '<path d="M9.5 6L4 11.5 9.5 17"/><path d="M4 11.5h9a7 7 0 0 1 7 7"/>',
   replyAll: '<path d="M12.5 6L7 11.5l5.5 5.5"/><path d="M7.5 6L2 11.5 7.5 17M7 11.5h7a6.5 6.5 0 0 1 6.5 6.5"/>',
+  share: '<path d="M12 15V4M8 8l4-4 4 4"/><path d="M5 12v6.500a1.500 1.500 0 0 0 1.500 1.500h11a1.500 1.500 0 0 0 1.500-1.500V12"/>',
   forward: '<path d="M14.5 6l5.5 5.5-5.5 5.5"/><path d="M20 11.5h-9a7 7 0 0 0-7 7"/>',
   compose: '<path d="M4 20l.8-4.2L15.6 5a2.1 2.1 0 0 1 3 0l.4.4a2.1 2.1 0 0 1 0 3L8.2 19.2z"/><path d="M14 6.6l3.4 3.4M13 20h7"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',

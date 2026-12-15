@@ -1,7 +1,7 @@
 // KumruApp: kök bileşen. Telefon (< 821 px): yığın (liste -> konuşma), kenar çubuğu çekmece.
 // Orta (821-1180): liste + okuma, kenar çubuğu çekmece. Geniş (>= 1181): kenar çubuğu + liste + okuma (web/css/app.css kırılımları).
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Appearance, BackHandler, Platform as RNPlatform, Pressable, SafeAreaView, View, useColorScheme, useWindowDimensions } from 'react-native';
+import { Appearance, BackHandler, Platform as RNPlatform, Pressable, SafeAreaView, Share, View, useColorScheme, useWindowDimensions } from 'react-native';
 import { Text, TextInput } from './text';
 import { KumruClient, type Account, type Addr, type Counts, type Folder, type Message, type SavedSearch, type Session, type Category, type Thread } from './api';
 import { SettingsScreen, WizardScreen, AiToolsScreen, makeTheme } from '@kumru/ui-ayarlar';
@@ -16,8 +16,8 @@ import { MailList, title } from './screens/MailList';
 import { ThreadView } from './screens/Thread';
 import { Compose, type ComposeReq } from './screens/Compose';
 import { ToolList, TOOL_BOXES } from './screens/Tools';
-import { LockCover, OptionSheet, Peek, PhoneSettings, TabBar, snoozeTimes, type DeviceKit, type Option, type Tab } from './screens/Mobile';
-import { fmtFull, fmtShort, nameOf, people } from './format';
+import { LockCover, OptionSheet, Peek, PhoneSettings, TabBar, WhenPicker, snoozeTimes, type DeviceKit, type Option, type Tab } from './screens/Mobile';
+import { fmtFull, fmtShort, nameOf, people, shareText } from './format';
 import { Guard, catchGlobal, setErrStore } from './guard';
 import type { AiAct, AiState } from './screens/Ai';
 
@@ -74,7 +74,7 @@ function KumruAppBody({ engine, platform, device, store }: KumruAppProps) {
   useEffect(() => { if (setPage.page !== 'root') setSetPage((o) => ({ ...o, page: 'root' })); }, [setPage]);
   const [tab, setTab] = useState<Tab>('inbox');
   const [peek, setPeek] = useState<Thread | null>(null);
-  const [sheet, setSheet] = useState<null | { kind: 'snooze' | 'move' | 'more' | 'ai' | 'cat' | 'block'; th: Thread; acts?: AiAct[]; who?: Addr }>(null);
+  const [sheet, setSheet] = useState<null | { kind: 'snooze' | 'when' | 'move' | 'more' | 'ai' | 'cat' | 'block'; th: Thread; acts?: AiAct[]; who?: Addr }>(null);
   const [searches, setSearches] = useState<SavedSearch[]>([]);   // kayıtlı aramalar (Görünümler)
   const listIds = useRef<number[]>([]);
   const composeClose = useRef<(() => void) | null>(null);   // yazma ekranının kaydet-ve-kapat yolu
@@ -315,6 +315,8 @@ function KumruAppBody({ engine, platform, device, store }: KumruAppProps) {
         ...(who ? [{ icon: 'block', sf: 'hand.raised', label: t('block.title'), danger: true, run: () => setSheet({ kind: 'block', th, who }) }] : []),
       ];
     };
+    // Paylaş: konu + son postanın metni, sistemin paylaşım sayfasıyla (RN Share).
+    const share = (th: Thread) => client.thread(th.id).then((d) => { const m = d.messages[d.messages.length - 1]; if (m) return Share.share({ title: th.subject, message: `${th.subject || t('nosubject')}\n${shareText(m)}` }); }).then(() => {}, (e) => show(errText(e)));
     const moreOptions = (th: Thread): Option[] => [
       { icon: 'mail', sf: 'envelope.badge', label: t('act.unread'), run: () => act('unread', [th.id]) },
       ...(th.folder_roles.includes('inbox') ? [{ icon: 'clock', sf: 'clock', label: t('act.snooze'), run: () => setSheet({ kind: 'snooze', th }) }] : []),
@@ -322,6 +324,7 @@ function KumruAppBody({ engine, platform, device, store }: KumruAppProps) {
       { icon: 'star', sf: th.flagged ? 'star.slash' : 'star', label: t(th.flagged ? 'act.unstar' : 'act.star'), run: () => act(th.flagged ? 'unstar' : 'star', [th.id]) },
       th.folder_roles.includes('spam') ? { icon: 'inbox', sf: 'tray', label: t('act.not_spam'), run: () => act('not_spam', [th.id]) }
         : { icon: 'spam', sf: 'xmark.bin', label: t('act.spam'), danger: true, run: () => act('spam', [th.id]) },
+      { icon: 'share', sf: 'square.and.arrow.up', label: t('act.share'), run: () => share(th) },
       ...extraOptions(th),
     ];
     const onChanged = () => { refreshMeta().catch(() => {}); };
@@ -394,8 +397,12 @@ function KumruAppBody({ engine, platform, device, store }: KumruAppProps) {
         // Zincirli sayfada (Diğer -> Ertele) eski sayfanın geç gelen kapanışı yenisini kapatmasın.
         const { th } = sheet, close = () => setSheet((cur) => (cur === sheet ? null : cur));
         const node = sheet.kind === 'snooze'
-          ? <OptionSheet title={t('snooze.title')} onClose={close} options={snoozeTimes().map((o) => ({ icon: 'clock', label: o.label, hint: fmtShort(o.at),
-              run: () => undoable(() => client.snooze([th.id], o.at), t('done.snooze', { when: fmtFull(o.at) }), th.id) }))} />
+          ? <OptionSheet title={t('snooze.title')} onClose={close} options={(snoozeTimes().map((o) => ({ icon: 'clock', label: o.label, hint: fmtShort(o.at),
+              run: () => undoable(() => client.snooze([th.id], o.at), t('done.snooze', { when: fmtFull(o.at) }), th.id) })) as Option[]).concat([{ icon: 'calendar', label: t('time.custom'), run: () => setSheet({ kind: 'when', th }) }])} />
+          : sheet.kind === 'when'
+          ? <OptionSheet title={t('time.custom')} onClose={close} options={[]}>
+              <WhenPicker label={t('act.snooze')} onCancel={close} onPick={(at) => { close(); undoable(() => client.snooze([th.id], at), t('done.snooze', { when: fmtFull(at) }), th.id); }} />
+            </OptionSheet>
           : sheet.kind === 'move'
             ? <OptionSheet title={t('act.move')} onClose={close} options={folders.filter((f) => f.account_id === th.account_id && f.role !== 'inbox').map((f) => ({ icon: 'folder', label: f.name,
                 run: () => undoable(() => client.move([th.id], f.id), t('done.move'), th.id) }))} />

@@ -49,3 +49,6 @@ export function people(th: Thread, mine: Set<string>) {
 export const freshOtp = (th: Thread, now = Date.now()) => (th.otp && now - th.otp.date < 86400e3 ? th.otp : null);
 // OpenRouter dönüş adresi. app.config'te scheme dizi olabilir (Google istemci şeması eklenince); birincil şema ilk öğedir, varsayılan 'kumru'.
 export const openRouterCallback = (scheme: unknown) => `${[scheme].flat()[0] || 'kumru'}://openrouter`;
+
+/** "Paylaş" metni: konu, gönderen, tarih ve düz metin gövde (RN Share; dosya/.eml paylaşımı yerel modül ister). */
+export const shareText = (m: { from: Addr; date: number; text: string }) => `${nameOf(m.from)} <${m.from.email}> · ${fmtFull(m.date)}\n\n${m.text.trim()}`;
