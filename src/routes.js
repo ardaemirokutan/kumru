@@ -86,12 +86,12 @@ export const routes = [
   ['POST', '/api/actions', async ({ app, json }) => {
     const b = await json();
     if (b.query === undefined) return applyAction(app, b);
-    // "Listenin tamamını seç": kimlikler sorgudan çözülür (en çok MAX_IDS konuşma; more: true ise kalanlar için yeniden çağrılır).
+    // "Listenin tamamını seç": kimlikler sorgudan çözülür (en çok MAX_IDS konuşma); kalanlar için next_cursor "cursor" olarak geri verilir.
     if (b.thread_ids != null || b.message_ids != null) throw new HttpError(400, 'bad_request', 'query ile thread_ids/message_ids birlikte verilmez');
     if (!ACTIONS.includes(b.action)) throw new HttpError(400, 'bad_request', 'geçersiz action');
-    const { ids, more } = threadIdsFor(app, b.query, MAX_IDS);
-    if (!ids.length) return { ok: true, affected: 0, undo_token: null, more: false };
-    return { ...(await applyAction(app, { action: b.action, folder_id: b.folder_id, thread_ids: ids })), more };
+    const { ids, next_cursor } = threadIdsFor(app, b.query, MAX_IDS, b.cursor ?? null);
+    if (!ids.length) return { ok: true, affected: 0, undo_token: null, more: false, next_cursor: null };
+    return { ...(await applyAction(app, { action: b.action, folder_id: b.folder_id, thread_ids: ids })), more: !!next_cursor, next_cursor };
   }],
   ['POST', '/api/undo', async ({ app, json }) => undo(app, String((await json()).token || ''))],
   ['POST', '/api/snooze', async ({ app, json }) => snooze(app, await json())],

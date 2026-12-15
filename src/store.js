@@ -392,20 +392,21 @@ export function contactCard(app, email) {
   };
 }
 
-/** "Listenin tamamını seç": sorgunun (box/tab/folder_id/account_id/q) konuşma kimlikleri, en çok max tane; more: kalan var. */
-export function threadIdsFor(app, query, max) {
+/** "Listenin tamamını seç": sorgunun (box/tab/folder_id/account_id/q) konuşma kimlikleri, cursor'dan başlayarak en çok max tane;
+ *  next_cursor: kalanların devam imleci (yoksa null). İmleç sıra konumudur: eylem listeden düşürse de düşürmese de kalanlara ilerler. */
+export function threadIdsFor(app, query, max, cursor = null) {
   if (!query || typeof query !== 'object' || Array.isArray(query)) throw Object.assign(new Error('query nesne olmalı'), { status: 400, code: 'bad_request' });
   const p = {};
   for (const k of ['box', 'tab', 'folder_id', 'account_id', 'q']) if (query[k] != null && query[k] !== '') p[k] = String(query[k]);
+  if (cursor != null && typeof cursor !== 'string') throw Object.assign(new Error('cursor metin olmalı'), { status: 400, code: 'bad_request' });
   const ids = [];
-  let cursor = null;
   // shortcut: sayfalar özetleriyle kurulur (kimlik için fazlası); binlerce konuşmada yavaşlarsa yalnız kimlik dönen sorgu yazılmalı.
   do {
-    const r = listThreads(app, { ...p, cursor, limit: 200 });
+    const r = listThreads(app, { ...p, cursor, limit: Math.min(200, max - ids.length) });
     ids.push(...r.threads.map((t) => t.id));
     cursor = r.next_cursor;
-  } while (cursor && ids.length <= max);
-  return { ids: ids.slice(0, max), more: ids.length > max || !!cursor };
+  } while (cursor && ids.length < max);
+  return { ids, next_cursor: cursor };
 }
 
 export function messageRefs(db, messageId) {

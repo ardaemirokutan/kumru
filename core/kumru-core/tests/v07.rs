@@ -104,11 +104,27 @@ async fn vip_ayar_sinif_isaret_arama_screener_bildirim() {
     assert_eq!(subjects(&app, "is:vip"), ["Eski bülten", "Yeni bülten"]);
     assert_eq!(subjects(&app, "is:önemli bulten yeni"), ["Yeni bülten"]);
 
+    let screen = |id: i64| row(&app.db(), "SELECT screen FROM messages WHERE id = ?", [id]).unwrap().unwrap()["screen"].clone();
+    // Onay bekleyen ve engellenen göndericiler VIP'e eklenince: bekleyen serbest kalır, engelli engelli kalır.
+    patch(&app, json!({ "screener": true, "screener_since": 0 })).unwrap();
+    let bekleyen = add(&app, M { from: ("Bekleyen", "bekleyen@example.org"), subject: "Onay bekliyor", ..Default::default() });
+    let engelli = add(&app, M { from: ("Engelli", "engelli@example.org"), subject: "Engelli", ..Default::default() });
+    exec(&app.db(), "UPDATE messages SET screen = 'blocked' WHERE id = ?", [engelli]).unwrap();
+    assert_eq!(screen(bekleyen), json!("pending"));
+    patch(&app, json!({ "vip_senders": ["bulten@liste.example.com", "bekleyen@example.org", "engelli@example.org"] })).unwrap();
+    assert_eq!((screen(bekleyen), screen(engelli)), (J::Null, json!("blocked")));
+    // Sonradan eklenen okul alan adı VIP'in postalarını Okul'a taşımaz.
+    let okul_vip = add(&app, M { from: ("Öğretmen", "ogretmen@okul.example.com"), subject: "Okul VIP", ..Default::default() });
+    let okul_diger = add(&app, M { from: ("Müdür", "mudur@okul.example.com"), subject: "Okul diğer", ..Default::default() });
+    patch(&app, json!({ "vip_senders": ["bulten@liste.example.com", "ogretmen@okul.example.com"] })).unwrap();
+    patch(&app, json!({ "school_domains": ["okul.example.com"] })).unwrap();
+    assert_eq!((cat(&app, okul_vip), cat(&app, okul_diger)), ("important".to_string(), "school".to_string()));
+    patch(&app, json!({ "screener": false, "school_domains": [] })).unwrap();
+
     // Screener açıkken ilk kez yazan VIP onay beklemez.
     patch(&app, json!({ "screener": true, "screener_since": 0, "vip_senders": ["bulten@liste.example.com", "yeni@example.org"] })).unwrap();
     let a = add(&app, M { from: ("Yeni", "yeni@example.org"), subject: "Merhaba", ..Default::default() });
     let b = add(&app, M { from: ("Yabancı", "yabanci@example.org"), subject: "Selam", ..Default::default() });
-    let screen = |id: i64| row(&app.db(), "SELECT screen FROM messages WHERE id = ?", [id]).unwrap().unwrap()["screen"].clone();
     assert_eq!((screen(a), screen(b)), (J::Null, json!("pending")));
     patch(&app, json!({ "screener": false })).unwrap();
 
@@ -199,7 +215,9 @@ async fn davete_yanit_kuyruk_geri_alma_ve_hatalar() {
     let det = call(&app, "GET", &format!("/api/threads/{tid}"), J::Null).await.1;
     assert_eq!(det["messages"][0]["calendar"]["attendee_list"].as_array().unwrap().len(), 3);
 
-    assert_eq!(call(&app, "POST", "/api/calendar/respond", json!({ "message_id": id, "response": "evet" })).await.0, 400);
+    for response in [json!("evet"), json!("constructor"), json!(1), json!(["accepted"]), J::Null] {
+        assert_eq!(call(&app, "POST", "/api/calendar/respond", json!({ "message_id": id, "response": response })).await.0, 400, "{response}");
+    }
     assert_eq!(call(&app, "POST", "/api/calendar/respond", json!({ "message_id": 99999, "response": "accepted" })).await.0, 404);
     for m in [plain, cancelled, nouid] {
         assert_eq!(call(&app, "POST", "/api/calendar/respond", json!({ "message_id": m, "response": "accepted" })).await.1["error"], "no_invite");
@@ -209,7 +227,7 @@ async fn davete_yanit_kuyruk_geri_alma_ve_hatalar() {
     assert_eq!((r["ok"].clone(), r["response"].clone(), r["to"].clone(), r["subject"].clone()), (json!(true), json!("tentative"), json!("selin@okul.example.com"), json!("Belki: Veli, toplantısı")));
     let ob = call(&app, "GET", "/api/outbox", J::Null).await.1["outbox"].clone();
     assert_eq!((ob[0]["subject"].clone(), ob[0]["to"][0]["email"].clone(), ob[0]["attachment_files"][0]["filename"].clone(), ob[0]["attachment_files"][0]["mime"].clone()),
-        (json!("Belki: Veli, toplantısı"), json!("selin@okul.example.com"), json!("invite.ics"), json!("text/calendar")));
+        (json!("Belki: Veli, toplantısı"), json!("selin@okul.example.com"), json!("invite.ics"), json!("text/calendar; method=REPLY")));
     let up = ob[0]["attachment_files"][0]["id"].as_i64().unwrap();
     let ics = String::from_utf8(blob(&app.db(), "SELECT content FROM uploads WHERE id = ?", [up]).unwrap().unwrap()).unwrap();
     assert!(ics.contains("METHOD:REPLY") && ics.contains("UID:abc-123@takvim.example.com\r\nSEQUENCE:2\r\n"));
@@ -232,21 +250,33 @@ async fn sorguyla_toplu_eylem() {
     assert_eq!(cat(&app, b[0]), "newsletter");
     // Arka uç yok (no_backends): uid'siz postalara eylem yalnız yerelde uygulanır.
     exec(&app.db(), "UPDATE messages SET uid = NULL", []).unwrap();
-    assert!(store::thread_ids_for(&app, &app.db(), &json!({ "box": "inbox", "tab": "newsletter" }), 2).unwrap().1);
-    assert!(!store::thread_ids_for(&app, &app.db(), &json!({ "box": "inbox", "tab": "newsletter" }), 3).unwrap().1);
+    // Devam imleci: listeden düşürmeyen eylemde (okundu) de kalanlara ilerler, tekrar seçmez.
+    let q = json!({ "box": "inbox", "tab": "newsletter" });
+    let (i1, c1) = store::thread_ids_for(&app, &app.db(), &q, 2, &J::Null).unwrap();
+    assert_eq!(i1.len(), 2);
+    let (i2, c2) = store::thread_ids_for(&app, &app.db(), &q, 2, &json!(c1.clone().unwrap())).unwrap();
+    assert_eq!((i2.len(), c2), (1, None));
+    assert_eq!(i1.iter().chain(&i2).collect::<std::collections::HashSet<_>>().len(), 3);
+    assert_eq!(store::thread_ids_for(&app, &app.db(), &q, 3, &J::Null).unwrap().1, None);
+    assert!(store::thread_ids_for(&app, &app.db(), &q, 2, &json!(5)).is_err());
     let seen = |id: i64| int(&app.db(), "SELECT seen n FROM messages WHERE id = ?", [id]).unwrap();
     let (st, r) = call(&app, "POST", "/api/actions", json!({ "action": "read", "query": { "box": "inbox", "tab": "newsletter" } })).await;
     assert_eq!(r["ok"], json!(true), "{r}");
     assert_eq!(st, 200);
-    assert_eq!((r["affected"].clone(), r["more"].clone(), r["undo_token"].is_string()), (json!(3), json!(false), true));
+    assert_eq!((r["affected"].clone(), r["more"].clone(), r["next_cursor"].clone(), r["undo_token"].is_string()), (json!(3), json!(false), J::Null, true));
+    assert_eq!(call(&app, "POST", "/api/actions", json!({ "action": "read", "query": q, "cursor": c1 })).await.1["affected"], json!(1), "imleç uçtan da geçer");
     assert_eq!((b.iter().map(|i| seen(*i)).collect::<Vec<_>>(), seen(elif)), (vec![1, 1, 1], 0));
     call(&app, "POST", "/api/undo", json!({ "token": r["undo_token"] })).await;
     assert_eq!(b.iter().map(|i| seen(*i)).collect::<Vec<_>>(), vec![0, 0, 0]);
     let a = call(&app, "POST", "/api/actions", json!({ "action": "archive", "query": { "box": "all", "q": "from:elif" } })).await.1;
     assert_eq!(a["affected"], json!(1));
     assert_eq!(int(&app.db(), "SELECT folder_id n FROM messages WHERE id = ?", [elif]).unwrap(), 4);
+    // Taşıma: query.folder_id kaynak, üstteki folder_id hedef.
+    let mv = call(&app, "POST", "/api/actions", json!({ "action": "move", "query": { "box": "inbox", "tab": "newsletter" }, "folder_id": 3 })).await.1;
+    assert_eq!(mv["affected"], json!(3), "{mv}");
+    assert_eq!(b.iter().map(|i| int(&app.db(), "SELECT folder_id n FROM messages WHERE id = ?", [*i]).unwrap()).collect::<Vec<_>>(), vec![3, 3, 3]);
     assert_eq!(call(&app, "POST", "/api/actions", json!({ "action": "read", "query": { "box": "inbox", "q": "yokböylebirşey" } })).await.1,
-        json!({ "ok": true, "affected": 0, "undo_token": null, "more": false }));
+        json!({ "ok": true, "affected": 0, "undo_token": null, "more": false, "next_cursor": null }));
     for body in [json!({ "action": "read", "query": { "box": "inbox" }, "thread_ids": [1] }), json!({ "action": "sil", "query": { "box": "inbox" } }),
         json!({ "action": "read", "query": "inbox" }), json!({ "action": "read", "query": { "box": "yok" } })] {
         assert_eq!(call(&app, "POST", "/api/actions", body.clone()).await.0, 400, "{body}");

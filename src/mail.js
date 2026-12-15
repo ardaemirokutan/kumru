@@ -414,7 +414,7 @@ const RSVP_SUBJECT = { tr: { accepted: 'Kabul edildi', tentative: 'Belki', decli
 
 /** Takvim davetine yanıt (yalnız kullanıcı düğmeye basınca): düzenleyene METHOD:REPLY .ics ekli posta, olağan geri alma süresiyle kuyruğa. */
 export async function respondInvite(app, { message_id, response }) {
-  if (!(response in PARTSTATS)) throw new HttpError(400, 'bad_request', "response 'accepted', 'tentative' ya da 'declined' olmalı");
+  if (typeof response !== 'string' || !Object.hasOwn(PARTSTATS, response)) throw new HttpError(400, 'bad_request', "response 'accepted', 'tentative' ya da 'declined' olmalı");
   const db = app.db;
   const m = db.prepare('SELECT * FROM messages WHERE id = ?').get(Number(message_id));
   if (!m) throw new HttpError(404, 'not_found', 'posta yok');
@@ -424,7 +424,8 @@ export async function respondInvite(app, { message_id, response }) {
   const acc = db.prepare('SELECT name, email FROM accounts WHERE id = ?').get(m.account_id);
   const { queueSend, saveUpload } = await import('./outbox.js');
   const ics = Buffer.from(replyIcs(cal, { name: acc.name, email: acc.email.toLowerCase(), response, stamp: Date.now() }));
-  const up = saveUpload(app, { filename: 'invite.ics', mime: 'text/calendar', content: ics });
+  // RFC 5545 §3.7.2: MIME method parametresi takvimin METHOD'uyla aynı olmalı (istemciler yanıtı bununla tanır).
+  const up = saveUpload(app, { filename: 'invite.ics', mime: 'text/calendar; method=REPLY', content: ics });
   const label = RSVP_SUBJECT[app.settings.get().language === 'en' ? 'en' : 'tr'][response];
   const summary = cal.summary.replace(/\s+/g, ' ').trim();
   const subject = summary ? `${label}: ${summary}` : label;

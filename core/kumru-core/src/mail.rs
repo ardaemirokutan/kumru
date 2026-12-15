@@ -647,7 +647,8 @@ pub fn respond_invite(app: &App, db: &Connection, body: &Obj) -> Res<J> {
     }
     let acc = row(db, "SELECT name, email FROM accounts WHERE id = ?", [gi(&m, "account_id")])?.unwrap_or_default();
     let ics = crate::ics::reply_ics(&cal, gs(&acc, "name"), &gs(&acc, "email").to_lowercase(), response, now_ms());
-    let up = crate::outbox::save_upload(db, Some("invite.ics"), "text/calendar", ics.as_bytes())?;
+    // RFC 5545 §3.7.2: MIME method parametresi takvimin METHOD'uyla aynı olmalı (istemciler yanıtı bununla tanır).
+    let up = crate::outbox::save_upload(db, Some("invite.ics"), "text/calendar; method=REPLY", ics.as_bytes())?;
     let label = match (gs(&settings::get(app, db)?, "language") == "en", response) {
         (true, "accepted") => "Accepted", (true, "tentative") => "Tentative", (true, _) => "Declined",
         (false, "accepted") => "Kabul edildi", (false, "tentative") => "Belki", (false, _) => "Reddedildi",

@@ -586,8 +586,9 @@ pub fn contact_card(app: &App, db: &Connection, email: &str) -> Res<Option<J>> {
     })))
 }
 
-/// "Listenin tamamını seç": sorgunun (box/tab/folder_id/account_id/q) konuşma kimlikleri, en çok max tane; ikinci değer: kalan var.
-pub fn thread_ids_for(app: &App, db: &Connection, query: &J, max: usize) -> Res<(Vec<i64>, bool)> {
+/// "Listenin tamamını seç": sorgunun (box/tab/folder_id/account_id/q) konuşma kimlikleri, cursor'dan başlayarak en çok max tane;
+/// ikinci değer kalanların devam imleci (store.js threadIdsFor). İmleç sıra konumudur: eylem listeden düşürse de düşürmese de ilerler.
+pub fn thread_ids_for(app: &App, db: &Connection, query: &J, max: usize, cursor: &J) -> Res<(Vec<i64>, Option<String>)> {
     let Some(o) = query.as_object() else { return Err(bad("query nesne olmalı")) };
     let mut q: HashMap<String, String> = HashMap::new();
     for k in ["box", "tab", "folder_id", "account_id", "q"] {
@@ -598,19 +599,20 @@ pub fn thread_ids_for(app: &App, db: &Connection, query: &J, max: usize) -> Res<
             v => { q.insert(k.into(), js_str(v)); }
         }
     }
-    q.insert("limit".into(), "200".into());
+    match cursor {
+        J::Null => {}
+        J::String(c) => { q.insert("cursor".into(), c.clone()); }
+        _ => return Err(bad("cursor metin olmalı")),
+    }
     let mut ids: Vec<i64> = Vec::new();
     // shortcut: sayfalar özetleriyle kurulur (kimlik için fazlası); binlerce konuşmada yavaşlarsa yalnız kimlik dönen sorgu yazılmalı.
     loop {
+        q.insert("limit".into(), (max - ids.len()).min(200).to_string());
         let r = list_threads(app, db, &q)?;
         ids.extend(r["threads"].as_array().into_iter().flatten().map(|t| t["id"].as_i64().unwrap_or(0)));
         match r["next_cursor"].as_str() {
-            Some(c) if ids.len() <= max => { q.insert("cursor".into(), c.into()); }
-            c => {
-                let more = ids.len() > max || c.is_some();
-                ids.truncate(max);
-                return Ok((ids, more));
-            }
+            Some(c) if ids.len() < max => { q.insert("cursor".into(), c.into()); }
+            c => return Ok((ids, c.map(String::from))),
         }
     }
 }

@@ -126,12 +126,16 @@ pub fn patch(app: &App, db: &Connection, body: &Obj) -> Res<J> {
     // Yeni okul alanından önceden gelmiş postalar da Okul'a geçer (kullanıcının elle verdiği kategoriye dokunulmaz).
     // shortcut: alan listeden çıkarılınca eski postalar Okul'da kalır (başlıklar saklanmadığı için yeniden sınıflandırılamaz).
     for d in next.get("school_domains").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|d| d.as_str()) {
-        exec(db, "UPDATE messages SET category = 'school', needs_reply = 0 WHERE category_source IN ('rule','ai') AND (lower(from_email) LIKE ? OR lower(from_email) LIKE ?)", [format!("%@{d}"), format!("%.{d}")])?;
+        // Önemli gönderen (vip_senders) Okul'a geçmez: yeni postası da Önemli'ye düşer.
+        exec(db, &format!("UPDATE messages SET category = 'school', needs_reply = 0 WHERE category_source IN ('rule','ai') AND (lower(from_email) LIKE ? OR lower(from_email) LIKE ?)
+          AND from_email NOT IN {}", crate::search::VIP_SQL), [format!("%@{d}"), format!("%.{d}")])?;
     }
     // Önemli gönderenin önceden gelmiş postaları da Önemli'ye geçer (elle verilen ya da kullanıcı kuralının kategorisine dokunulmaz).
     // shortcut: listeden çıkarılan göndericinin postaları Önemli'de kalır (school_domains ile aynı).
     for e in next.get("vip_senders").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|e| e.as_str()) {
         exec(db, "UPDATE messages SET category = 'important' WHERE category_source IN ('rule','ai') AND from_email = ?", [e])?;
+        // Onay bekleyen postaları da serbest kalır (screener atlanır); engellenenlere (screen = 'blocked') dokunulmaz.
+        exec(db, "UPDATE messages SET screen = NULL WHERE screen = 'pending' AND from_email = ?", [e])?;
     }
     // Anahtar, kaydedildiği sağlayıcı ve adrese bağlıdır: biri değişirse eski anahtar yeni adrese gitmesin diye silinir.
     if ["ai_provider", "ai_base_url"].iter().any(|k| next.get(*k).is_some_and(|v| v != g(&cur, k))) {

@@ -216,7 +216,7 @@ pub async fn handle(app: &Arc<App>, rq: &Req<'_>) -> Res<Reply> {
             let b = json()?;
             match b.get("query") {
                 None => mail::apply_action(app, &b, &LOUD).await?,
-                // "Listenin tamamını seç": kimlikler sorgudan çözülür (en çok MAX_IDS konuşma; more: true ise kalanlar için yeniden çağrılır).
+                // "Listenin tamamını seç": kimlikler sorgudan çözülür (en çok MAX_IDS konuşma); kalanlar için next_cursor "cursor" olarak geri verilir.
                 Some(query) => {
                     if !g(&b, "thread_ids").is_null() || !g(&b, "message_ids").is_null() {
                         return Err(bad("query ile thread_ids/message_ids birlikte verilmez"));
@@ -224,13 +224,14 @@ pub async fn handle(app: &Arc<App>, rq: &Req<'_>) -> Res<Reply> {
                     if !mail::ACTIONS.contains(&gs(&b, "action")) {
                         return Err(bad("geçersiz action"));
                     }
-                    let (ids, more) = store::thread_ids_for(app, &app.db(), query, MAX_IDS)?;
+                    let (ids, next) = store::thread_ids_for(app, &app.db(), query, MAX_IDS, g(&b, "cursor"))?;
                     if ids.is_empty() {
-                        json!({ "ok": true, "affected": 0, "undo_token": null, "more": false })
+                        json!({ "ok": true, "affected": 0, "undo_token": null, "more": false, "next_cursor": null })
                     } else {
                         let body = json!({ "action": b["action"], "folder_id": g(&b, "folder_id"), "thread_ids": ids });
                         let mut r = mail::apply_action(app, body.as_object().unwrap_or(&Obj::new()), &LOUD).await?;
-                        r["more"] = json!(more);
+                        r["more"] = json!(next.is_some());
+                        r["next_cursor"] = json!(next);
                         r
                     }
                 }

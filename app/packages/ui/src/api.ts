@@ -124,9 +124,10 @@ export class KumruClient {
   act(action: string, ids: { thread_ids?: number[]; message_ids?: number[] }) {
     return this.request<{ ok: true; affected: number; undo_token: string }>('POST', '/api/actions', { action, ...ids });
   }
-  // "Listenin tamamını seç" (API.md §8, v0.7): more true ise kalanlar için yeniden çağrılır.
-  actQuery(action: string, query: Omit<ListParams, 'limit' | 'cursor' | 'sort'>) {
-    return this.request<{ ok: true; affected: number; undo_token: string | null; more: boolean }>('POST', '/api/actions', { action, query });
+  // "Listenin tamamını seç" (API.md §8, v0.7): more true ise kalanlar için next_cursor opts.cursor olarak verilip yeniden çağrılır.
+  // opts.folder_id: 'move' hedefi (query.folder_id kaynak klasördür).
+  actQuery(action: string, query: Omit<ListParams, 'limit' | 'cursor' | 'sort'>, opts: { folder_id?: number; cursor?: string | null } = {}) {
+    return this.request<{ ok: true; affected: number; undo_token: string | null; more: boolean; next_cursor: string | null }>('POST', '/api/actions', { action, query, ...opts });
   }
   // Alıcı önerisi (§9) ve kişi kartı (v0.7).
   contacts(q: string, limit = 8) { return this.request<{ contacts: Addr[] }>('GET', `/api/contacts?${qs({ q, limit })}`); }

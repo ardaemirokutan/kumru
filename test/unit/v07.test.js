@@ -29,6 +29,22 @@ test('VIP: ayar doğrulama, Önemli sınıfı (eski postalar da), vip işareti, 
   assert.deepEqual(subjects(app, 'is:vip').sort(), ['Eski bülten', 'Yeni bülten']);
   assert.deepEqual(subjects(app, 'is:önemli bulten yeni'), ['Yeni bülten']);
 
+  // Onay bekleyen ve engellenen göndericiler VIP'e eklenince: bekleyen serbest kalır, engelli engelli kalır.
+  app.settings.patch({ screener: true, screener_since: 0 });
+  const bekleyen = await add({ from: 'Bekleyen <bekleyen@example.org>', subject: 'Onay bekliyor' });
+  const engelli = await add({ from: 'Engelli <engelli@example.org>', subject: 'Engelli' });
+  app.db.prepare("UPDATE messages SET screen = 'blocked' WHERE id = ?").run(engelli);
+  assert.equal(msg(bekleyen).screen, 'pending');
+  app.settings.patch({ vip_senders: ['bulten@liste.example.com', 'bekleyen@example.org', 'engelli@example.org'] });
+  assert.deepEqual([msg(bekleyen).screen, msg(engelli).screen], [null, 'blocked']);
+  // Sonradan eklenen okul alan adı VIP'in postalarını Okul'a taşımaz.
+  const okulVip = await add({ from: 'Öğretmen <ogretmen@okul.example.com>', subject: 'Okul VIP' });
+  const okulDiger = await add({ from: 'Müdür <mudur@okul.example.com>', subject: 'Okul diğer' });
+  app.settings.patch({ vip_senders: ['bulten@liste.example.com', 'ogretmen@okul.example.com'] });
+  app.settings.patch({ school_domains: ['okul.example.com'] });
+  assert.deepEqual([msg(okulVip).category, msg(okulDiger).category], ['important', 'school']);
+  app.settings.patch({ screener: false, school_domains: [] });
+
   // Screener açıkken ilk kez yazan VIP onay beklemez.
   app.settings.patch({ screener: true, screener_since: 0, vip_senders: ['bulten@liste.example.com', 'yeni@example.org'] });
   assert.equal(msg(await add({ from: 'Yeni <yeni@example.org>', subject: 'Merhaba' })).screen, null);
@@ -110,7 +126,7 @@ test('davete yanıt: düzenleyene METHOD:REPLY ekli posta kuyruğa girer, geri a
   const det = (await s.get(`/api/threads/${app.db.prepare('SELECT thread_id t FROM messages WHERE id = ?').get(id).t}`)).json.messages[0].calendar;
   assert.equal(det.attendee_list.length, 3);
 
-  assert.equal((await s.post('/api/calendar/respond', { message_id: id, response: 'evet' })).status, 400);
+  for (const response of ['evet', 'constructor', 'toString', 1, ['accepted'], null]) assert.equal((await s.post('/api/calendar/respond', { message_id: id, response })).status, 400, String(response));
   assert.equal((await s.post('/api/calendar/respond', { message_id: 99999, response: 'accepted' })).status, 404);
   for (const m of [plain, cancelled, nouid]) assert.equal((await s.post('/api/calendar/respond', { message_id: m, response: 'accepted' })).json.error.code, 'no_invite');
 
@@ -118,7 +134,7 @@ test('davete yanıt: düzenleyene METHOD:REPLY ekli posta kuyruğa girer, geri a
   assert.equal(r.status, 200);
   assert.deepEqual({ ...r.json, outbox_id: 0, send_at: 0 }, { ok: true, response: 'tentative', outbox_id: 0, to: 'selin@okul.example.com', subject: 'Belki: Veli, toplantısı', send_at: 0 });
   const ob = (await s.get('/api/outbox')).json.outbox;
-  assert.deepEqual(ob.map((o) => [o.subject, o.to[0].email, o.attachment_files[0].filename, o.attachment_files[0].mime]), [['Belki: Veli, toplantısı', 'selin@okul.example.com', 'invite.ics', 'text/calendar']]);
+  assert.deepEqual(ob.map((o) => [o.subject, o.to[0].email, o.attachment_files[0].filename, o.attachment_files[0].mime]), [['Belki: Veli, toplantısı', 'selin@okul.example.com', 'invite.ics', 'text/calendar; method=REPLY']]);
   // Geri al: taslağa döner (eki ile).
   const undo = await s.req('DELETE', `/api/outbox/${r.json.outbox_id}`);
   assert.equal(undo.json.ok, true);
@@ -131,7 +147,7 @@ test('davete yanıt: düzenleyene METHOD:REPLY ekli posta kuyruğa girer, geri a
   const sent = backend.calls.filter((c) => c[0] === 'send');
   assert.equal(sent.length, 1);
   const raw = sent[0][1].toString();
-  assert.match(raw, /Content-Type: text\/calendar/i);
+  assert.match(raw, /Content-Type: text\/calendar; method=REPLY; name=invite\.ics/i, 'MIME method parametresi METHOD ile aynı (RFC 5545 §3.7.2)');
   assert.deepEqual(sent[0][2].to, ['selin@okul.example.com']);
   const ics = Buffer.from(raw.split(/filename="?invite\.ics"?\r\n(?:.*\r\n)*?\r\n/)[1].split('\r\n--')[0].replace(/\s+/g, ''), 'base64').toString();
   assert.match(ics, /METHOD:REPLY/);
@@ -142,23 +158,36 @@ test('davete yanıt: düzenleyene METHOD:REPLY ekli posta kuyruğa girer, geri a
 });
 
 test('sorguyla toplu eylem: listenin tamamı (box/tab/q), more, geri alma; hatalı istekler', async () => {
-  const { app, add, msg } = await makeApp();
+  const { app, add, msg, folders } = await makeApp();
   const b = [];
   for (let i = 0; i < 3; i++) b.push(await add({ from: `Bülten <b${i}@liste.example.com>`, subject: `Bülten ${i}`, headers: UNSUB }));
   const elif = await add({ from: 'Elif <elif@example.net>', subject: 'Önemli' });
-  assert.deepEqual(threadIdsFor(app, { box: 'inbox', tab: 'newsletter' }, 2).more, true);
-  assert.equal(threadIdsFor(app, { box: 'inbox', tab: 'newsletter' }, 3).more, false);
+  // Devam imleci: listeden düşürmeyen eylemde (okundu) de kalanlara ilerler, tekrar seçmez.
+  const q = { box: 'inbox', tab: 'newsletter' };
+  const p1 = threadIdsFor(app, q, 2);
+  assert.equal(p1.ids.length, 2);
+  assert.ok(p1.next_cursor);
+  const p2 = threadIdsFor(app, q, 2, p1.next_cursor);
+  assert.deepEqual([p2.ids.length, p2.next_cursor], [1, null]);
+  assert.equal(new Set([...p1.ids, ...p2.ids]).size, 3);
+  assert.equal(threadIdsFor(app, q, 3).next_cursor, null);
+  assert.throws(() => threadIdsFor(app, q, 2, 5), /cursor/);
   const s = await serve(app);
   const r = await s.post('/api/actions', { action: 'read', query: { box: 'inbox', tab: 'newsletter' } });
   assert.equal(r.status, 200);
-  assert.deepEqual([r.json.affected, r.json.more, typeof r.json.undo_token], [3, false, 'string']);
+  assert.deepEqual([r.json.affected, r.json.more, r.json.next_cursor, typeof r.json.undo_token], [3, false, null, 'string']);
+  assert.equal((await s.post('/api/actions', { action: 'read', query: { box: 'inbox', tab: 'newsletter' }, cursor: p1.next_cursor })).json.affected, 1, 'imleç uçtan da geçer');
   assert.deepEqual(b.map((id) => msg(id).seen), [1, 1, 1]);
   assert.equal(msg(elif).seen, 0);
   await s.post('/api/undo', { token: r.json.undo_token });
   assert.deepEqual(b.map((id) => msg(id).seen), [0, 0, 0]);
   const a = await s.post('/api/actions', { action: 'archive', query: { box: 'all', q: 'from:elif' } });
   assert.deepEqual([a.json.affected, msg(elif).role], [1, 'archive']);
-  assert.deepEqual((await s.post('/api/actions', { action: 'read', query: { box: 'inbox', q: 'yokböylebirşey' } })).json, { ok: true, affected: 0, undo_token: null, more: false });
+  // Taşıma: query.folder_id kaynak, üstteki folder_id hedef.
+  const mv = await s.post('/api/actions', { action: 'move', query: { box: 'inbox', tab: 'newsletter' }, folder_id: folders.spam });
+  assert.equal(mv.json.affected, 3);
+  assert.deepEqual(b.map((id) => msg(id).role), ['spam', 'spam', 'spam']);
+  assert.deepEqual((await s.post('/api/actions', { action: 'read', query: { box: 'inbox', q: 'yokböylebirşey' } })).json, { ok: true, affected: 0, undo_token: null, more: false, next_cursor: null });
   assert.equal((await s.post('/api/actions', { action: 'read', query: { box: 'inbox' }, thread_ids: [1] })).status, 400);
   assert.equal((await s.post('/api/actions', { action: 'sil', query: { box: 'inbox' } })).status, 400);
   assert.equal((await s.post('/api/actions', { action: 'read', query: 'inbox' })).status, 400);

@@ -1,6 +1,7 @@
 // Ayarlar: settings tablosunda anahtar -> JSON. Sırlar (AI anahtarı, parola özeti) ayrı anahtarlarda durur, get() ile dönmez.
 import { encrypt, decrypt } from './secret.js';
 import { HttpError } from './http-error.js';
+import { VIP_SQL } from './search.js';
 
 export const DEFAULTS = {
   language: 'auto', // auto | tr | en
@@ -89,11 +90,17 @@ export function createSettings(db, key) {
       // Yeni okul alanından önceden gelmiş postalar da Okul'a geçer (kullanıcının elle verdiği kategoriye dokunulmaz).
       // shortcut: alan listeden çıkarılınca eski postalar Okul'da kalır (başlıklar saklanmadığı için yeniden sınıflandırılamaz).
       for (const d of next.school_domains || []) {
-        db.prepare("UPDATE messages SET category = 'school', needs_reply = 0 WHERE category_source IN ('rule','ai') AND (lower(from_email) LIKE ? OR lower(from_email) LIKE ?)").run(`%@${d}`, `%.${d}`);
+        // Önemli gönderen (vip_senders) Okul'a geçmez: yeni postası da Önemli'ye düşer.
+        db.prepare(`UPDATE messages SET category = 'school', needs_reply = 0 WHERE category_source IN ('rule','ai') AND (lower(from_email) LIKE ? OR lower(from_email) LIKE ?)
+          AND from_email NOT IN ${VIP_SQL}`).run(`%@${d}`, `%.${d}`);
       }
       // Önemli gönderenin önceden gelmiş postaları da Önemli'ye geçer (elle verilen ya da kullanıcı kuralının kategorisine dokunulmaz).
       // shortcut: listeden çıkarılan göndericinin postaları Önemli'de kalır (school_domains ile aynı).
-      for (const e of next.vip_senders || []) db.prepare("UPDATE messages SET category = 'important' WHERE category_source IN ('rule','ai') AND from_email = ?").run(e);
+      // Onay bekleyen postaları da serbest kalır (screener atlanır); engellenenlere (screen = 'blocked') dokunulmaz.
+      for (const e of next.vip_senders || []) {
+        db.prepare("UPDATE messages SET category = 'important' WHERE category_source IN ('rule','ai') AND from_email = ?").run(e);
+        db.prepare("UPDATE messages SET screen = NULL WHERE screen = 'pending' AND from_email = ?").run(e);
+      }
       // Anahtar, kaydedildiği sağlayıcı ve adrese bağlıdır: biri değişirse eski anahtar yeni adrese gitmesin diye silinir.
       if (['ai_provider', 'ai_base_url'].some((k) => k in next && next[k] !== cur[k])) db.prepare("DELETE FROM settings WHERE key = 'ai_key_enc'").run();
       if ('ai_api_key' in body) {
