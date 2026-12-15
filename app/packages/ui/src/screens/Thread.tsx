@@ -57,8 +57,9 @@ export function ThreadView({ client, id, phone, accounts, backLabel, onBack, act
 
   const th = data?.thread;
   const last = data?.messages[data.messages.length - 1];
-  // Otomatik/bildirim postasına (no-reply, Bildirim/Bülten, doğrulama kodu) hızlı yanıt ve yanıt önerisi anlamsız; yanıt üst çubuktan yine mümkün.
-  const canReply = !!last && !mine.has(last.from.email.toLowerCase()) && !last.otp && !th?.otp && th?.category !== 'notification' && th?.category !== 'newsletter'
+  // Otomatik/bildirim postasına (no-reply, Bildirim/Bülten, doğrulama kodu) ve takvim davetine (davet kartı yanıtlar) hızlı yanıt ve
+  // yanıt önerisi anlamsız; yanıt üst çubuktan yine mümkün.
+  const canReply = !!last && !last.calendar && !mine.has(last.from.email.toLowerCase()) && !last.otp && !th?.otp && th?.category !== 'notification' && th?.category !== 'newsletter'
     && !/(^|[._-])(no-?reply|do-?not-?reply|bildirim|notifications?)([._-]|@)/i.test(last.from.email);
   const aiS = useThreadAi(data?.messages, ai, canReply && mobile?.aiDraft ? () => setSuggest((n) => n + 1) : undefined, onAsk, !!data?.auto_summary);
   // Yanıt gelmedi hatırlatmasını kapat ("Tamam", API.md §17.6); engeli kaldır (§17.3); abonelikten çık (§11, onaydan sonra).
@@ -141,7 +142,7 @@ export function ThreadView({ client, id, phone, accounts, backLabel, onBack, act
           <ContactCard client={client} who={who} notify={notify} onChanged={() => load()} onSearch={onSearch ? (q) => { setWho(null); onSearch(q); } : undefined} />
         </Sheet>
       ) : null}
-      {mobile && last && canReply && !last.calendar ? (
+      {mobile && last && canReply ? (
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <QuickReply key={last.id} client={client} last={last} aiDraft={mobile.aiDraft} suggest={suggest}
             auto={!!th?.needs_reply} setup={ai?.setup} onSent={mobile.onSent} notify={notify} />

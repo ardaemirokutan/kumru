@@ -162,6 +162,17 @@ describe('Thread', () => {
     await screen.findByLabelText(t('m.quick.ph'));
     noAdsiz(container);
   });
+  it('takvim davetinde hızlı yanıt da AI "yanıt öner" eylemi de yok (tüketicisiz menü öğesi kalmaz)', async () => {
+    const onAiMenu = jest.fn();
+    const mobile = { aiDraft: true, onMore: jest.fn(), onAiMenu, options: () => [], onSent: jest.fn() };
+    const cal = { method: 'CANCEL', cancelled: true, uid: 'u1', summary: 'Toplantı', start: 1, end: 2, organizer: addr('Elif', 'elif@example.net') };
+    const inv = client({ thread: { thread: thr(), messages: [msg({ calendar: cal })] } });
+    render(<ThreadView client={inv.client} {...tp({ mobile, ai: { on: true, f: { draft: true, ask: true } }, onAsk: jest.fn() })} />);
+    await screen.findByText('Selam Deniz');
+    expect(screen.queryByLabelText(t('m.quick.ph'))).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: t('ai.mark') }));
+    expect(onAiMenu.mock.calls[0][0].map((a: { key: string }) => a.key)).not.toContain('sug');
+  });
   it('geri düğmesi önceki ekranın adını taşır', async () => {
     const onBack = jest.fn();
     render(<ThreadView client={client().client} {...tp({ onBack, backLabel: 'Arşiv' })} />);
