@@ -53,10 +53,11 @@ export function IconButton({ name, label, onPress, color, size: sz = 22, style, 
 }
 
 /** Durum çipi: rengin yumuşak tonu zemin, renkli kelime (renk yalnız durum için). Metin içinde de durabilir (Text). */
-export function Chip({ text, tone }: { text: string; tone?: 'reply' | 'accent' }) {
+export function Chip({ text, tone, sel }: { text: string; tone?: 'reply' | 'accent'; sel?: boolean }) {
   const { c } = useTheme();
-  const bg = tone === 'reply' ? c.warnSoft : tone === 'accent' ? c.accentSoft : c.surface2;
-  const fg = tone === 'reply' ? c.warn : tone === 'accent' ? c.accent : c.text2;
+  // sel: seçili (vurgu zeminli) satır; amber/mor zemin ters zeminde okunmaz.
+  const bg = sel ? c.track : tone === 'reply' ? c.warnSoft : tone === 'accent' ? c.accentSoft : c.surface2;
+  const fg = sel ? c.selInk : tone === 'reply' ? c.warn : tone === 'accent' ? c.accent : c.text2;
   return <Text style={{ ...type.label, lineHeight: 20, backgroundColor: bg, color: fg, paddingHorizontal: space.s, borderRadius: radius.chip, overflow: 'hidden' }}>{text}</Text>;
 }
 

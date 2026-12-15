@@ -499,10 +499,10 @@ export function Row({ th, route, terms, mine, accounts, phone, open, picked, sel
   const hl = open || (picked && sh.strongPick);
   const ink = hl ? c.selInk : c.text, ink3 = hl ? c.selInk : c.text3;
   const chips = [
-    th.woke ? <Chip key="w" text={t('row.woke')} tone="accent" /> : null,
-    th.needs_reply ? <Chip key="r" text={t('row.needs_reply')} tone="reply" /> : null,
-    th.reminded ? <Chip key="rm" text={t('row.reminded')} tone="reply" /> : null,
-    route.box !== 'inbox' && th.category && th.category !== 'important' && th.category !== 'other' ? <Chip key="c" text={t(`cat.${th.category}`)} /> : null,
+    th.woke ? <Chip key="w" text={t('row.woke')} tone="accent" sel={hl} /> : null,
+    th.needs_reply ? <Chip key="r" text={t('row.needs_reply')} tone="reply" sel={hl} /> : null,
+    th.reminded ? <Chip key="rm" text={t('row.reminded')} tone="reply" sel={hl} /> : null,
+    route.box !== 'inbox' && th.category && th.category !== 'important' && th.category !== 'other' ? <Chip key="c" text={t(`cat.${th.category}`)} sel={hl} /> : null,
   ].filter(Boolean);
   // Sağa: kısa okundu/okunmadı (mavi), uzun ertele (turuncu, yalnız gelen kutusu). Sola: kısa arşiv (yeşil), uzun sil (kırmızı).
   const sw = (k: SwipeKind, color: string, icon: string, remove?: boolean): SwipeAct => ({

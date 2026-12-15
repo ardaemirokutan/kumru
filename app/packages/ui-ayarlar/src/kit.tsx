@@ -44,13 +44,13 @@ export function Screen({ title, onBack, backLabel, children, footer, large, sub,
     <View style={{ flex: 1, ...screenBg(th.colors) }}>
       {/* Iconly üst satır: geri dairesi + önceki ekranın adı, altında büyük kalın başlık. */}
       {/* Sekme kökü (geri yok): başlık her sekmede aynı yükseklikte (space.top, gelen kutusu ve Ara ile aynı). */}
-      {sys ? null : <View style={{ paddingHorizontal: space.edge, paddingTop: onBack || sub ? space.m : space.top, paddingBottom: space.xs, gap: space.s }}>
+      {sys ? null : <View style={{ paddingHorizontal: space.edge, paddingTop: onBack || sub ? space.m : space.top, paddingBottom: space.xs, gap: space.s, width: '100%', maxWidth: 720, alignSelf: 'center' }}>
         {onBack ? <Pressable accessibilityRole="button" accessibilityLabel={backLabel} onPress={onBack} hitSlop={space.s} style={{ flexDirection: 'row', alignItems: 'center', gap: space.s, alignSelf: 'flex-start' }}>
           <View style={{ width: size.hit, height: size.hit, alignItems: 'center', justifyContent: 'center', ...card(th.colors, radius.full), boxShadow: th.colors.btnShadow }}><Icon name="back" size={20} color={th.colors.text} /></View>
           <Text style={{ ...type.sub, color: th.colors.text3 }}>{backLabel}</Text></Pressable> : null}
         <Text accessibilityRole="header" style={{ ...(sub ? type.title1 : type.large), color: th.colors.text }}>{title}</Text>
       </View>}
-      <ScrollView contentInsetAdjustmentBehavior={sys ? 'automatic' : undefined} refreshControl={refresh ? <RefreshControl refreshing={refresh.busy} onRefresh={refresh.run} tintColor={th.colors.text3} /> : undefined} contentContainerStyle={{ padding: space.l, paddingBottom: space.xxl + space.s, gap: space.xl }} keyboardShouldPersistTaps="handled">{children}</ScrollView>
+      <ScrollView contentInsetAdjustmentBehavior={sys ? 'automatic' : undefined} refreshControl={refresh ? <RefreshControl refreshing={refresh.busy} onRefresh={refresh.run} tintColor={th.colors.text3} /> : undefined} contentContainerStyle={{ padding: space.l, paddingBottom: space.xxl + space.s, gap: space.xl, width: '100%', maxWidth: 720, alignSelf: 'center' }} keyboardShouldPersistTaps="handled">{children}</ScrollView>
       {footer}
     </View>
   );
