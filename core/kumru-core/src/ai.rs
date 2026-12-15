@@ -633,6 +633,8 @@ pub async fn classify_messages(app: &Arc<App>, body: &J) -> Res<J> {
         let ids: Vec<i64> = body["message_ids"].as_array().map(|a| a.iter().filter_map(safe_int).collect()).unwrap_or_default();
         // Okul alanı ayarı kullanıcının kararıdır: AI ezmez, posta modele gitmez.
         let domains = crate::store::school_domains(app, &db)?;
+        // Önemli gönderen (vip_senders) da kullanıcının kararıdır: AI ezmez, posta modele gitmez.
+        let vip = |e: &str| crate::store::is_vip(app, &db, e).unwrap_or(false);
         let all = if !ids.is_empty() {
             by_ids(&db, &ids, " AND category_source IN ('rule','ai')", "")?
         } else {
@@ -643,13 +645,13 @@ pub async fn classify_messages(app: &Arc<App>, body: &J) -> Res<J> {
             let mut pick = Vec::new();
             for r in it {
                 let (id, from) = r?;
-                if crate::classify::school_domain(from.as_deref().unwrap_or(""), &domains) { continue; }
+                if crate::classify::school_domain(from.as_deref().unwrap_or(""), &domains) || vip(from.as_deref().unwrap_or("")) { continue; }
                 pick.push(id);
                 if limit > 0 && pick.len() as i64 >= limit { break; }
             }
             by_ids(&db, &pick, "", " ORDER BY date DESC")?
         };
-        let all: Vec<Obj> = all.into_iter().filter(|r| !crate::classify::school_domain(gs(r, "from_email"), &domains)).collect();
+        let all: Vec<Obj> = all.into_iter().filter(|r| !crate::classify::school_domain(gs(r, "from_email"), &domains) && !vip(gs(r, "from_email"))).collect();
         (cx, all)
     };
     let sc = schema("classify");
@@ -679,7 +681,7 @@ pub async fn classify_messages(app: &Arc<App>, body: &J) -> Res<J> {
                 if gs(r, "category") != *cat || gb(r, "needs_reply") != nr {
                     changed += 1;
                 }
-                exec(&db, "UPDATE messages SET category = ?, needs_reply = ?, category_source = 'ai' WHERE id = ? AND category_source IN ('rule','ai')", params![cat, nr, gi(r, "id")])?;
+                exec(&db, &format!("UPDATE messages SET category = ?, needs_reply = ?, category_source = 'ai' WHERE id = ? AND category_source IN ('rule','ai') AND from_email NOT IN {}", crate::search::VIP_SQL), params![cat, nr, gi(r, "id")])?;
             }
             Ok(())
         })?;

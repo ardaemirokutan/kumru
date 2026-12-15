@@ -15,7 +15,16 @@ const cn = (params) => unesc(/CN=("?)([^";:]*)\1/i.exec(params)?.[2] || '');
 const mailto = (val) => val.replace(/^mailto:/i, '').trim().toLowerCase().slice(0, 200);
 export const MAX_ATTENDEES = 50;
 
-/** -> {summary, location, start, end, organizer, attendees, attendee_list, uid, sequence, method, cancelled} ya da null */
+// Yinelenen etkinliğin tek örneği: yanıt yalnız o örneğe gider (RFC 5546). Değer ve TZID/VALUE parametreleri aynen korunur.
+function recurrence(val, params) {
+  const value = val.trim();
+  if (!/^\d{8}(T\d{6}Z?)?$/.test(value)) return null;
+  const tzid = /TZID=([^;:\r\n]+)/i.exec(params)?.[1]?.slice(0, 100) || null;
+  const type = /VALUE=(DATE|DATE-TIME)(?=;|$)/i.exec(params)?.[1]?.toUpperCase() || null;
+  return { value, tzid, value_type: type };
+}
+
+/** -> {summary, location, start, end, organizer, attendees, attendee_list, uid, sequence, recurrence_id, method, cancelled} ya da null */
 export function parseIcs(text) {
   const lines = String(text || '').slice(0, 200000).replace(/\r?\n[ \t]/g, '').split(/\r?\n/);
   // Bileşen yığını: özellikler yalnız doğrudan VEVENT içindeyken okunur (iç içe VALARM'ın SUMMARY/ATTENDEE'si ya da
@@ -38,6 +47,7 @@ export function parseIcs(text) {
     else if (key === 'DTEND') ev.end = when(val, params);
     else if (key === 'STATUS') ev.status = val.trim().toUpperCase();
     else if (key === 'ORGANIZER') ev.organizer = { name: cn(params), email: mailto(val) };
+    else if (key === 'RECURRENCE-ID') ev.rid = recurrence(val, params);
     else if (key === 'UID') ev.uid = val.trim().slice(0, 500);
     else if (key === 'SEQUENCE') ev.sequence = Math.max(0, Math.min(1e6, Math.trunc(Number(val.trim())) || 0));
     else if (key === 'ATTENDEE') {
@@ -47,7 +57,7 @@ export function parseIcs(text) {
   }
   if (!ev.done || !ev.start) return null;
   return { summary: ev.summary || '', location: ev.location || null, start: ev.start, end: ev.end || null, organizer: ev.organizer || null, attendees: ev.attendees,
-    attendee_list: ev.list, uid: ev.uid || null, sequence: ev.sequence || 0, method, cancelled: method === 'CANCEL' || ev.status === 'CANCELLED' };
+    attendee_list: ev.list, uid: ev.uid || null, sequence: ev.sequence || 0, recurrence_id: ev.rid || null, method, cancelled: method === 'CANCEL' || ev.status === 'CANCELLED' };
 }
 
 const icsText = (s) => String(s).replace(/\\/g, '\\\\').replace(/[;,]/g, '\\$&').replace(/\r?\n/g, '\\n');
@@ -59,7 +69,9 @@ export const PARTSTATS = { accepted: 'ACCEPTED', tentative: 'TENTATIVE', decline
 export function replyIcs(cal, { name, email, response, stamp }) {
   const t = new Date(stamp).toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
   const clean = (x) => String(x).replace(/[\r\n"]/g, '');
-  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Kumru//Kumru//TR', 'METHOD:REPLY', 'BEGIN:VEVENT', `UID:${clean(cal.uid)}`, `SEQUENCE:${cal.sequence}`, `DTSTAMP:${t}`,
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Kumru//Kumru//TR', 'METHOD:REPLY', 'BEGIN:VEVENT', `UID:${clean(cal.uid)}`, `SEQUENCE:${cal.sequence}`,
+    ...(cal.recurrence_id ? [`RECURRENCE-ID${cal.recurrence_id.tzid ? `;TZID=${clean(cal.recurrence_id.tzid)}` : ''}${cal.recurrence_id.value_type ? `;VALUE=${cal.recurrence_id.value_type}` : ''}:${cal.recurrence_id.value}`] : []),
+    `DTSTAMP:${t}`,
     `ORGANIZER:mailto:${clean(cal.organizer.email)}`, `ATTENDEE;PARTSTAT=${PARTSTATS[response]}${name ? `;CN="${clean(name)}"` : ''}:mailto:${clean(email)}`,
     ...(cal.summary ? [`SUMMARY:${icsText(cal.summary)}`] : []), 'END:VEVENT', 'END:VCALENDAR', ''].map(fold).join('\r\n');
 }

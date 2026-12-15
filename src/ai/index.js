@@ -6,7 +6,7 @@ import { HttpError } from '../http-error.js';
 import { makeProvider, listModels, DEFAULT_MODEL, OPENROUTER } from './providers.js';
 import { mask, maskReversible } from '../mask.js';
 import { htmlToText } from '../html.js';
-import { questionToFts } from '../search.js';
+import { questionToFts, VIP_SQL } from '../search.js';
 import { CATEGORIES, validateRule, replyCandidate, schoolDomain } from '../classify.js';
 import { myEmails } from '../store.js';
 import { rulePreview } from '../routes.js';
@@ -181,7 +181,9 @@ export async function classifyMessages(app, { message_ids, limit = 30, since = 0
   const { provider, m } = begin(app, 'classify');
   const db = app.db;
   const domains = app.settings.get().school_domains;
-  const school = (r) => schoolDomain(r.from_email, domains); // okul alanı ayarı kullanıcının kararıdır: AI ezmez, posta modele gitmez
+  // Okul alanı ve önemli gönderen (vip_senders) ayarları kullanıcının kararıdır: AI ezmez, posta modele gitmez.
+  const vips = app.settings.get().vip_senders;
+  const school = (r) => schoolDomain(r.from_email, domains) || vips.includes(r.from_email);
   let rows;
   if (Array.isArray(message_ids) && message_ids.length) {
     const ids = message_ids.map(Number);
@@ -217,7 +219,7 @@ export async function classifyMessages(app, { message_ids, limit = 30, since = 0
         if (!r) continue; // modelin uydurduğu sıra numarası yok sayılır
         const nr = it.needs_reply && it.category === 'important' && canWait(r);
         if (r.category !== it.category || !!r.needs_reply !== nr) changed++;
-        db.prepare("UPDATE messages SET category = ?, needs_reply = ?, category_source = 'ai' WHERE id = ? AND category_source IN ('rule','ai')").run(it.category, nr ? 1 : 0, r.id);
+        db.prepare(`UPDATE messages SET category = ?, needs_reply = ?, category_source = 'ai' WHERE id = ? AND category_source IN ('rule','ai') AND from_email NOT IN ${VIP_SQL}`).run(it.category, nr ? 1 : 0, r.id);
       }
     });
   }

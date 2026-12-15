@@ -191,6 +191,21 @@ async fn siniflandirma_okul_alani_ezilmez() {
     assert!(calls.lock().unwrap().iter().all(|c| !c.body.to_string().contains(gs(&m, "subject"))), "okul postası modele gitmez");
 }
 
+// Önemli gönderen (vip_senders) kullanıcının kararıdır: AI ile Önemli'den çıkmaz, posta modele gitmez (toplu ya da kimlikle).
+#[tokio::test]
+async fn siniflandirma_vip_ezilmez() {
+    let (app, calls) = app_with(reply(|_| claude(r#"{"items":[{"n":1,"category":"newsletter","needs_reply":false}]}"#)), anthropic());
+    let m = row(&app.db(), "SELECT m.id, m.from_email, m.subject FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'inbox' AND m.category_source = 'rule' ORDER BY m.date DESC LIMIT 1", []).unwrap().unwrap();
+    kumru_core::settings::patch(&app, &app.db(), &obj(json!({ "ai_features": { "classify": true }, "vip_senders": [gs(&m, "from_email")] }))).unwrap();
+    let cat = |app: &App| { let r = row(&app.db(), "SELECT category, category_source FROM messages WHERE id = ?", [gi(&m, "id")]).unwrap().unwrap(); (gs(&r, "category").to_string(), gs(&r, "category_source").to_string()) };
+    assert_eq!(cat(&app).0, "important");
+    let before = cat(&app);
+    let _ = ai::classify_messages(&app, &json!({})).await;
+    let _ = ai::classify_messages(&app, &json!({ "message_ids": [m["id"]] })).await;
+    assert_eq!(cat(&app), before);
+    assert!(calls.lock().unwrap().iter().all(|c| !c.body.to_string().contains(gs(&m, "subject"))), "VIP postası modele gitmez");
+}
+
 // Okul postaları LIMIT'ten önce elenir: en yeni N posta okuldan olsa da sıradaki uygun postalar sınıflandırılır.
 #[tokio::test]
 async fn siniflandirma_okul_elemesi_limitten_once() {

@@ -201,6 +201,16 @@ fn ics_katilimcilar_uid_sequence_ve_yanit_metni() {
         assert!(r.contains(want), "{want}");
     }
     assert!(r.split("\r\n").all(|l| l.len() <= 75 || !l.is_ascii()), "uzun ASCII satır katlanır");
+    // Yinelenen etkinliğin tek örneği: RECURRENCE-ID (TZID/VALUE ile) korunur ve yanıta yazılır; yoksa yanıtta da yok.
+    assert_eq!(c["recurrence_id"], J::Null);
+    assert!(!r.contains("RECURRENCE-ID"));
+    let occ = ics::parse_ics(&INVITE.replace("SEQUENCE:2", "SEQUENCE:2\r\nRECURRENCE-ID;TZID=Europe/Istanbul:20261227T100000"));
+    assert_eq!(occ["recurrence_id"], json!({ "value": "20261227T100000", "tzid": "Europe/Istanbul", "value_type": null }));
+    assert!(ics::reply_ics(&occ, "Ben", "ben@example.com", "accepted", 0).contains("\r\nSEQUENCE:2\r\nRECURRENCE-ID;TZID=Europe/Istanbul:20261227T100000\r\n"));
+    let day = ics::parse_ics(&INVITE.replace("SEQUENCE:2", "RECURRENCE-ID;VALUE=DATE:20261227"));
+    assert_eq!(day["recurrence_id"], json!({ "value": "20261227", "tzid": null, "value_type": "DATE" }));
+    assert!(ics::reply_ics(&day, "", "ben@example.com", "declined", 0).contains("\r\nRECURRENCE-ID;VALUE=DATE:20261227\r\n"));
+    assert_eq!(ics::parse_ics(&INVITE.replace("SEQUENCE:2", "RECURRENCE-ID:yarın\r\nX:1"))["recurrence_id"], J::Null);
     assert!(r.replace("\r\n ", "").contains(&format!("\r\nUID:{}\r\n", "u".repeat(100))));
 }
 
