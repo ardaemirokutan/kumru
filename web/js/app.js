@@ -309,10 +309,16 @@ function renderListHead() {
       iconBtn('menu', t('nav'), () => document.body.classList.add('nav-open'), 'only-narrow'),
       h('span', { class: 'list-mini', 'aria-hidden': 'true' }, boxTitle()), saveBtn()),
     h('h1', { class: 'list-title' }, boxTitle()),
+    r.box === 'inbox' && !r.q ? h('p', { class: 'list-sub', id: 'list-sub' }) : null,
     tool && !tool.search ? null : h('div', { class: 'search-wrap' }, h('div', { class: 'search' }, icon('search', 18), input), hints));
   renderTabs();
 }
+// Büyük sayı + soluk birim ("7 okunmamış").
+function renderListSub() {
+  const el = $('#list-sub'); if (el) clear(el, h('b', {}, String(boxCount('inbox'))), ` ${t('n.unread', { n: '' }).trim()}`);
+}
 function renderTabs() {
+  renderListSub();
   const el = $('#tabs'); if (!el) return;
   const r = S.route, tt = cmd.tools[r.box]?.tabs;
   el.hidden = r.box !== 'inbox' && !tt;
