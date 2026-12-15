@@ -139,10 +139,10 @@
 }
 
 /* ================= Stil: Canlı (B yönünün ruhu) =================
-   Doygun fuşya + nane, köşeli renkli avatar, çizgisiz satır, okunmamışta sol çubuk, 800 ağırlık başlık. */
+   Iconly zemini üstünde doygun fuşya + nane, köşeli renkli avatar, çizgisiz satır, okunmamışta sol çubuk, 800 ağırlık başlık. */
 :root[data-style="canli"] {
-  --base: #ffffff; --bg: #f1f2f6; --surface: #ffffff; --raised: #ffffff;
-  --side: rgba(241, 242, 246, .88); --bar: rgba(255, 255, 255, .8); --bar-bg: rgba(241, 242, 246, .82); --glass: rgba(255, 255, 255, .84);
+  --base: #f1f2f6; --bg: #f1f2f6; --surface: #ffffff; --raised: #ffffff;
+  --side: #ffffff; --bar: rgba(241, 242, 246, .84); --bar-bg: rgba(241, 242, 246, .82); --glass: rgba(255, 255, 255, .84);
   --surface-2: rgba(90, 96, 122, .11); --fill-2: rgba(90, 96, 122, .2); --line: rgba(40, 44, 66, .13); --line-strong: rgba(40, 44, 66, .3);
   --text: #0c0d12; --text-2: #3c4052; --text-3: #5f6478;
   --accent: #b0004b; --accent-fill: #d6005c; --accent-hover: #b8004f; --accent-soft: rgba(214, 0, 92, .1); --on-accent: #ffffff; --focus: #d6005c;
@@ -169,13 +169,14 @@
 /* ================= Stil: Keskin (C yönünün ruhu) =================
    Soğuk gri + kobalt, 4-8 px köşe, sıkı satır, okunmamışta sol çentik, nötr kare avatar, düz (bulanıksız) yüzeyler. */
 :root[data-style="keskin"] {
-  --base: #ffffff; --bg: #f2f4f7; --surface: #ffffff; --raised: #ffffff;
-  --side: #f2f4f7; --bar: #ffffff; --bar-bg: #f2f4f7; --glass: #ffffff; --blur: none;
+  --base: #f2f4f7; --bg: #f2f4f7; --surface: #ffffff; --raised: #ffffff;
+  --side: #ffffff; --bar: #f2f4f7; --bar-bg: #f2f4f7; --glass: #ffffff; --blur: none;
   --surface-2: rgba(60, 74, 100, .1); --fill-2: rgba(60, 74, 100, .18); --line: rgba(21, 25, 34, .14); --line-strong: rgba(21, 25, 34, .3);
   --text: #151922; --text-2: #3a4252; --text-3: #5a6373;
   --accent: #224ed7; --accent-fill: #224ed7; --accent-hover: #1b40b6; --accent-soft: rgba(34, 78, 215, .1); --on-accent: #ffffff; --focus: #224ed7;
   --sw-archive: #224ed7; --slate: #5a6373;
   --shadow: 0 0 0 1px rgba(21, 25, 34, .12), 0 8px 24px rgba(21, 25, 34, .14);
+  --edge: var(--line); --shadow-1: none; --shadow-btn: none; --gloss: none;   /* düz: gölge yok, ince çizgili kartlar */
   --r-s: 4px; --r-m: 6px; --r-l: 8px; --r-xl: 10px; --r-btn: 6px; --r-chip: 4px; --r-av: 6px; --r-item: 6px; --r-row: 6px; --r-field: 6px; --r-pop: 8px; --r-sheet: 10px; --r-float: 10px; --r-fab: 10px;
   --title-w: 650; --title-ls: -.02em; --title-phone: 30px;
   --label-tt: uppercase; --label-ls: .06em;
