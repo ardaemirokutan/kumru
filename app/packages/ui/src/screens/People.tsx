@@ -105,6 +105,8 @@ export function calTime(x: CalTime): string {
   if (x.all_day || !x.time) return day;
   return `${day} ${x.time}${x.tzid ? ` (${x.tzid})` : ''}`;
 }
+// Bitiş: aynı biçimde yalnız saat (utc ise yerel saate çevrilir; ham "time" UTC olabilir).
+const endTime = (x: CalTime) => (x.utc && x.epoch ? new Date(x.epoch).toLocaleTimeString(lang(), { hour: '2-digit', minute: '2-digit' }) : x.time || calTime(x));
 type Resp = 'accepted' | 'tentative' | 'declined';
 const RESP: Resp[] = ['accepted', 'tentative', 'declined'];
 
@@ -140,7 +142,7 @@ export function InviteCard({ client, messageId, cal, notify }: { client: KumruCl
       <View style={{ gap: space.xs }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.s }}>
           <Icon name="clock" size={16} color={c.text3} />
-          <Text style={{ ...type.sub, flex: 1, color: c.text }}>{calTime(cal.start)}{cal.end && !cal.start.all_day ? ` - ${cal.end.time || calTime(cal.end)}` : ''}</Text>
+          <Text style={{ ...type.sub, flex: 1, color: c.text }}>{calTime(cal.start)}{cal.end && !cal.start.all_day ? ` - ${endTime(cal.end)}` : ''}</Text>
         </View>
         {cal.location ? (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.s }}>

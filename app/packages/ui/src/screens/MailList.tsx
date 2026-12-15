@@ -241,7 +241,7 @@ export function MailList({ client, route, go, counts, accounts, folders = [], sc
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: space.s }}>
         <IconButton name="close" label={t('sel.clear')} onPress={endSel} />
         <Text numberOfLines={1} style={{ ...type.title3, flex: 1, color: c.text }}>{selTitle}</Text>
-        {all ? null : <Button small kind="secondary" label={allLabel} onPress={selectAll} />}
+        {all || (!cursor && sel.size >= threads.length) ? null : <Button small kind="secondary" label={allLabel} onPress={selectAll} />}
       </View>
       {work !== null ? (
         <View accessibilityLiveRegion="polite" style={{ flexDirection: 'row', alignItems: 'center', gap: space.s, paddingHorizontal: space.m, paddingVertical: space.s }}>
