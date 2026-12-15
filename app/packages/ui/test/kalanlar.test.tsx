@@ -126,7 +126,7 @@ describe('küçük hatalar', () => {
     fireEvent.click(screen.getByRole('button', { name: t('outbox.retry.ok') }));
     expect(onRetry).toHaveBeenCalled();
   });
-  it('gelen kutusu başlığında sayı ile birim arasında birim metni boşlukla başlamaz (flex öğesinde kırpılır; boşluk gap'te)', async () => {
+  it('gelen kutusu başlığında birim metni boşlukla başlamaz (flex öğesinde kırpılır, boşluk gap ile verilir)', async () => {
     const { client } = engine({});
     render(<MailList client={client} route={{ box: 'inbox', tab: 'important', q: '' }} go={jest.fn()} counts={{ inbox: { important: 7 } }} accounts={[]} openId={null} onOpen={jest.fn()} onOpenDraft={jest.fn()}
       act={jest.fn()} reloadKey={0} touch={false} phone={false} notify={jest.fn()} />);
