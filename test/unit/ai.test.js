@@ -99,6 +99,17 @@ test('sınıflandırma: okul alanından gelen posta AI\'ya gönderilmez, Okul et
   assert.ok(provider.requests.every((r) => !r.user.includes('Veli toplantısı')), 'okul postası modele gitmez');
 });
 
+test('sınıflandırma: önemli gönderen (VIP) AI ile Önemli\'den çıkmaz, modele gitmez (ne toplu ne kimlikle)', async () => {
+  const { app, add, msg, provider } = await setup('{"items":[{"n":1,"category":"newsletter","needs_reply":false}]}');
+  app.settings.patch({ vip_senders: ['elif@example.net'] });
+  const v = await add({ from: 'Elif <elif@example.net>', subject: 'VIP konusu', text: 'Merhaba' });
+  assert.deepEqual([msg(v).category, msg(v).category_source], ['important', 'rule']);
+  await classifyMessages(app, {});
+  await classifyMessages(app, { message_ids: [v] });
+  assert.deepEqual([msg(v).category, msg(v).category_source], ['important', 'rule']);
+  assert.ok(provider.requests.every((r) => !r.user.includes('VIP konusu')), 'VIP postası modele gitmez');
+});
+
 test('sınıflandırma: SQLite değişken sınırını aşan kimlik listesi partilerle okunur', async () => {
   const { app, add, msg } = await setup('{"items":[{"n":1,"category":"invoice","needs_reply":false}]}');
   const x = await add({ subject: 'Uygun' });

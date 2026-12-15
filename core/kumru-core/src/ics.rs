@@ -34,6 +34,17 @@ fn mailto(val: &str) -> String {
 }
 pub const MAX_ATTENDEES: usize = 50;
 
+// Yinelenen etkinliğin tek örneği: yanıt yalnız o örneğe gider (RFC 5546). Değer ve TZID/VALUE parametreleri aynen korunur (src/ics.js).
+fn recurrence(val: &str, params: &str) -> J {
+    let value = val.trim();
+    if !re!(r"^\d{8}(T\d{6}Z?)?$").is_match(value) {
+        return J::Null;
+    }
+    let tzid = re!(r"(?i)TZID=([^;:\r\n]+)").captures(params).map(|c| cut(&c[1], 100).to_string());
+    let typ = fre!(r"(?i)VALUE=(DATE|DATE-TIME)(?=;|$)").captures(params).ok().flatten().map(|c| c[1].to_uppercase());
+    json!({ "value": value, "tzid": tzid, "value_type": typ })
+}
+
 /// -> {summary, location, start, end, organizer, attendees, attendee_list, uid, sequence, method, cancelled} ya da Null
 pub fn parse_ics(text: &str) -> J {
     let text = re!(r"\r?\n[ \t]").replace_all(cut(text, 200000), "");
@@ -41,7 +52,7 @@ pub fn parse_ics(text: &str) -> J {
     let (mut method, mut status): (Option<String>, Option<String>) = (None, None);
     let (mut summary, mut location, mut start, mut end, mut organizer) = (None, None, J::Null, J::Null, J::Null);
     let (mut attendees, mut done) = (0, false);
-    let (mut list, mut uid, mut sequence): (Vec<J>, Option<String>, i64) = (Vec::new(), None, 0);
+    let (mut list, mut uid, mut sequence, mut rid): (Vec<J>, Option<String>, i64, J) = (Vec::new(), None, 0, J::Null);
     for line in re!(r"\r?\n").split(&text) {
         let Some(m) = re!(r"^([A-Za-z-]+)((?:;[^:]*)?):(.*)$").captures(line) else { continue };
         let (key, params, val) = (m[1].to_ascii_uppercase(), &m[2], &m[3]);
@@ -73,6 +84,7 @@ pub fn parse_ics(text: &str) -> J {
             "DTEND" => end = when(val, params),
             "STATUS" => status = Some(val.trim().to_uppercase()),
             "ORGANIZER" => organizer = json!({ "name": cn(params), "email": mailto(val) }),
+            "RECURRENCE-ID" => rid = recurrence(val, params),
             "UID" => uid = Some(cut(val.trim(), 500).to_string()).filter(|u| !u.is_empty()),
             "SEQUENCE" => {
                 let n = str_num(val.trim()).trunc();
@@ -92,7 +104,7 @@ pub fn parse_ics(text: &str) -> J {
         return J::Null;
     }
     json!({ "summary": summary.unwrap_or_default(), "location": location.filter(|l| !l.is_empty()), "start": start, "end": end, "organizer": organizer, "attendees": attendees,
-        "attendee_list": list, "uid": uid, "sequence": sequence, "method": method, "cancelled": method.as_deref() == Some("CANCEL") || status.as_deref() == Some("CANCELLED") })
+        "attendee_list": list, "uid": uid, "sequence": sequence, "recurrence_id": rid, "method": method, "cancelled": method.as_deref() == Some("CANCEL") || status.as_deref() == Some("CANCELLED") })
 }
 
 fn ics_text(s: &str) -> String {
@@ -114,9 +126,16 @@ pub fn reply_ics(cal: &J, name: &str, email: &str, response: &str, stamp: i64) -
     let t = chrono::DateTime::from_timestamp_millis(stamp).unwrap_or_default().format("%Y%m%dT%H%M%SZ").to_string();
     let clean = |x: &str| x.replace(['\r', '\n', '"'], "");
     let mut lines = vec!["BEGIN:VCALENDAR".to_string(), "VERSION:2.0".into(), "PRODID:-//Kumru//Kumru//TR".into(), "METHOD:REPLY".into(), "BEGIN:VEVENT".into(),
-        format!("UID:{}", clean(cal["uid"].as_str().unwrap_or(""))), format!("SEQUENCE:{}", cal["sequence"].as_i64().unwrap_or(0)), format!("DTSTAMP:{t}"),
+        format!("UID:{}", clean(cal["uid"].as_str().unwrap_or(""))), format!("SEQUENCE:{}", cal["sequence"].as_i64().unwrap_or(0))];
+    let r = &cal["recurrence_id"];
+    if let Some(v) = r["value"].as_str() {
+        let tz = r["tzid"].as_str().map(|z| format!(";TZID={}", clean(z))).unwrap_or_default();
+        let vt = r["value_type"].as_str().map(|x| format!(";VALUE={x}")).unwrap_or_default();
+        lines.push(format!("RECURRENCE-ID{tz}{vt}:{v}"));
+    }
+    lines.extend([format!("DTSTAMP:{t}"),
         format!("ORGANIZER:mailto:{}", clean(cal["organizer"]["email"].as_str().unwrap_or(""))),
-        format!("ATTENDEE;PARTSTAT={}{}:mailto:{}", partstat(response).unwrap_or("NEEDS-ACTION"), if name.is_empty() { String::new() } else { format!(";CN=\"{}\"", clean(name)) }, clean(email))];
+        format!("ATTENDEE;PARTSTAT={}{}:mailto:{}", partstat(response).unwrap_or("NEEDS-ACTION"), if name.is_empty() { String::new() } else { format!(";CN=\"{}\"", clean(name)) }, clean(email))]);
     if let Some(sm) = cal["summary"].as_str().filter(|s| !s.is_empty()) {
         lines.push(format!("SUMMARY:{}", ics_text(sm)));
     }

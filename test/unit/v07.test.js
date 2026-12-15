@@ -113,6 +113,16 @@ test('.ics: katılımcı listesi (ad, adres, yanıt durumu; en çok 50), UID, SE
   assert.match(r, /\r\nATTENDEE;PARTSTAT=DECLINED;CN="Ben":mailto:ben@example.com\r\n/);
   assert.match(r, /\r\nSUMMARY:Veli\\, toplantısı\r\n/);
   assert.ok(r.split('\r\n').every((l) => l.length <= 75 || /[^\x00-\x7f]/.test(l)), 'uzun ASCII satır katlanır');
+  // Yinelenen etkinliğin tek örneği: RECURRENCE-ID (TZID/VALUE ile) korunur ve yanıta yazılır; yoksa yanıtta da yok.
+  assert.equal(c.recurrence_id, null);
+  assert.ok(!r.includes('RECURRENCE-ID'));
+  const occ = parseIcs(INVITE.replace('SEQUENCE:2', 'SEQUENCE:2\r\nRECURRENCE-ID;TZID=Europe/Istanbul:20261227T100000'));
+  assert.deepEqual(occ.recurrence_id, { value: '20261227T100000', tzid: 'Europe/Istanbul', value_type: null });
+  assert.match(replyIcs(occ, { name: 'Ben', email: 'ben@example.com', response: 'accepted', stamp: 0 }), /\r\nSEQUENCE:2\r\nRECURRENCE-ID;TZID=Europe\/Istanbul:20261227T100000\r\n/);
+  const day = parseIcs(INVITE.replace('SEQUENCE:2', 'RECURRENCE-ID;VALUE=DATE:20261227'));
+  assert.deepEqual(day.recurrence_id, { value: '20261227', tzid: null, value_type: 'DATE' });
+  assert.match(replyIcs(day, { name: '', email: 'ben@example.com', response: 'declined', stamp: 0 }), /\r\nRECURRENCE-ID;VALUE=DATE:20261227\r\n/);
+  assert.equal(parseIcs(INVITE.replace('SEQUENCE:2', 'RECURRENCE-ID:yarın\r\nX:1')).recurrence_id, null, 'geçersiz değer yok sayılır');
   assert.ok(r.replace(/\r\n /g, '').includes(`\r\nUID:${'u'.repeat(100)}\r\n`), 'katlanan UID birleştirilince aynı');
 });
 
