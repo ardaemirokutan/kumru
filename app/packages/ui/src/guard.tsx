@@ -2,9 +2,10 @@
 // kapatıyordu; Guard o ekranın yerine "Bu ekran açılamadı" gösterir, hatayı günlüğe yazar (Ayarlar > Gelişmiş > Hata günlüğü).
 // Günlüğe yalnız hata adı/mesajı ve yığın yazılır; posta içeriği yazılmaz.
 import React, { useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, View } from 'react-native';
+import { Text } from './text';
 import { t } from './i18n';
-import { useTheme, font, space } from './theme';
+import { useTheme, radius, space, type } from './theme';
 import { copyText } from './clipboard';
 
 export type ErrEntry = { at: number; where: string; message: string; stack: string };
@@ -58,14 +59,14 @@ function Fallback({ entry, onBack, backLabel }: { entry: ErrEntry | null; onBack
   const [copied, setCopied] = useState(false);
   const btn = (label: string, run: () => void, primary?: boolean) => (
     <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={run}
-      style={{ minHeight: 44, paddingHorizontal: space.l, borderRadius: 99, justifyContent: 'center', backgroundColor: primary ? c.accentFill : c.accentSoft }}>
-      <Text style={{ fontSize: font.body, fontWeight: '600', color: primary ? c.onAccent : c.accent }}>{label}</Text>
+      style={{ minHeight: 44, paddingHorizontal: space.l, borderRadius: radius.full, justifyContent: 'center', backgroundColor: primary ? c.ink : c.tile }}>
+      <Text style={{ ...type.body, fontWeight: '600', color: primary ? c.onInk : c.text }}>{label}</Text>
     </Pressable>
   );
   return (
     <ScrollView style={{ flex: 1, backgroundColor: c.base }} contentContainerStyle={{ flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: space.xxl, gap: space.m }}>
-      <Text accessibilityRole="header" style={{ fontSize: 20, fontWeight: '700', color: c.text, textAlign: 'center' }}>{t('guard.title')}</Text>
-      <Text style={{ fontSize: font.sub, color: c.text2, textAlign: 'center' }}>{t('guard.detail')}</Text>
+      <Text accessibilityRole="header" style={{ ...type.title2, fontWeight: '700', color: c.text, textAlign: 'center' }}>{t('guard.title')}</Text>
+      <Text style={{ ...type.sub, color: c.text2, textAlign: 'center' }}>{t('guard.detail')}</Text>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.s, justifyContent: 'center' }}>
         {onBack ? btn(backLabel, onBack, true) : null}
         {entry ? btn(copied ? t('guard.copied') : t('guard.copy'), () => { copyText(entryText(entry)).then(setCopied); }) : null}

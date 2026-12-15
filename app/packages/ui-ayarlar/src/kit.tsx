@@ -1,6 +1,7 @@
 // Ortak yapı taşları + bağlam. Yalnız react-native bileşenleri; WebView yok.
 import React, { createContext, useContext, useMemo } from 'react';
-import { ActivityIndicator, Linking, Pressable, RefreshControl, ScrollView, Switch, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Linking, Pressable, RefreshControl, ScrollView, Switch, View } from 'react-native';
+import { Text, TextInput } from '@kumru/ui/src/text';
 import { Icon } from '@kumru/ui/src/ui';
 import { useNavHeader } from '@kumru/ui/src/nav';
 import { card } from '@kumru/ui/src/theme';

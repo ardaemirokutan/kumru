@@ -1,6 +1,7 @@
 // Ayarlar: hesaplar, görünüm, bildirimler, hazır yanıtlar, kurallar, engellenenler, AI, dil.
 import React, { useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, View } from 'react-native';
+import { Text } from '@kumru/ui/src/text';
 import { AiPane } from './AiPane';
 import { OAuthFlow, tOr } from './OAuthFlow';
 import { PairPane } from './PairPane';
@@ -13,7 +14,6 @@ import { Btn, Field, Loading, Note, P, Provider, Row, Screen, Section, Toggle, e
 import { makeTheme, type StyleName } from './theme';
 import { Avatar, Icon } from '@kumru/ui/src/ui';
 import { ACCENT_NAMES, DENSITIES, STYLES, ThemeContext as UiTheme, defaultLook, rowShape, type AccentName, type Look } from '@kumru/ui/src/theme';
-import { sysColors } from '@kumru/ui/src/sysColors';
 import { SHORTCUTS } from '@kumru/ui/src/keys';
 import { ago } from '@kumru/ui/src/format';
 import { entryText, errLog } from '@kumru/ui/src/guard';
@@ -221,7 +221,7 @@ function Swatch({ name, accent }: { name: StyleName; accent: AccentName }) {
 }
 
 // Görünüm önizlemesi: seçili stil + vurgu + yoğunlukla küçük bir gelen kutusu (MailList satırının sade bir kopyası).
-const lookColors = (mode: 'light' | 'dark', l: Look) => { const c = makeTheme(mode, l.style, l.accent).colors; return l.style === 'sade' ? { ...c, ...sysColors() } : c; };
+const lookColors = (mode: 'light' | 'dark', l: Look) => makeTheme(mode, l.style, l.accent).colors;
 function LookPreview({ look }: { look: Look }) {
   const { theme: th, t } = useK();
   const c = lookColors(th.mode, look), sh = rowShape(look);

@@ -1,6 +1,7 @@
 // Hesap ekleme sihirbazı: sağlayıcı seç -> uygulama şifresi / OAuth / elle IMAP+SMTP -> bitti.
 import React, { useEffect, useState } from 'react';
-import { Text, View } from 'react-native';
+import { View } from 'react-native';
+import { Text } from '@kumru/ui/src/text';
 import { SchoolSuggest } from './SchoolPane';
 import { Appear } from '@kumru/ui/src/motion';
 import { OAuthFlow, tOr } from './OAuthFlow';

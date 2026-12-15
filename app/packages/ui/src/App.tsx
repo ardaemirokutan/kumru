@@ -1,15 +1,15 @@
 // KumruApp: kök bileşen. Telefon (< 821 px): yığın (liste -> konuşma), kenar çubuğu çekmece.
 // Orta (821-1180): liste + okuma, kenar çubuğu çekmece. Geniş (>= 1181): kenar çubuğu + liste + okuma (web/css/app.css kırılımları).
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Appearance, BackHandler, Platform as RNPlatform, Pressable, SafeAreaView, Text, TextInput, View, useColorScheme, useWindowDimensions } from 'react-native';
+import { Appearance, BackHandler, Platform as RNPlatform, Pressable, SafeAreaView, View, useColorScheme, useWindowDimensions } from 'react-native';
+import { Text, TextInput } from './text';
 import { KumruClient, type Account, type Addr, type Counts, type Folder, type Message, type SavedSearch, type Session, type Category, type Thread } from './api';
 import { SettingsScreen, WizardScreen, AiToolsScreen, makeTheme } from '@kumru/ui-ayarlar';
 import { setLang, lang as curLang, t, errText } from './i18n';
-import { ThemeContext, size, hair, parseLook, type Colors, type Look } from './theme';
-import { AvatarBase, Icon, Toast, type ToastMsg } from './ui';
+import { ThemeContext, card, size, hair, parseLook, radius, screenBg, space, type, type Colors, type Look } from './theme';
+import { AvatarBase, Button, Icon, IconDot, Stat, Toast, type ToastMsg } from './ui';
 import { Appear, MotionRoot, Press, haptic } from './motion';
 import { NavStack, NavTabs, Overlay, nativeChrome, type NavScreen } from './nav';
-import { sysColors } from './sysColors';
 import { useShortcuts, type KeyAct } from './keys';
 import { Sidebar } from './screens/Sidebar';
 import { MailList, title } from './screens/MailList';
@@ -89,8 +89,7 @@ function KumruAppBody({ engine, platform, device, store }: KumruAppProps) {
 
   const dark = themePref === 'dark' || (themePref !== 'light' && sys === 'dark');
   const ayarTheme = useMemo(() => {
-    const th = makeTheme(dark ? 'dark' : 'light', look.style, look.accent);
-    return look.style === 'sade' ? { ...th, colors: { ...th.colors, ...sysColors() } } : th;
+    return makeTheme(dark ? 'dark' : 'light', look.style, look.accent);
   }, [dark, look.style, look.accent]);
   // Uygulamanın açık/koyu seçimi sistem bileşenlerine (üst çubuk, sekme çubuğu, sayfa) ve sistem renklerine de geçsin.
   useEffect(() => {
@@ -280,7 +279,7 @@ function KumruAppBody({ engine, platform, device, store }: KumruAppProps) {
   const { c } = theme;
   let body: React.ReactNode;
   // Yazma düğmesi (FAB) görünürken bildirim onun üstünde durur (örtmesin).
-  const fabBottom = tabMode ? 72 : 20, FAB = 58;
+  const fabBottom = tabMode ? 92 : space.edge, FAB = size.fab;
   let fabOn = false;
   if (fatal) body = <Center c={c} text={fatal} action={{ label: t('retry'), run: boot }} />;
   else if (!session) body = <Center c={c} text={t('loading')} />;
@@ -354,10 +353,9 @@ function KumruAppBody({ engine, platform, device, store }: KumruAppProps) {
     fabOn = (!nativeChrome || !tabMode) && (phone || layout === 'mid') && !compose && !peek && !sheet && !(phone && (openId != null || panel)) && !(tabMode && (tab === 'today' || tab === 'settings'));
     const fab = fabOn ? (
       <Press accessibilityRole="button" accessibilityLabel={t('compose')} onPress={() => setCompose({ mode: 'new' })}
-        style={{ position: 'absolute', right: phone ? 18 : undefined, left: phone ? undefined : Math.max(340, width * 0.38) - 76, bottom: fabBottom, width: 58, height: 58, borderRadius: 29,
-          backgroundColor: c.accentFill, alignItems: 'center', justifyContent: 'center',
-          shadowColor: c.accentFill, shadowOpacity: 0.45, shadowRadius: 10, shadowOffset: { width: 0, height: 6 }, elevation: 6 }}>
-        <Icon name="compose" size={24} color={c.onAccent} />
+        style={{ position: 'absolute', right: phone ? space.edge : undefined, left: phone ? undefined : Math.max(340, width * 0.38) - 76, bottom: fabBottom, width: FAB, height: FAB, borderRadius: FAB / 2,
+          backgroundColor: c.ink, alignItems: 'center', justifyContent: 'center', boxShadow: c.shadow } as never}>
+        <Icon name="compose" size={24} color={c.onInk} />
       </Press>
     ) : null;
     const composer = compose ? <Guard name="compose" onBack={() => setCompose(null)}>{(
@@ -397,7 +395,7 @@ function KumruAppBody({ engine, platform, device, store }: KumruAppProps) {
                 run: () => undoable(() => client.request('POST', '/api/categorize', { thread_ids: [th.id], category: k }), t('done.categorize', { cat: t(`cat.${k}`) })) }))} />
             : sheet.kind === 'block' && sheet.who
             ? <OptionSheet title={t('block.title')} onClose={close} options={[{ icon: 'block', label: t('block.ok'), danger: true, run: () => block(sheet.who!, th.id) }]}>
-                <Text style={{ fontSize: 15, color: c.text2, paddingHorizontal: 24, paddingBottom: 12, textAlign: 'center' }}>{t('block.q', { who: nameOf(sheet.who), email: sheet.who.email })}</Text>
+                <Text style={{ ...type.sub, color: c.text2, paddingHorizontal: space.xl, paddingBottom: space.m, textAlign: 'center' }}>{t('block.q', { who: nameOf(sheet.who), email: sheet.who.email })}</Text>
               </OptionSheet>
             : sheet.kind === 'ai'
               ? <OptionSheet title={t('ai.mark')} onClose={close} options={(sheet.acts || []).map((a) => ({ icon: 'sparkles', label: a.label, run: a.run }))} />
@@ -498,7 +496,7 @@ function KumruAppBody({ engine, platform, device, store }: KumruAppProps) {
     <ThemeContext.Provider value={theme}><AvatarBase.Provider value={engine.baseUrl}>
       <MotionRoot>
         {/* iOS sekme düzeninde güvenli alanı sistem çubukları yönetir; kök onları içeri itmesin. */}
-        <RootView style={{ flex: 1, backgroundColor: c.base }}>
+        <RootView style={{ flex: 1, ...screenBg(c) }}>
           {/* Kilitliyken gövde yerinde kalır (yarım yazılan posta kaybolmasın) ama ekran okuyucudan da gizlenir. */}
           <View style={{ flex: 1 }} aria-hidden={!!device?.locked} onKeyDown={keyDown}>
             {body}
@@ -514,9 +512,9 @@ function KumruAppBody({ engine, platform, device, store }: KumruAppProps) {
 type C = Colors;
 function Center({ c, text, action }: { c: C; text: string; action?: { label: string; run: () => void } }) {
   return (
-    <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, gap: 14 }}>
-      <Text style={{ color: c.text2, fontSize: 16, textAlign: 'center' }}>{text}</Text>
-      {action ? <Pressable accessibilityRole="button" onPress={action.run}><Text style={{ color: c.accent, fontSize: 16, fontWeight: '600' }}>{action.label}</Text></Pressable> : null}
+    <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: space.xl, gap: space.l }}>
+      <Text style={{ ...type.body, color: c.text2, textAlign: 'center' }}>{text}</Text>
+      {action ? <Button label={action.label} onPress={action.run} /> : null}
     </View>
   );
 }
@@ -528,15 +526,14 @@ function Login({ client, session, onDone, c }: { client: KumruClient; session: S
   if (!session.password_login) return <Center c={c} text={t('login.restart')} action={{ label: t('retry'), run: onDone }} />;
   const submit = () => client.login(pw).then(onDone).catch((e) => setErr(errText(e)));
   return (
-    <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
-      <View style={{ width: '100%', maxWidth: 360, gap: 12 }}>
-        <Text accessibilityRole="header" style={{ fontSize: 28, fontWeight: '700', color: c.text }}>{t('login.title')}</Text>
+    <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: space.xl }}>
+      <View style={{ width: '100%', maxWidth: 360, gap: space.m }}>
+        <IconDot name="kumru" size={size.fab + 8} color={c.text} bg={c.glass} />
+        <Text accessibilityRole="header" style={{ ...type.title1, color: c.text }}>{t('login.title')}</Text>
         <TextInput value={pw} onChangeText={setPw} secureTextEntry onSubmitEditing={submit} accessibilityLabel={t('login.password')} placeholder={t('login.password')} placeholderTextColor={c.text3}
-          style={{ minHeight: 44, borderRadius: 11, paddingHorizontal: 12, backgroundColor: c.surface2, color: c.text, fontSize: 16 }} />
-        {err ? <Text style={{ color: c.danger }}>{err}</Text> : null}
-        <Pressable accessibilityRole="button" onPress={submit} style={{ minHeight: 44, borderRadius: 99, backgroundColor: c.accentFill, alignItems: 'center', justifyContent: 'center' }}>
-          <Text style={{ color: c.onAccent, fontWeight: '600', fontSize: 16 }}>{t('login.submit')}</Text>
-        </Pressable>
+          style={{ ...card(c, radius.full), ...type.body, minHeight: size.hit + 8, paddingHorizontal: space.edge, color: c.text } as never} />
+        {err ? <Text style={{ ...type.sub, color: c.danger }}>{err}</Text> : null}
+        <Button label={t('login.submit')} onPress={submit} />
       </View>
     </View>
   );
@@ -547,12 +544,11 @@ function Greeting({ c, counts }: { c: C; counts: Counts }) {
   const g = h < 5 ? 'night' : h < 12 ? 'morning' : h < 18 ? 'day' : h < 22 ? 'evening' : 'night';
   const n = counts.inbox?.important || 0;
   return (
-    <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, backgroundColor: c.bg }}>
-      <View style={{ width: 64, height: 64, borderRadius: 16, backgroundColor: c.accentFill, alignItems: 'center', justifyContent: 'center' }}>
-        <Icon name="kumru" size={40} color={c.onAccent} />
-      </View>
-      <Text style={{ fontSize: 26, fontWeight: '700', letterSpacing: -0.5, color: c.text }}>{t(`greet.${g}`)}</Text>
-      <Text style={{ fontSize: 15.5, color: c.text2 }}>{n ? t('greet.unread', { n }) : t('greet.clear')}</Text>
+    <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: space.m, ...screenBg(c) }}>
+      <IconDot name="kumru" size={size.fab + 16} color={c.text} bg={c.glass} />
+      <Text style={{ ...type.title1, color: c.text }}>{t(`greet.${g}`)}</Text>
+      {n ? <Stat n={n} unit={t('unit.important')} /> : null}
+      <Text style={{ ...type.body, color: c.text3 }}>{n ? t('greet.unread', { n }) : t('greet.clear')}</Text>
     </View>
   );
 }

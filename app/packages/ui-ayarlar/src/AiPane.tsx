@@ -1,7 +1,8 @@
 // AI ayarları: hazır sağlayıcılar (OpenRouter ile bağlan / anahtar yapıştır), model listesi (alt sayfa), aylık bütçe,
 // bağlantı sına, özellik anahtarları. Anahtar yalnız yazılır, geri okunmaz.
 import React, { useMemo, useRef, useState } from 'react';
-import { ScrollView, Text, TextInput, View } from 'react-native';
+import { ScrollView, View } from 'react-native';
+import { Text, TextInput } from '@kumru/ui/src/text';
 import { Sheet, type PushHandle } from '@kumru/ui/src/motion';
 import { Btn, Field, Note, P, Row, Screen, Section, Toggle, errText, useK, useLoad } from './kit';
 import type { PhoneKit } from './phone';

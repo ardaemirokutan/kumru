@@ -1,6 +1,7 @@
 // Ayarlar > Bildirimler > Ev sunucusu: telefonu ev sunucusuyla eşleştir (docs/API.md §18). Yalnız telefonda (phone.pair).
 import React, { useState } from 'react';
-import { Text, View } from 'react-native';
+import { View } from 'react-native';
+import { Text } from '@kumru/ui/src/text';
 import { Btn, Field, Note, P, Row, Screen, Section, Seg, Toggle, errText, useConfirm, useK, useLoad } from './kit';
 import { accountBody, fingerprint, pairRequest, pairWithServer, parseQr, type Pairing, type PhoneKit, type Privacy, type Qr } from './phone';
 

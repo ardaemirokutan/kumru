@@ -1,7 +1,8 @@
 // OAuth giriş akışı (docs/API.md "OAuth (v0.3)"): Microsoft cihaz kodu + Google yönlendirmeli giriş.
 // Sunucudan gelen her metin düz Text olarak basılır; anahtar/sır arayüze hiç gelmez.
 import React, { useEffect, useRef, useState } from 'react';
-import { Text, View } from 'react-native';
+import { View } from 'react-native';
+import { Text } from '@kumru/ui/src/text';
 import { Btn, Loading, Note, Steps, errText, openUrl, useK } from './kit';
 
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;

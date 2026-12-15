@@ -1,6 +1,7 @@
 // Ayarlar > Gelişmiş > Depolama (API.md §19): kalemlere göre boyut, önbelleği temizle (postalar silinmez), ekleri cihazda tutma süresi.
 import React, { useState } from 'react';
-import { Text, View } from 'react-native';
+import { View } from 'react-native';
+import { Text } from '@kumru/ui/src/text';
 import { fmtSize } from '@kumru/ui/src/format';
 import { Btn, Loading, Note, P, Row, Screen, Section, errText, useConfirm, useK, useLoad } from './kit';
 

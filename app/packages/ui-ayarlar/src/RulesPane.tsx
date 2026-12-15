@@ -1,6 +1,7 @@
 // Kurallar: liste, aç/kapat, düz dille (AI) ya da elle yeni kural, önizleme + onay. Kural metinleri düz metin basılır.
 import React, { useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, View } from 'react-native';
+import { Text } from '@kumru/ui/src/text';
 import { Btn, Field, Loading, Note, P, Row, Screen, Section, Toggle, errText, useConfirm, useK, useLoad } from './kit';
 
 const CATS = ['important', 'other', 'newsletter', 'notification', 'invoice'];

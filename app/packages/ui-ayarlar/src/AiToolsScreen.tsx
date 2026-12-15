@@ -1,7 +1,8 @@
 // AI araçları: "Bugün" özeti ve "Gelen kutusuna sor". Model çıktısı yalnız düz metin basılır; hiçbir şey kendiliğinden uygulanmaz.
 // Bugün (Arda, 2026-12-09 "A-B karma"): AI özeti + iş sayacı, gruplar; satırda yapıldı işareti, avatar, öz, saat, eylem çipi.
 import React, { useEffect, useState } from 'react';
-import { Platform, Pressable, Text, View } from 'react-native';
+import { Platform, Pressable, View } from 'react-native';
+import { Text } from '@kumru/ui/src/text';
 import { Avatar, Icon, IconButton } from '@kumru/ui/src/ui';
 import { SwipeRow, haptic } from '@kumru/ui/src/motion';
 import { fmtShort, nameOf } from '@kumru/ui/src/format';
