@@ -3,8 +3,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const dir = new URL('../../app/mobile/.maestro/', import.meta.url).pathname;
+const dir = fileURLToPath(new URL('../../app/mobile/.maestro/', import.meta.url)); // .pathname Windows'ta /D:/ verir
 const kaynak = [
   fs.readFileSync(new URL('../../app/packages/ui/src/i18n/strings.ts', import.meta.url), 'utf8'),
   fs.readFileSync(new URL('../../app/packages/ui/src/i18n/index.ts', import.meta.url), 'utf8'),   // Bugün metinleri burada
