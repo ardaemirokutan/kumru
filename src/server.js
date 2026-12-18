@@ -156,6 +156,9 @@ export function createServer(app, { host = '127.0.0.1', port = 7878, allowedHost
       return serveStatic(req, res, p);
     }
 
+    // Telefon eşleştirme, push ve AI harcama sınırı yalnız Rust motorunda (docs/API.md §18).
+    if (p === '/api/pair' || p.startsWith('/api/push/') || p === '/api/ai/budget') return fail(res, 501, 'not_implemented', 'Bu uç yalnız Rust motorunda var');
+
     // --- API: Origin denetimi (CSRF) ---
     const o = req.headers.origin, site = req.headers['sec-fetch-site'];
     const mutating = req.method !== 'GET' && req.method !== 'HEAD';

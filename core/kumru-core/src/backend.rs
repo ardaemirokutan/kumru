@@ -91,6 +91,9 @@ impl DerefMut for Client<'_> {
     }
 }
 
+/// IDLE kopukken yoklama aralığı (bağlıyken `poll_ms`, varsayılan 5 dk).
+pub const IDLE_DOWN_POLL: Duration = Duration::from_secs(2 * 60);
+
 pub struct Backend {
     pub account_id: i64,
     client: tokio::sync::Mutex<Option<ImapClient>>,
@@ -224,6 +227,9 @@ impl Backend {
 
     async fn run(self: Arc<Self>, app: Arc<App>) {
         let poll = Duration::from_millis(app.opts.poll_ms.unwrap_or(5 * 60 * 1000));
+        // IDLE gözcüsü kopukken (yeniden bağlanma beklemesi 5 dk'ya dek uzar) yeni posta en geç bu aralıkla yoklanır.
+        let down_poll = poll.min(IDLE_DOWN_POLL);
+        let mut idle_up = false;
         let mut backoff = Duration::from_secs(5);
         let mut retry_at: Option<Instant> = None;
         let mut next_poll = Instant::now() + poll;
@@ -275,12 +281,15 @@ impl Backend {
                 Ev::Watch(Some(WatchEvent::Connected)) => {
                     todo = Some(if first { Some(self.inbox_path(&app)) } else { None });
                     first = false;
+                    idle_up = true;
                 }
                 Ev::Watch(Some(WatchEvent::Changed)) => {
                     tokio::time::sleep(Duration::from_millis(300)).await; // art arda bildirimler tek eşitlemede toplansın
                     todo = Some(Some(self.inbox_path(&app)));
                 }
                 Ev::Watch(Some(WatchEvent::Disconnected { error, .. })) => {
+                    idle_up = false;
+                    next_poll = next_poll.min(Instant::now() + down_poll);
                     let oauth = self.account(&app).is_ok_and(|a| gs(&a, "auth") == "oauth");
                     self.fail_status(&app, &Fail { oauth, ..Fail::from(error.clone()) });
                     // OAuth: gözcü eski erişim anahtarıyla bağlanır; kimlik hatasında taze anahtarla baştan kurulur.
@@ -291,9 +300,13 @@ impl Backend {
                         backoff = (backoff * 2).min(Duration::from_secs(5 * 60));
                     }
                 }
-                Ev::Watch(None) => watcher = None,
+                Ev::Watch(None) => {
+                    watcher = None;
+                    idle_up = false;
+                    next_poll = next_poll.min(Instant::now() + down_poll);
+                }
                 Ev::Poll => {
-                    next_poll = Instant::now() + poll;
+                    next_poll = Instant::now() + if idle_up { poll } else { down_poll };
                     // Yeniden deneme beklenirken (ör. kimlik hatasında 15 dk) yoklama sunucuya gitmez; toparlanınca sürer.
                     if retry_at.is_none() {
                         todo = Some(None);
@@ -338,6 +351,15 @@ impl Backend {
                     return Ok(());
                 }
                 self.sync_folder(app, gi(&f, "id")).await?;
+            }
+            if !self.is_gmail(app) {
+                let db = app.db();
+                // Yalnız taşıma kanıtı olan kopya: uid'siz her satır bayat değildir (ör. APPEND uid vermeyen Gönderilenler kopyası).
+                let stale: Vec<i64> = rows(&db, crate::store::STALE_COPIES, [self.account_id])?.iter().map(|r| gi(r, "id")).collect();   // kanıt satırla birlikte silinir (ON DELETE CASCADE)
+                if !stale.is_empty() {
+                    delete_messages(&db, &stale)?;
+                    app.emit(&db, "mail", json!({}));
+                }
             }
             Ok(())
         }
@@ -460,6 +482,13 @@ impl Backend {
                     }
                     fresh.push(*u);
                 }
+                // Aynı Gmail postası iki satırken biri taşınırken uid alamadıysa (kendine gönderilen posta çöpe): uid'siz kopya hayalettir.
+                let ghosts: Vec<i64> = rows(&db, "SELECT id FROM messages g WHERE g.folder_id = ? AND g.uid IS NULL AND g.gm_msgid IS NOT NULL AND EXISTS
+                    (SELECT 1 FROM messages o WHERE o.folder_id = g.folder_id AND o.gm_msgid = g.gm_msgid AND o.uid IS NOT NULL)", [folder_id])?.iter().map(|r| gi(r, "id")).collect();
+                if !ghosts.is_empty() {
+                    delete_messages(&db, &ghosts)?;
+                    changed = true;
+                }
                 fresh
             };
             live = !first_sync;
@@ -493,26 +522,32 @@ impl Backend {
         // Gmail "Tüm Postalar": başka klasörde (aynı Gmail kimliğiyle) yerel kopyası olan posta burada tutulmaz (sync_folder ile aynı kural;
         // "daha eskileri getir" de buradan geçer).
         let all_mail = gmail && gs(folder, "role") == "archive";
-        for chunk in uids.chunks(20) {
+        for chunk in uids.chunks(kumru_mail::FETCH_CHUNK) {
             let fetched = c.fetch_messages(path, chunk, threshold).await?;
             let db = app.db();
-            for m in fetched {
-                let before = int(&db, "SELECT MAX(id) n FROM messages", [])?;
-                let mut msg = new_message(m.parsed, self.account_id, folder_id, Some(m.uid as i64), m.flags);
-                msg.gm_thrid = m.gm_thrid.map(|g| g.to_string());
-                msg.gm_msgid = m.gm_msgid.filter(|_| gmail).map(|g| g.to_string());
-                if let (true, Some(g)) = (all_mail, &msg.gm_msgid) {
-                    if exists(&db, "SELECT 1 FROM messages WHERE account_id = ? AND gm_msgid = ? AND folder_id <> ?", params![self.account_id, g, folder_id])? {
-                        continue;
+            // Küme tek işlemde yazılır (posta başına commit/fsync yerine); yarıda hata olursa küme geri alınır, sayaçlara yalnız commit'lenen girer.
+            let mut new_ids = Vec::new();
+            tx(&db, || {
+                for m in fetched {
+                    let before = int(&db, "SELECT MAX(id) n FROM messages", [])?;
+                    let mut msg = new_message(m.parsed, self.account_id, folder_id, Some(m.uid as i64), m.flags);
+                    msg.gm_thrid = m.gm_thrid.map(|g| g.to_string());
+                    msg.gm_msgid = m.gm_msgid.filter(|_| gmail).map(|g| g.to_string());
+                    if let (true, Some(g)) = (all_mail, &msg.gm_msgid) {
+                        if exists(&db, "SELECT 1 FROM messages WHERE account_id = ? AND gm_msgid = ? AND folder_id <> ?", params![self.account_id, g, folder_id])? {
+                            continue;
+                        }
+                    }
+                    let id = ingest(app, &db, &msg)?;
+                    if id > before {
+                        new_ids.push(id);
                     }
                 }
-                let id = ingest(app, &db, &msg)?;
-                if id > before {
-                    *added += 1;
-                    if gs(folder, "role") == "inbox" {
-                        arrived.push(id);
-                    }
-                }
+                Ok(())
+            })?;
+            *added += new_ids.len();
+            if gs(folder, "role") == "inbox" {
+                arrived.extend(new_ids);
             }
         }
         Ok(())

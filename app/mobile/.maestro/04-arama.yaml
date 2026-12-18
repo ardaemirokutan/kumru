@@ -1,0 +1,15 @@
+# Arama: "Kapadokya" yaz, sonuçlar gelsin.
+appId: dev.ardaemiro.kumru
+---
+- runFlow: ortak/ac.yaml
+- tapOn: "Ara"   # sistem sekme çubuğundaki arama sekmesi
+- waitForAnimationToEnd
+- tapOn:
+    text: "Postalarda ara"   # arama alanı kendiliğinden odaklanmadıysa
+    optional: true
+- inputText: "Kapadokya"
+- extendedWaitUntil:
+    visible: ".*Kapadokya gezisi.*"
+    timeout: 10000
+- hideKeyboard
+- takeScreenshot: ${TEMA}-12-arama

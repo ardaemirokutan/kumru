@@ -30,6 +30,8 @@ async function fetchThread(silent) {
     st.data = d; st.error = null;
     if (!st.open.size) { const ms = d.messages; ms.forEach((m, i) => { if (i === ms.length - 1 || !m.seen) st.open.add(m.id); }); }
     if (same) renderBar(); else renderThread();
+    // Uzun okul postası: motor auto_summary derse özet kendiliğinden istenir (ayar kapalıysa motor false verir; burada da denetlenir).
+    if (d.auto_summary && !st.autoAsked && !st.summary && aiOn('summary') && S.settings.ai_features?.auto_summary !== false) { st.autoAsked = true; cmd.summarize(); }
     // Uzun konuşmada ilk açık (okunmamış ya da son) postaya in.
     if (!st.scrolled) { st.scrolled = true; const first = $('.msg.open', reader()); if (first && first.previousElementSibling?.classList.contains('msg')) first.scrollIntoView({ block: 'start' }); }
   } catch (e) {
@@ -249,6 +251,20 @@ function trBox(m) {
     x.truncated ? h('p', { class: 'field-h' }, t('tr.truncated')) : null, h('p', { class: 'field-h' }, t('ai.note')));
 }
 
+// Özet dayanağı: alıntı postadaki konumuyla (çevresindeki metinle) vurgulanır. HTML postada iframe içine uzanılamaz, bu yüzden kart gövdenin üstünde durur.
+function quoteCard(m, src) {
+  const text = m.text || '';
+  let at = text.slice(src.offset, src.offset + src.quote.length) === src.quote ? src.offset : text.indexOf(src.quote);
+  const ctx = (a, b) => text.slice(a, b).replace(/\s+/g, ' ');
+  return h('blockquote', { class: 'quote-hl', 'aria-label': `${t('quote.t')}: ${src.quote}` },
+    at >= 0 ? [at > 80 ? '… ' : '', ctx(Math.max(0, at - 80), at), h('mark', {}, src.quote), ctx(at + src.quote.length, at + src.quote.length + 80), at + src.quote.length + 80 < text.length ? ' …' : ''] : h('mark', {}, src.quote),
+    h('button', { type: 'button', class: 'linkb', onclick: () => { S.thread.hilite = null; renderThread(); } }, t('close')));
+}
+cmd.showSource = (src) => {
+  const st = S.thread; if (!st) return;
+  st.hilite = src; st.open.add(src.message_id); renderThread();
+  $('.quote-hl', reader())?.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+};
 function reply(mode, m) {
   const ms = S.thread?.data?.messages; if (!ms?.length) return;
   cmd.openCompose({ mode, message: m || ms[ms.length - 1] });
@@ -292,6 +308,7 @@ function message(m, isLast) {
     m.calendar ? calCard(m.calendar) : null,
     imageBar(m),
     trBox(m),
+    st.hilite?.message_id === m.id ? quoteCard(m, st.hilite) : null,
     h('div', { class: 'msg-body' }, m.html_view ? htmlFrame(m) : plainText(m.text)),
     files.length ? h('div', { class: 'files', 'aria-label': t('attachments') }, files.map(fileChip)) : null);
   return el;

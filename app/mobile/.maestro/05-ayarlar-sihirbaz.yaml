@@ -1,0 +1,18 @@
+# Ayarlar sekmesi -> Hesaplar -> Hesap ekle (sihirbaz) -> ilk sağlayıcı.
+appId: dev.ardaemiro.kumru
+---
+- runFlow: ortak/ac.yaml
+- tapOn: "Ayarlar"
+- extendedWaitUntil:
+    visible: "Hesaplar.*"   # ad "Hesaplar, 2"
+    timeout: 10000
+- takeScreenshot: ${TEMA}-14-ayarlar
+- tapOn: "Hesaplar.*"
+- tapOn: "Hesap ekle"
+- waitForAnimationToEnd
+- takeScreenshot: ${TEMA}-15-sihirbaz
+- tapOn:
+    text: "Gmail"
+    optional: true
+- waitForAnimationToEnd
+- takeScreenshot: ${TEMA}-16-sihirbaz-saglayici

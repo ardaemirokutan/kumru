@@ -54,7 +54,7 @@ pub fn id_list(v: &J, name: &str) -> Res<Vec<i64>> {
 fn rows_for(db: &Connection, list: &[i64]) -> Res<Vec<Obj>> {
     let mut out = Vec::new();
     for part in list.chunks(500) { // SQLite değişken sınırının altında kalmak için dilimle
-        out.extend(rows(db, &format!("SELECT m.id, m.thread_id, m.account_id, m.folder_id, m.uid, m.seen, m.flagged, m.snoozed_until, m.category, m.category_source, f.role, f.path
+        out.extend(rows(db, &format!("SELECT m.id, m.thread_id, m.msgid, m.account_id, m.folder_id, m.uid, m.seen, m.flagged, m.snoozed_until, m.category, m.category_source, f.role, f.path
       FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.id IN ({})", ph(part.len())), params_from_iter(part.iter()))?);
     }
     Ok(out)
@@ -152,6 +152,9 @@ async fn move_to(app: &Arc<App>, msgs: &[&Obj], dest: &Obj) -> Res<()> {
             for m in &group {
                 let uid = gio(m, "uid").and_then(|u| map.get(&(u as u32)).copied());
                 exec(&db, "UPDATE messages SET folder_id = ?, uid = ?, snoozed_until = NULL, woke_at = NULL WHERE id = ?", params![dest_id, uid, gi(m, "id")])?;
+                if uid.is_none() {
+                    exec(&db, "INSERT OR IGNORE INTO moved_no_uid (message_id) VALUES (?)", [gi(m, "id")])?;
+                }
             }
             Ok(())
         })?;
@@ -183,6 +186,11 @@ pub async fn apply_action(app: &Arc<App>, body: &Obj, o: &ActOpts) -> Res<J> {
     if !ACTIONS.contains(&action) {
         return Err(bad("geçersiz action"));
     }
+    // Eylemler hesap başına sıraya girer: aynı postaya eşzamanlı iki taşıma (arşiv + çöp) bayat klasör/uid ile çalışmasın
+    // (ikinci taşıma sunucuda boşa gider, yerelde uid'siz hayalet kalırdı); bir hesabın yavaş taşıması başkasını bekletmesin.
+    // Postalar kilit alındıktan sonra yeniden okunur (posta hesap değiştirmez).
+    let accounts = resolve_messages(&app.db(), g(body, "message_ids"), g(body, "thread_ids")).map(|m| m.iter().map(|r| gi(r, "account_id")).collect()).unwrap_or_default();
+    let _sira = app.lock_accounts(accounts).await;
     let msgs = resolve_messages(&app.db(), g(body, "message_ids"), g(body, "thread_ids"))?;
     if msgs.is_empty() {
         return Err(bad("message_ids ya da thread_ids gerekli"));
@@ -228,7 +236,9 @@ pub async fn apply_action(app: &Arc<App>, body: &Obj, o: &ActOpts) -> Res<J> {
     if !o.silent {
         app.emit(&db, "mail", json!({ "thread_ids": tids }));
     }
-    Ok(json!({ "ok": true, "affected": msgs.len(), "undo_token": if o.no_undo { J::Null } else { json!(remember(app, prior)) } }))
+    // Gmail'de aynı postanın etiket kopyaları (kendine gönderilen: Gelen + Gönderilenler) tek posta sayılır.
+    let affected = msgs.iter().map(|m| match gs(m, "msgid") { "" => format!("#{}", gi(m, "id")), g => g.to_string() }).collect::<std::collections::HashSet<_>>().len();
+    Ok(json!({ "ok": true, "affected": affected, "undo_token": if o.no_undo { J::Null } else { json!(remember(app, prior)) } }))
 }
 
 /// Kategoriyi elle değiştirir (toplu); geri alınabilir.
@@ -276,6 +286,43 @@ fn act(action: &str, id: i64) -> Obj {
     json!({ "action": action, "message_ids": [id] }).as_object().cloned().unwrap_or_default()
 }
 
+/// "SS:DD-SS:DD" sessiz aralığında mı (gece yarısını aşabilir). tz_offset: JS getTimezoneOffset kuralı (Türkiye -180).
+pub fn in_quiet_hours(spec: &str, tz_offset: i64, now: i64) -> bool {
+    let min = |x: &str| x.get(..2).and_then(|h| h.parse::<i64>().ok()).zip(x.get(3..5).and_then(|m| m.parse::<i64>().ok())).map(|(h, m)| h * 60 + m);
+    let Some((s, e)) = spec.split_once('-').and_then(|(a, b)| min(a).zip(min(b))) else { return false };
+    let t = (now.div_euclid(60_000) - tz_offset).rem_euclid(1440);
+    if s < e { t >= s && t < e } else { s > e && (t >= s || t < e) }
+}
+
+/// Aynı konuşmadan bu süre içinde art arda gelen postalar tek bildirim (her yeni posta süreyi uzatır).
+pub const GROUP_MS: i64 = 10 * 60 * 1000;
+
+/// Bildirim kuralları (notify_scope, quiet_hours, konuşma toplama); tarayıcı (new_mail) ve telefon (push) için ortak.
+/// Gelen kutusunda kalan, okunmamış, onay bekleyen/engelli olmayan posta için çağrılır.
+fn should_notify(app: &App, db: &Connection, m: &Obj) -> Res<bool> {
+    let s = settings::get(app, db)?;
+    let cat = gs(m, "category");
+    // Önemli gönderen (vip_senders) her kapsamda bildirilir (off hariç); 'vip' kapsamında yalnız onlar.
+    let vip = crate::store::is_vip(app, db, gs(m, "from_email"))?;
+    let ok = (vip && gs(&s, "notify_scope") != "off") || match gs(&s, "notify_scope") {
+        "all" => true,
+        "school" => cat == "important" || cat == "school",
+        "approved" => exists(db, "SELECT 1 FROM contacts WHERE email = ? AND (sent_to = 1 OR screen = 'accepted')", [gs(m, "from_email")])?,
+        "off" | "vip" => false,
+        _ => cat == "important",
+    };
+    let now = app.now();
+    if !ok || in_quiet_hours(gs(&s, "quiet_hours"), s["quiet_tz_offset"].as_i64().unwrap_or(-180), now) {
+        return Ok(false);
+    }
+    let mut seen = app.push.threads.guard();
+    if seen.len() > 1000 {
+        seen.clear(); // shortcut: bellek sınırı; yeniden başlatmada da unutulur (en kötü ihtimal fazladan bir bildirim)
+    }
+    let last = seen.insert(gi(m, "thread_id"), now);
+    Ok(last.is_none_or(|t| now - t >= GROUP_MS))
+}
+
 /// Gelen kutusuna yeni düşen posta: sessize alınmış konuşma arşivlenir, kullanıcı kurallarının eylemleri (arşivle/okundu/yıldız)
 /// uygulanır, kalan "Önemli" okunmamış posta için bildirim olayı yayılır.
 /// live: posta Kumru çalışırken yeni ulaştı. İlk eşitlemede ve "daha eskileri getir"de inen postalara eylem uygulanmaz, bildirim çıkmaz.
@@ -311,9 +358,13 @@ pub async fn on_new_inbox_message(app: &Arc<App>, id: i64, live: bool) -> Res<()
     if read || star || archive {
         app.emit(&db, "mail", json!({ "thread_ids": [m["thread_id"]] }));
     }
-    if !archive && !read && !gb(&m, "seen") && !gb(&m, "screen") && gs(&m, "category") == "important" && gb(&settings::get(app, &db)?, "notify") {
-        app.emit(&db, "new_mail", json!({ "message_id": id, "thread_id": m["thread_id"], "account_id": m["account_id"], "from": { "name": m["from_name"], "email": m["from_email"] },
-            "subject": m["subject"], "snippet": m["snippet"], "date": m["date"], "category": m["category"] }));
+    if !archive && !read && !gb(&m, "seen") && !gb(&m, "screen") && should_notify(app, &db, &m)? {
+        let ev = json!({ "message_id": id, "thread_id": m["thread_id"], "account_id": m["account_id"], "from": { "name": m["from_name"], "email": m["from_email"] },
+            "subject": m["subject"], "snippet": m["snippet"], "date": m["date"], "category": m["category"] });
+        crate::push::on_important(app, ev.clone()); // telefon bildirimi "notify" ayarından bağımsız (o, tarayıcı/masaüstü bildirimi)
+        if gb(&settings::get(app, &db)?, "notify") {
+            app.emit(&db, "new_mail", ev);
+        }
     }
     Ok(())
 }
@@ -389,6 +440,11 @@ pub fn fire_reminders(app: &App, db: &Connection, now: i64) -> Res<usize> {
 }
 
 pub async fn undo(app: &Arc<App>, token: &str) -> Res<J> {
+    let accounts = {
+        let ids: Vec<i64> = app.undo.guard().iter().find(|e| e.0 == token).map(|e| e.2.iter().map(|p| p.id).collect()).unwrap_or_default();
+        rows_for(&app.db(), &ids)?.iter().map(|r| gi(r, "account_id")).collect()
+    };
+    let _sira = app.lock_accounts(accounts).await; // apply_action ile aynı sıra
     let prior = {
         let mut u = app.undo.guard();
         let i = u.iter().position(|e| e.0 == token).ok_or_else(|| err(404, "not_found", "Geri alınacak işlem bulunamadı ya da süresi doldu"))?;
@@ -572,5 +628,40 @@ pub async fn unsubscribe(app: &App, body: &Obj) -> Res<J> {
             Ok(json!({ "ok": true, "method": "mailto", "outbox_id": r["id"], "to": mt["to"], "subject": subject, "send_at": r["send_at"] }))
         }
         _ => Err(bad("method 'one_click' ya da 'mailto' olmalı (bağlantı için arayüz url'i açar)")),
+    }
+}
+
+/// Takvim davetine yanıt (yalnız kullanıcı düğmeye basınca): düzenleyene METHOD:REPLY .ics ekli posta, olağan geri alma süresiyle
+/// kuyruğa (src/mail.js respondInvite).
+pub fn respond_invite(app: &App, db: &Connection, body: &Obj) -> Res<J> {
+    let response = gs(body, "response");
+    if crate::ics::partstat(response).is_none() {
+        return Err(bad("response 'accepted', 'tentative' ya da 'declined' olmalı"));
+    }
+    let m = row(db, "SELECT * FROM messages WHERE id = ?", [Sql::from(safe_int(g(body, "message_id")))])?.ok_or_else(|| err(404, "not_found", "posta yok"))?;
+    let a = blob(db, "SELECT content FROM attachments WHERE message_id = ? AND content IS NOT NULL AND (lower(mime) LIKE 'text/calendar%' OR lower(filename) LIKE '%.ics') ORDER BY id LIMIT 1", [gi(&m, "id")])?;
+    let cal = a.map(|c| crate::ics::parse_ics(&String::from_utf8_lossy(&c))).unwrap_or(J::Null);
+    let org = cal["organizer"]["email"].as_str().unwrap_or("").to_string();
+    if cal["method"].as_str() != Some("REQUEST") || cal["cancelled"] == J::Bool(true) || cal["uid"].is_null() || org.is_empty() {
+        return Err(err(400, "no_invite", "Bu postada yanıtlanabilir takvim daveti yok"));
+    }
+    let acc = row(db, "SELECT name, email FROM accounts WHERE id = ?", [gi(&m, "account_id")])?.unwrap_or_default();
+    let ics = crate::ics::reply_ics(&cal, gs(&acc, "name"), &gs(&acc, "email").to_lowercase(), response, now_ms());
+    // RFC 5545 §3.7.2: MIME method parametresi takvimin METHOD'uyla aynı olmalı (istemciler yanıtı bununla tanır).
+    let up = crate::outbox::save_upload(db, Some("invite.ics"), "text/calendar; method=REPLY", ics.as_bytes())?;
+    let label = match (gs(&settings::get(app, db)?, "language") == "en", response) {
+        (true, "accepted") => "Accepted", (true, "tentative") => "Tentative", (true, _) => "Declined",
+        (false, "accepted") => "Kabul edildi", (false, "tentative") => "Belki", (false, _) => "Reddedildi",
+    };
+    let summary = re!(r"\s+").replace_all(cal["summary"].as_str().unwrap_or(""), " ").trim().to_string();
+    let subject = if summary.is_empty() { label.to_string() } else { format!("{label}: {summary}") };
+    let p = json!({ "account_id": m["account_id"], "to": [{ "name": cal["organizer"]["name"], "email": org }], "subject": subject, "text": subject,
+        "attachments": [up["id"]], "reply_to_message_id": m["id"] });
+    match crate::outbox::queue_send(app, db, p.as_object().unwrap_or(&Obj::new())) {
+        Ok(r) => Ok(json!({ "ok": true, "response": response, "outbox_id": r["id"], "to": org, "subject": subject, "send_at": r["send_at"] })),
+        Err(e) => {
+            exec(db, "DELETE FROM uploads WHERE id = ?", [gi(up.as_object().unwrap_or(&Obj::new()), "id")])?;
+            Err(e)
+        }
     }
 }

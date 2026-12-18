@@ -7,6 +7,7 @@ import { parseListUnsubscribe } from './unsubscribe.js';
 import { screenFor, userRules, myEmails } from './store.js';
 import { ruleMatches } from './classify.js';
 import { HttpError } from './http-error.js';
+import { parseIcs, replyIcs, PARTSTATS } from './ics.js';
 
 export const ACTIONS = ['read', 'unread', 'star', 'unstar', 'archive', 'trash', 'spam', 'not_spam', 'inbox', 'move'];
 
@@ -46,7 +47,7 @@ function rowsFor(db, list) {
   const out = [];
   for (let i = 0; i < list.length; i += 500) { // SQLite değişken sınırının altında kalmak için dilimle
     const part = list.slice(i, i + 500);
-    out.push(...db.prepare(`SELECT m.id, m.thread_id, m.account_id, m.folder_id, m.uid, m.seen, m.flagged, m.snoozed_until, m.category, m.category_source, f.role, f.path
+    out.push(...db.prepare(`SELECT m.id, m.thread_id, m.msgid, m.account_id, m.folder_id, m.uid, m.seen, m.flagged, m.snoozed_until, m.category, m.category_source, f.role, f.path
       FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.id IN (${part.map(() => '?').join(',')})`).all(...part));
   }
   return out;
@@ -76,7 +77,9 @@ async function moveTo(app, msgs, dest) {
     const map = uids.length ? await app.backend(folder.account_id).move(folder, uids, dest) : new Map();
     tx(app.db, () => {
       for (const m of group) {
-        app.db.prepare('UPDATE messages SET folder_id = ?, uid = ?, snoozed_until = NULL, woke_at = NULL WHERE id = ?').run(dest.id, map.get(m.uid) ?? null, m.id);
+        const uid = map.get(m.uid) ?? null;
+        app.db.prepare('UPDATE messages SET folder_id = ?, uid = ?, snoozed_until = NULL, woke_at = NULL WHERE id = ?').run(dest.id, uid, m.id);
+        if (uid == null) app.db.prepare('INSERT OR IGNORE INTO moved_no_uid (message_id) VALUES (?)').run(m.id);
       }
     });
   }
@@ -90,7 +93,29 @@ function remember(app, prior) {
 }
 
 /** opts (yalnız sunucu içi; istek gövdesinden gelmez): silent = olay yayma, noUndo = geri alma jetonu üretme. */
-export async function applyAction(app, body, { silent = false, noUndo = false } = {}) {
+// Posta eylemleri (taşıma, bayrak, geri alma) hesap başına tek sırada: aynı postaya eşzamanlı iki taşıma (arşiv + çöp) bayat klasör/uid ile
+// çalışmasın (ikinci taşıma sunucuda boşa gider, yerelde uid'siz hayalet kalırdı); bir hesabın yavaş taşıması başkasını bekletmesin.
+// Postalar sıra gelince okunur; burada yalnız hangi hesapların sırasına girileceği belirlenir (posta hesap değiştirmez).
+function inOrder(app, accounts, fn) {
+  const queues = app.actionQueues ||= new Map();
+  const run = Promise.all(accounts.map((a) => queues.get(a))).then(fn);
+  const tail = run.catch(() => {});
+  for (const a of accounts) queues.set(a, tail);
+  tail.then(() => { for (const a of accounts) if (queues.get(a) === tail) queues.delete(a); });
+  return run;
+}
+function accountsOf(app, ids) {
+  try { return [...new Set(rowsFor(app.db, ids).map((m) => m.account_id))]; } catch { return []; }
+}
+
+export function applyAction(app, body, opts) {
+  let ids = [];
+  try { ids = resolveMessages(app.db, body).map((m) => m.id); } catch { /* geçersiz istek: applyActionNow anlaşılır hata verir */ }
+  return inOrder(app, accountsOf(app, ids), () => applyActionNow(app, body, opts));
+}
+export function undo(app, token) { return inOrder(app, accountsOf(app, (app.undo.get(token)?.prior || []).map((p) => p.id)), () => undoNow(app, token)); }
+
+async function applyActionNow(app, body, { silent = false, noUndo = false } = {}) {
   const { action } = body;
   if (!ACTIONS.includes(action)) throw new HttpError(400, 'bad_request', 'geçersiz action');
   let msgs = resolveMessages(app.db, body);
@@ -117,7 +142,7 @@ export async function applyAction(app, body, { silent = false, noUndo = false } 
   // Kullanıcı konuşmayı elden çıkardıysa "yanıt gelmedi" hatırlatması da kapanır.
   if (['archive', 'trash', 'spam'].includes(action)) for (const t of tids) app.db.prepare('UPDATE threads SET reminded_at = NULL WHERE id = ?').run(t);
   if (!silent) app.emit('mail', { thread_ids: tids });
-  return { ok: true, affected: msgs.length, undo_token: noUndo ? null : remember(app, prior) };
+  return { ok: true, affected: new Set(msgs.map((m) => m.msgid || `#${m.id}`)).size, undo_token: noUndo ? null : remember(app, prior) };
 }
 
 /** Kategoriyi elle değiştirir (toplu); geri alınabilir. */
@@ -143,6 +168,34 @@ export async function muteThreads(app, { thread_ids, muted = true }) {
   return { ok: true, undo_token };
 }
 
+/** "HH:MM-HH:MM" sessiz aralığında mı (gece yarısını aşabilir). tzOffset: Date.getTimezoneOffset() kuralı (Türkiye -180). */
+export function inQuietHours(spec, tzOffset, now) {
+  if (!spec) return false;
+  const [s, e] = spec.split('-').map((x) => Number(x.slice(0, 2)) * 60 + Number(x.slice(3)));
+  const t = (((Math.floor(now / 60000) - tzOffset) % 1440) + 1440) % 1440;
+  return s < e ? t >= s && t < e : s > e && (t >= s || t < e);
+}
+
+/** Aynı konuşmadan bu süre içinde art arda gelen postalar tek bildirim (her yeni posta süreyi uzatır). */
+export const GROUP_MS = 10 * 60 * 1000;
+const notified = new WeakMap(); // app -> Map(konuşma -> son posta anı)
+
+/** Bildirim kuralları (notify_scope, quiet_hours, konuşma toplama). Gelen kutusunda, okunmamış, onaylı göndericinin postası için çağrılır. */
+function shouldNotify(app, m, now) {
+  const s = app.settings.get();
+  const scope = s.notify_scope;
+  // Önemli gönderen (vip_senders) her kapsamda bildirilir (off hariç); 'vip' kapsamında yalnız onlar.
+  const vip = s.vip_senders.includes(m.from_email);
+  const ok = (scope !== 'off' && vip) || scope === 'all' || (scope === 'important' && m.category === 'important') || (scope === 'school' && ['important', 'school'].includes(m.category))
+    || (scope === 'approved' && !!app.db.prepare("SELECT 1 FROM contacts WHERE email = ? AND (sent_to = 1 OR screen = 'accepted')").get(m.from_email));
+  if (!ok || inQuietHours(s.quiet_hours, s.quiet_tz_offset, now)) return false;
+  const seen = notified.get(app) || notified.set(app, new Map()).get(app);
+  const last = seen.get(m.thread_id);
+  if (seen.size > 1000) seen.clear(); // shortcut: bellek sınırı; yeniden başlatmada da unutulur (en kötü ihtimal fazladan bir bildirim)
+  seen.set(m.thread_id, now);
+  return last === undefined || now - last >= GROUP_MS;
+}
+
 /**
  * Gelen kutusuna yeni düşen posta: sessize alınmış konuşma arşivlenir, kullanıcı kurallarının eylemleri (arşivle/okundu/yıldız)
  * uygulanır, kalan "Önemli" okunmamış posta için bildirim olayı yayılır.
@@ -150,7 +203,7 @@ export async function muteThreads(app, { thread_ids, muted = true }) {
  * uygulanmaz, bildirim çıkmaz (eski postalar kendiliğinden arşivlenmesin). Postanın Date başlığına bakılmaz: gönderenin saati
  * yanlış olabilir ve saniye altı duyarlık taşımaz.
  */
-export async function onNewInboxMessage(app, id, { live = false } = {}) {
+export async function onNewInboxMessage(app, id, { live = false, now = Date.now() } = {}) {
   const db = app.db;
   const m = db.prepare('SELECT m.*, t.muted FROM messages m JOIN threads t ON t.id = m.thread_id WHERE m.id = ?').get(id);
   if (!m) return;
@@ -166,7 +219,7 @@ export async function onNewInboxMessage(app, id, { live = false } = {}) {
   if (acts.star && !m.flagged) await applyAction(app, { action: 'star', message_ids: [id] }, quiet);
   if (acts.archive) await applyAction(app, { action: 'archive', message_ids: [id] }, quiet);
   if (acts.mark_read || acts.star || acts.archive) app.emit('mail', { thread_ids: [m.thread_id] });
-  if (!acts.archive && !acts.mark_read && !m.seen && !m.screen && m.category === 'important' && app.settings.get().notify) {
+  if (!acts.archive && !acts.mark_read && !m.seen && !m.screen && app.settings.get().notify && shouldNotify(app, m, now)) {
     app.emit('new_mail', { message_id: id, thread_id: m.thread_id, account_id: m.account_id, from: { name: m.from_name, email: m.from_email }, subject: m.subject, snippet: m.snippet, date: m.date, category: m.category });
   }
 }
@@ -244,7 +297,7 @@ function threadIdsOf(db, ids) {
   return [...out];
 }
 
-export async function undo(app, token) {
+async function undoNow(app, token) {
   const entry = app.undo.get(token);
   if (!entry) throw new HttpError(404, 'not_found', 'Geri alınacak işlem bulunamadı ya da süresi doldu');
   app.undo.delete(token);
@@ -355,4 +408,29 @@ export async function unsubscribe(app, { message_id, method }) {
     return { ok: true, method, outbox_id: r.id, to: lu.mailto.to, subject, send_at: r.send_at };
   }
   throw new HttpError(400, 'bad_request', "method 'one_click' ya da 'mailto' olmalı (bağlantı için arayüz url'i açar)");
+}
+
+const RSVP_SUBJECT = { tr: { accepted: 'Kabul edildi', tentative: 'Belki', declined: 'Reddedildi' }, en: { accepted: 'Accepted', tentative: 'Tentative', declined: 'Declined' } };
+
+/** Takvim davetine yanıt (yalnız kullanıcı düğmeye basınca): düzenleyene METHOD:REPLY .ics ekli posta, olağan geri alma süresiyle kuyruğa. */
+export async function respondInvite(app, { message_id, response }) {
+  if (typeof response !== 'string' || !Object.hasOwn(PARTSTATS, response)) throw new HttpError(400, 'bad_request', "response 'accepted', 'tentative' ya da 'declined' olmalı");
+  const db = app.db;
+  const m = db.prepare('SELECT * FROM messages WHERE id = ?').get(Number(message_id));
+  if (!m) throw new HttpError(404, 'not_found', 'posta yok');
+  const a = db.prepare("SELECT content FROM attachments WHERE message_id = ? AND content IS NOT NULL AND (lower(mime) LIKE 'text/calendar%' OR lower(filename) LIKE '%.ics') ORDER BY id LIMIT 1").get(m.id);
+  const cal = a ? parseIcs(Buffer.from(a.content).toString('utf8')) : null;
+  if (!cal || cal.method !== 'REQUEST' || cal.cancelled || !cal.uid || !cal.organizer?.email) throw new HttpError(400, 'no_invite', 'Bu postada yanıtlanabilir takvim daveti yok');
+  const acc = db.prepare('SELECT name, email FROM accounts WHERE id = ?').get(m.account_id);
+  const { queueSend, saveUpload } = await import('./outbox.js');
+  const ics = Buffer.from(replyIcs(cal, { name: acc.name, email: acc.email.toLowerCase(), response, stamp: Date.now() }));
+  // RFC 5545 §3.7.2: MIME method parametresi takvimin METHOD'uyla aynı olmalı (istemciler yanıtı bununla tanır).
+  const up = saveUpload(app, { filename: 'invite.ics', mime: 'text/calendar; method=REPLY', content: ics });
+  const label = RSVP_SUBJECT[app.settings.get().language === 'en' ? 'en' : 'tr'][response];
+  const summary = cal.summary.replace(/\s+/g, ' ').trim();
+  const subject = summary ? `${label}: ${summary}` : label;
+  try {
+    const r = queueSend(app, { account_id: m.account_id, to: [{ name: cal.organizer.name, email: cal.organizer.email }], subject, text: subject, attachments: [up.id], reply_to_message_id: m.id });
+    return { ok: true, response, outbox_id: r.id, to: cal.organizer.email, subject, send_at: r.send_at };
+  } catch (e) { db.prepare('DELETE FROM uploads WHERE id = ?').run(up.id); throw e; }
 }

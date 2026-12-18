@@ -65,7 +65,9 @@ pub fn patch(app: &App, db: &Connection, body: &Obj) -> Res<J> {
         let enums: Option<Vec<J>> = match k.as_str() {
             "language" => Some(vec![json!("auto"), json!("tr"), json!("en")]),
             "theme" => Some(vec![json!("auto"), json!("light"), json!("dark")]),
-            "ai_provider" => Some(vec![J::Null, json!("anthropic"), json!("openai"), json!("ollama"), json!("mock")]),
+            "ai_provider" => Some(vec![J::Null, json!("anthropic"), json!("openai"), json!("openrouter"), json!("ollama"), json!("mock")]),
+            "notify_scope" => Some(["important", "approved", "school", "vip", "all", "off"].map(|x| json!(x)).to_vec()),
+            "badge_scope" => Some(["important", "inbox", "off"].map(|x| json!(x)).to_vec()),
             _ => None,
         };
         if let Some(e) = enums {
@@ -73,19 +75,42 @@ pub fn patch(app: &App, db: &Connection, body: &Obj) -> Res<J> {
         } else if k == "ai_features" {
             let feats = def.as_object().cloned().unwrap_or_default();
             if !v.as_object().is_some_and(|o| o.iter().all(|(f, on)| feats.contains_key(f) && on.is_boolean())) { return Err(bad("ai_features geçersiz")); }
+        } else if k == "school_domains" {
+            let ok = v.as_array().is_some_and(|a| a.len() <= 50 && a.iter().all(|d| d.as_str().is_some_and(|d| crate::re!(r"(?i)^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$").is_match(d.strip_prefix('@').unwrap_or(d)))));
+            if !ok { return Err(bad("school_domains alan adı listesi olmalı (ör. \"okul.example.com\", en çok 50)")); }
+        } else if k == "vip_senders" {
+            let ok = v.as_array().is_some_and(|a| a.len() <= 500 && a.iter().all(|e| e.as_str().is_some_and(|e| crate::re!(r#"^[^@\s<>"]+@[^@\s<>"]+\.[^@\s<>"]+$"#).is_match(e.trim()))));
+            if !ok { return Err(bad("vip_senders e-posta adresi listesi olmalı (en çok 500)")); }
         } else if js_type(v) != js_type(def) {
             return Err(bad(format!("{k} türü yanlış")));
         }
         if k == "undo_send_seconds" && !int_in(v, 0, 120) { return Err(bad("undo_send_seconds 0-120 olmalı")); }
         if k == "sync_limit" && !int_in(v, 10, 5000) { return Err(bad("sync_limit 10-5000 olmalı")); }
         if k == "attachment_lazy_bytes" && !int_in(v, 0, 100 * 1024 * 1024) { return Err(bad("attachment_lazy_bytes 0-104857600 olmalı")); }
+        if k == "attachment_keep_days" && !int_in(v, 0, 3650) { return Err(bad("attachment_keep_days 0-3650 olmalı")); }
         let sv = v.as_str().unwrap_or("");
+        if k == "quiet_hours" && !sv.is_empty() && !crate::re!(r"^(?:[01]\d|2[0-3]):[0-5]\d-(?:[01]\d|2[0-3]):[0-5]\d$").is_match(sv) { return Err(bad("quiet_hours \"\" ya da \"SS:DD-SS:DD\" olmalı")); }
+        if k == "quiet_tz_offset" && !int_in(v, -840, 840) { return Err(bad("quiet_tz_offset -840..840 olmalı")); }
         if k == "ai_base_url" && !sv.is_empty() && !crate::re!(r"^https?://[^\s]+$").is_match(sv) { return Err(bad("ai_base_url http(s) adresi olmalı")); }
         if k.starts_with("oauth_") && !crate::re!(r"^[A-Za-z0-9_.-]{0,200}$").is_match(sv) { return Err(bad(format!("{k} geçersiz (harf, rakam, nokta, tire)"))); }
         let val = if k == "ai_features" {
             let mut f = cur["ai_features"].as_object().cloned().unwrap_or_default();
             f.extend(v.as_object().cloned().unwrap_or_default());
             J::Object(f)
+        } else if k == "school_domains" {
+            let mut out: Vec<String> = Vec::new();
+            for d in v.as_array().into_iter().flatten().filter_map(|d| d.as_str()) {
+                let d = d.strip_prefix('@').unwrap_or(d).to_lowercase();
+                if !out.contains(&d) { out.push(d); }
+            }
+            json!(out)
+        } else if k == "vip_senders" {
+            let mut out: Vec<String> = Vec::new();
+            for e in v.as_array().into_iter().flatten().filter_map(|e| e.as_str()) {
+                let e = e.trim().to_lowercase();
+                if !out.contains(&e) { out.push(e); }
+            }
+            json!(out)
         } else {
             v.clone()
         };
@@ -97,6 +122,20 @@ pub fn patch(app: &App, db: &Connection, body: &Obj) -> Res<J> {
     }
     for (k, v) in &next {
         write(db, k, &v.to_string())?;
+    }
+    // Yeni okul alanından önceden gelmiş postalar da Okul'a geçer (kullanıcının elle verdiği kategoriye dokunulmaz).
+    // shortcut: alan listeden çıkarılınca eski postalar Okul'da kalır (başlıklar saklanmadığı için yeniden sınıflandırılamaz).
+    for d in next.get("school_domains").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|d| d.as_str()) {
+        // Önemli gönderen (vip_senders) Okul'a geçmez: yeni postası da Önemli'ye düşer.
+        exec(db, &format!("UPDATE messages SET category = 'school', needs_reply = 0 WHERE category_source IN ('rule','ai') AND (lower(from_email) LIKE ? OR lower(from_email) LIKE ?)
+          AND from_email NOT IN {}", crate::search::VIP_SQL), [format!("%@{d}"), format!("%.{d}")])?;
+    }
+    // Önemli gönderenin önceden gelmiş postaları da Önemli'ye geçer (elle verilen ya da kullanıcı kuralının kategorisine dokunulmaz).
+    // shortcut: listeden çıkarılan göndericinin postaları Önemli'de kalır (school_domains ile aynı).
+    for e in next.get("vip_senders").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|e| e.as_str()) {
+        exec(db, "UPDATE messages SET category = 'important' WHERE category_source IN ('rule','ai') AND from_email = ?", [e])?;
+        // Onay bekleyen postaları da serbest kalır (screener atlanır); engellenenlere (screen = 'blocked') dokunulmaz.
+        exec(db, "UPDATE messages SET screen = NULL WHERE screen = 'pending' AND from_email = ?", [e])?;
     }
     // Anahtar, kaydedildiği sağlayıcı ve adrese bağlıdır: biri değişirse eski anahtar yeni adrese gitmesin diye silinir.
     if ["ai_provider", "ai_base_url"].iter().any(|k| next.get(*k).is_some_and(|v| v != g(&cur, k))) {

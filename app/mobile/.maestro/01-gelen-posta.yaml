@@ -1,0 +1,38 @@
+# Açılış, gelen kutusu, HTML'li + uzak görselli posta (Bülten: "Kışın gidilecek 7 sakin kasaba", 3 uzak görsel),
+# "Görselleri göster", soldan kenar kaydırmasıyla geri.
+appId: dev.ardaemiro.kumru
+---
+- runFlow: ortak/ac.yaml
+- takeScreenshot: ${TEMA}-01-gelen-kutusu
+- tapOn: "Bülten.*"   # erişilebilirlik adı "Bülten, 3"
+- waitForAnimationToEnd
+- takeScreenshot: ${TEMA}-02-bulten
+# Satır yüzen sekme çubuğunun altında kalabilir: önce ortaya kaydır.
+- scrollUntilVisible:
+    element: ".*Kışın gidilecek.*"
+    centerElement: true
+    timeout: 10000
+- tapOn: ".*Kışın gidilecek.*"
+# Geçiş anı (Arda: geri yazısı ile başlık iç içe giriyordu): hemen çek; ara kareler videoda.
+- takeScreenshot: ${TEMA}-03a-acilis-ani
+- extendedWaitUntil:
+    visible: ".*uzak görsel gizlendi.*"
+    timeout: 15000
+- takeScreenshot: ${TEMA}-03-posta-html
+- tapOn: "Görselleri göster"
+- waitForAnimationToEnd
+- takeScreenshot: ${TEMA}-04-gorseller-acik
+- swipe:
+    start: 1%, 50%
+    end: 85%, 50%
+    duration: 400
+- waitForAnimationToEnd
+- takeScreenshot: ${TEMA}-05-geri-kaydirma
+# Kenar kaydırması geri götürmediyse Geri düğmesi.
+- tapOn:
+    text: "Geri"
+    optional: true
+- extendedWaitUntil:
+    visible: "Gelen Kutusu"
+    timeout: 10000
+- takeScreenshot: ${TEMA}-06-listeye-donus

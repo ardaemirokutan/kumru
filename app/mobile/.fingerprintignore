@@ -1,0 +1,15 @@
+# Derlemede üretilenler parmak izine girmesin (yerelde ve EAS'ta aynı runtime çıksın):
+# scripts/motor.sh'in Rust çıktıları ve günlüğü
+modules/kumru-engine/ios/libkumru_ffi.a
+modules/kumru-engine/ios/kumru.h
+modules/kumru-engine/ios/rust-libs.txt
+modules/kumru-engine/ios/cargo.log
+modules/kumru-engine/build/**/*
+modules/kumru-engine/android/rust/**/*
+modules/kumru-engine/android/.cxx/**/*
+modules/kumru-engine/android/build/**/*
+# expo prebuild çıktısı (CNG; app.config.js'ten üretilir)
+ios
+ios/**/*
+android
+android/**/*

@@ -2,7 +2,7 @@
 import { h, add, clear, $ } from './dom.js';
 import { icon } from './icons.js';
 import { post, patch } from './api.js';
-import { t, errText } from './i18n.js';
+import { t, errText, lang } from './i18n.js';
 import { S, cmd, CATS, aiOn, fmtShort, nameOf } from './store.js';
 import { toast, toastErr, dialog, field } from './ui.js';
 
@@ -10,8 +10,13 @@ import { toast, toastErr, dialog, field } from './ui.js';
 cmd.summarize = async () => {
   const st = S.thread; if (!st?.data || !aiOn('summary') || st.summary?.loading) return;
   st.summary = { loading: true }; cmd.renderSummary();
-  try { st.summary = { data: await post('/api/ai/summary', { thread_id: st.id }) }; } catch (e) { st.summary = { error: e }; }
+  try { st.summary = { data: await post('/api/ai/summary', { thread_id: st.id, language: lang() }) }; } catch (e) { st.summary = { error: e }; }
   if (S.thread === st) cmd.renderSummary();
+};
+// v0.6: motor dayanak (sources) veriyorsa dayanağı olmayan madde gösterilmez; sources hiç yoksa (eski motor) maddeler olduğu gibi gösterilir.
+const sourcedPoints = (d) => {
+  const all = d.points.map((p, i) => ({ p, src: d.sources?.find((x) => x.point === i + 1) }));
+  return d.sources ? all.filter((x) => x.src) : all;
 };
 cmd.renderSummary = () => {
   const el = $('#summary'), s = S.thread?.summary; if (!el) return;
@@ -22,7 +27,8 @@ cmd.renderSummary = () => {
   else if (s.error) clear(el, h('section', { class: 'sum' }, h('h2', {}, t('ai.summary')), h('p', { class: 'form-err' }, errText(s.error)),
     h('div', { class: 'inline' }, h('button', { type: 'button', class: 'linkb', onclick: () => { S.thread.summary = null; cmd.summarize(); } }, t('retry')), close)));
   else clear(el, h('section', { class: 'sum', 'aria-label': t('ai.summary') }, h('header', {}, h('h2', {}, t('ai.summary')), close),
-    h('ul', {}, s.data.points.map((p) => h('li', {}, p))),
+    sourcedPoints(s.data).length ? h('ul', { class: 'src-list' }, sourcedPoints(s.data).map(({ p, src }, i) => h('li', {},
+      src ? h('button', { type: 'button', class: 'src-n', 'aria-label': `${t('ai.src')} ${i + 1}`, title: t('ai.src'), onclick: () => cmd.showSource(src) }, i + 1) : null, h('span', {}, p)))) : h('p', { class: 'field-h' }, t('ai.src.none')),
     s.data.asked_of_you ? h('p', { class: 'sum-ask' }, h('b', {}, t('ai.asked')), ' ', s.data.asked_of_you) : null,
     s.data.truncated ? h('p', { class: 'field-h' }, t('ai.summary.truncated')) : null,
     h('p', { class: 'field-h' }, t('ai.note'))));
@@ -46,7 +52,7 @@ cmd.openAsk = () => {
     e.preventDefault(); const question = q.value.trim(); if (!question) return;
     clear(out, h('i', { class: 'sk l2' }), h('i', { class: 'sk l3' }));
     try {
-      const r = await post('/api/ai/ask', { question });
+      const r = await post('/api/ai/ask', { question, language: lang() });
       if (r.no_results) { clear(out, h('p', {}, t('ask.none'))); return; }
       clear(out, h('p', { class: 'ask-a' }, r.answer),
         r.sources.length ? h('h3', {}, t('ask.sources')) : null,

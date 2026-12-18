@@ -1,0 +1,4 @@
+# expo prebuild çıktısı (EAS her derlemede yeniden üretir)
+/ios/
+/android/
+.expo/

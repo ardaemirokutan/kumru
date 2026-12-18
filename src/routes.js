@@ -2,12 +2,13 @@
 import { HttpError } from './http-error.js';
 import { PROVIDERS, UNSUPPORTED } from './providers.js';
 import { listAccounts, testAccount, addAccount, updateAccount, deleteAccount } from './accounts.js';
-import { listThreads, getThread, listFolders, suggestContacts } from './store.js';
-import { applyAction, undo, snooze, screenerList, screenerDecide, setSenderImages, unsubscribe, loadAttachment, categorize, applyRuleToExisting } from './mail.js';
+import { listThreads, getThread, listFolders, suggestContacts, search, contactCard, threadIdsFor } from './store.js';
+import { ACTIONS, MAX_IDS, respondInvite, applyAction, undo, snooze, screenerList, screenerDecide, setSenderImages, unsubscribe, loadAttachment, categorize, applyRuleToExisting } from './mail.js';
 import { queueSend, listOutbox, cancelOutbox, retryOutbox, saveDraft, listDrafts, saveUpload, composePrefill } from './outbox.js';
 import { CATEGORIES, ruleMatches, validateRule } from './classify.js';
 import { tx } from './db.js';
 import { pageSize } from './search.js';
+import { storageInfo, clearStorage } from './storage.js';
 
 const int = (v, name) => { const n = Number(v); if (!Number.isSafeInteger(n)) throw new HttpError(400, 'bad_request', `${name} sayı olmalı`); return n; };
 
@@ -32,7 +33,15 @@ export function download(filename, body) {
     'Content-Security-Policy': "default-src 'none'; sandbox" } };
 }
 
+// Profil resmi: önbellekte (ya da bulunabilirse) görsel, yoksa 404 (arayüz baş harfe düşer). SVG yalnız güvenli alt küme ve sandbox CSP ile.
+async function avatar(app, email) {
+  const r = await app.avatars.get(email);
+  if (!r) throw new HttpError(404, 'not_found', 'profil resmi yok');
+  return { __raw: true, body: r.body, headers: { 'Content-Type': r.type, 'Cache-Control': 'private, max-age=86400', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox" } };
+}
+
 export const routes = [
+  ['GET', '/api/avatar', ({ app, query }) => avatar(app, query.get('email'))],
   ['GET', '/api/providers', () => ({ providers: PROVIDERS, unsupported: UNSUPPORTED })],
   ['GET', '/api/settings', ({ app }) => app.settings.public()],
   ['PATCH', '/api/settings', async ({ app, json }) => { const s = app.settings.patch(await json()); app.emit('settings', {}); return s; }],
@@ -52,8 +61,12 @@ export const routes = [
   ['GET', '/api/oauth/status', ({ app, loopbackBase }) => app.oauth.status(loopbackBase)],
   ['POST', '/api/oauth/microsoft/start', async ({ app, json }) => app.oauth.microsoftStart(await json())],
   ['POST', '/api/oauth/google/start', async ({ app, json, loopbackBase }) => app.oauth.googleStart(await json(), loopbackBase)],
+  ['POST', '/api/oauth/google/exchange', async ({ app, json }) => app.oauth.googleExchange(await json())],
   ['GET', '/api/oauth/flows/:id', ({ app, params }) => app.oauth.flowStatus(params.id)],
   ['DELETE', '/api/oauth/flows/:id', ({ app, params }) => app.oauth.cancel(params.id)],
+
+  ['GET', '/api/storage', ({ app }) => storageInfo(app)],
+  ['POST', '/api/storage/clear', async ({ app, json }) => clearStorage(app, await json())],
 
   ['GET', '/api/folders', ({ app }) => listFolders(app)],
   ['POST', '/api/folders/:id/older', async ({ app, params, json }) => {
@@ -64,12 +77,22 @@ export const routes = [
   }],
 
   ['GET', '/api/threads', ({ app, query }) => listThreads(app, Object.fromEntries(query))],
+  ['GET', '/api/search', ({ app, query }) => search(app, Object.fromEntries(query))],
   ['GET', '/api/threads/:id', ({ app, params, query, origin }) => {
     const t = getThread(app, int(params.id, 'id'), { remote: query.get('images') === '1', origin });
     if (!t) throw new HttpError(404, 'not_found', 'konuşma yok');
     return t;
   }],
-  ['POST', '/api/actions', async ({ app, json }) => applyAction(app, await json())],
+  ['POST', '/api/actions', async ({ app, json }) => {
+    const b = await json();
+    if (b.query === undefined) return applyAction(app, b);
+    // "Listenin tamamını seç": kimlikler sorgudan çözülür (en çok MAX_IDS konuşma); kalanlar için next_cursor "cursor" olarak geri verilir.
+    if (b.thread_ids != null || b.message_ids != null) throw new HttpError(400, 'bad_request', 'query ile thread_ids/message_ids birlikte verilmez');
+    if (!ACTIONS.includes(b.action)) throw new HttpError(400, 'bad_request', 'geçersiz action');
+    const { ids, next_cursor } = threadIdsFor(app, b.query, MAX_IDS, b.cursor ?? null);
+    if (!ids.length) return { ok: true, affected: 0, undo_token: null, more: false, next_cursor: null };
+    return { ...(await applyAction(app, { action: b.action, folder_id: b.folder_id, thread_ids: ids })), more: !!next_cursor, next_cursor };
+  }],
   ['POST', '/api/undo', async ({ app, json }) => undo(app, String((await json()).token || ''))],
   ['POST', '/api/snooze', async ({ app, json }) => snooze(app, await json())],
   ['POST', '/api/categorize', async ({ app, json }) => {
@@ -101,6 +124,12 @@ export const routes = [
   ['POST', '/api/outbox/:id/retry', ({ app, params }) => retryOutbox(app, params.id)],
 
   ['GET', '/api/contacts', ({ app, query }) => ({ contacts: suggestContacts(app.db, query.get('q'), query.get('limit')) })],
+  ['GET', '/api/contacts/:email', ({ app, params }) => {
+    const contact = contactCard(app, params.email);
+    if (!contact) throw new HttpError(404, 'not_found', 'kişi yok');
+    return { contact };
+  }],
+  ['POST', '/api/calendar/respond', async ({ app, json }) => respondInvite(app, await json())],
   ['GET', '/api/screener', ({ app }) => ({ senders: screenerList(app.db), blocked: app.db.prepare("SELECT email FROM contacts WHERE screen = 'blocked' ORDER BY email").all().map((r) => r.email) })],
   ['POST', '/api/screener', async ({ app, json }) => screenerDecide(app, await json())],
   ['POST', '/api/senders/images', async ({ app, json }) => setSenderImages(app, await json())],

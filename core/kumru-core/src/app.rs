@@ -34,6 +34,10 @@ pub struct AppOptions {
     /// Arka uç döngüsü (IDLE, yoklama) kurulmaz; eşitleme yalnız elle çağrılır (testler: taklit sınamayla eklenen hesap gerçek posta
     /// sunucusuna kendiliğinden bağlanmaya kalkmasın). Node'daki `opts.backend`.
     pub no_backends: bool,
+    /// Hazır Google istemcisi (testler). None: ortam / veri klasöründeki oauth.json'dan okunur (oauth::load_google_default).
+    pub google_default: Option<(String, Option<String>)>,
+    /// DNS TXT taklidi (BIMI sınamaları). None: sistem çözücüsü.
+    pub resolve_txt: Option<crate::avatar::TxtResolver>,
 }
 
 /// Geri alma kaydı: işlemden önceki posta durumu.
@@ -56,14 +60,21 @@ pub struct App {
     pub cookie_key: Vec<u8>,
     db: Mutex<Connection>,
     pub settings_cache: Mutex<Option<Obj>>,
+    /// OpenRouter model listesi: (alındığı an ms, liste); 1 saat geçerli.
+    pub models_cache: Mutex<Option<(i64, J)>>,
     /// jeton -> (an, önceki durum); ekleme sırasıyla.
     pub undo: Mutex<Vec<(String, i64, Vec<Prior>)>>,
     /// Süren uzak ek indirmeleri (aynı ek için tek indirme): ek kimliği -> sonucu bekleyenler.
     pub loading: Mutex<HashMap<i64, broadcast::Sender<Result<(), HttpError>>>>,
     bus: broadcast::Sender<Arc<(String, String)>>,
     last_unread: Mutex<Option<i64>>,
+    last_badge: Mutex<Option<i64>>,
     classify_gen: AtomicU64,
     classify_running: AtomicBool,
+    /// Posta eylemleri (taşıma, bayrak, geri alma) hesap başına tek sırada: bkz. mail::apply_action, App::lock_accounts.
+    action_locks: Mutex<HashMap<i64, Arc<tokio::sync::Mutex<()>>>>,
+    /// Son ek budaması (attachment_keep_days), ms.
+    pruned_at: std::sync::atomic::AtomicI64,
     pub demo_seq: AtomicU64,
     closed: AtomicBool,
     me: Weak<App>,
@@ -72,6 +83,11 @@ pub struct App {
     /// Gönderim kuyruğu tek seferde bir kez işlenir; kapanış süren gönderimi bu kilitle bekler.
     pub sending: tokio::sync::Mutex<()>,
     pub oauth: crate::oauth::OAuth,
+    /// Hazır Google istemcisi (client_id, client_secret?): Ayarlar'da kimlik yoksa kullanılır. Depoda yoktur.
+    pub google_default: Option<(String, Option<String>)>,
+    pub avatars: crate::avatar::Avatars,
+    /// Telefon eşleştirme kodu, push hız sınırı ve tekrar önleme (push.rs).
+    pub push: crate::push::Push,
 }
 
 impl App {
@@ -88,11 +104,13 @@ impl App {
         let key = crate::secret::load_key(dir.as_deref())?;
         let db = crate::db::open_db(dir.as_ref().map(|d| d.join("kumru.db")).as_deref())?;
         let sub = |label: &str| crate::secret::hmac_sha256(&key, label.as_bytes());
+        let google_default = opts.google_default.clone().or_else(|| crate::oauth::load_google_default(dir.as_deref(), |k| std::env::var(k).ok()));
         let app = Arc::new_cyclic(|me| App {
-            demo: opts.demo, key, proxy_key: sub("img-proxy"), cookie_key: sub("cookie"), db: Mutex::new(db), settings_cache: Mutex::new(None),
-            undo: Mutex::new(Vec::new()), loading: Mutex::new(HashMap::new()), bus: broadcast::channel(256).0, last_unread: Mutex::new(None),
-            classify_gen: AtomicU64::new(0), classify_running: AtomicBool::new(false), demo_seq: AtomicU64::new(0), closed: AtomicBool::new(false), opts, me: me.clone(),
-            backends: Mutex::new(HashMap::new()), sending: tokio::sync::Mutex::new(()), oauth: Default::default(),
+            demo: opts.demo, key, proxy_key: sub("img-proxy"), cookie_key: sub("cookie"), db: Mutex::new(db), settings_cache: Mutex::new(None), models_cache: Mutex::new(None),
+            undo: Mutex::new(Vec::new()), loading: Mutex::new(HashMap::new()), bus: broadcast::channel(256).0, last_unread: Mutex::new(None), last_badge: Mutex::new(None),
+            classify_gen: AtomicU64::new(0), classify_running: AtomicBool::new(false), action_locks: Default::default(), pruned_at: std::sync::atomic::AtomicI64::new(0), demo_seq: AtomicU64::new(0), closed: AtomicBool::new(false), opts, me: me.clone(),
+            backends: Mutex::new(HashMap::new()), sending: tokio::sync::Mutex::new(()), oauth: Default::default(), push: Default::default(),
+            google_default, avatars: Default::default(),
         });
         if app.demo {
             let db = app.db();
@@ -129,12 +147,20 @@ impl App {
     /// SSE olayı yayar. Posta durumunu değiştiren olaylardan sonra okunmamış sayısı değiştiyse "unread" olayı da çıkar.
     pub fn emit(&self, db: &Connection, kind: &str, data: J) {
         let _ = self.bus.send(Arc::new((kind.to_string(), data.to_string())));
-        if ["mail", "snooze", "reminder", "accounts"].contains(&kind) {
+        if ["mail", "snooze", "reminder", "accounts", "settings"].contains(&kind) {
             if let Ok(n) = crate::store::unread_count(db) {
                 let mut last = self.last_unread.guard();
                 if *last != Some(n) {
                     *last = Some(n);
                     let _ = self.bus.send(Arc::new(("unread".into(), serde_json::json!({ "count": n }).to_string())));
+                }
+            }
+            // Rozet (badge_scope'a göre) ayrı olayla; kapsam ayarı değişince de yeniden hesaplanır.
+            if let Ok(n) = crate::store::badge(self, db) {
+                let mut last = self.last_badge.guard();
+                if *last != Some(n) {
+                    *last = Some(n);
+                    let _ = self.bus.send(Arc::new(("badge".into(), serde_json::json!({ "count": n }).to_string())));
                 }
             }
         }
@@ -146,7 +172,7 @@ impl App {
     // Yeni gelen postaları (son 3 gün) kendiliğinden sınıflandırır; yalnız ai_features.classify açıksa. Son "mail" olayından 2 sn sonra.
     fn schedule_classify(&self, db: &Connection) {
         let Ok(s) = crate::settings::get(self, db) else { return };
-        if g(&s, "ai_provider").is_null() || !gb(s["ai_features"].as_object().unwrap_or(&Obj::new()), "classify") || self.classify_running.load(Ordering::SeqCst) {
+        if g(&s, "ai_provider").is_null() || !gb(&s, "ai_enabled") || !gb(s["ai_features"].as_object().unwrap_or(&Obj::new()), "classify") || self.classify_running.load(Ordering::SeqCst) {
             return;
         }
         let gen = self.classify_gen.fetch_add(1, Ordering::SeqCst) + 1;
@@ -166,6 +192,17 @@ impl App {
     }
 
     /// Hesabın arka ucu; demo'da None (her şey yerel). İlk istekte kurulur (başlatılmaz).
+    /// Verilen hesapların eylem sırası kilitleri (artan sırayla alınır: iki çok hesaplı eylem birbirini kilitlemez).
+    pub async fn lock_accounts(&self, mut accounts: Vec<i64>) -> Vec<tokio::sync::OwnedMutexGuard<()>> {
+        accounts.sort_unstable();
+        accounts.dedup();
+        let locks: Vec<_> = accounts.iter().map(|a| self.action_locks.guard().entry(*a).or_default().clone()).collect();
+        let mut held = Vec::new();
+        for l in locks {
+            held.push(l.lock_owned().await);
+        }
+        held
+    }
     pub fn backend(&self, account_id: i64) -> Option<Arc<Backend>> {
         if self.demo {
             return None;
@@ -186,7 +223,15 @@ impl App {
         }
         let r = {
             let db = self.db();
-            crate::mail::wake_snoozed(self, &db, now).and_then(|_| crate::mail::fire_reminders(self, &db, now))
+            crate::mail::wake_snoozed(self, &db, now).and_then(|_| crate::mail::fire_reminders(self, &db, now)).and_then(|_| {
+                // Eklerin yerel saklama süresi (attachment_keep_days): saatte bir, yalnız yeniden indirilebilir ekler.
+                let keep = gi(&crate::settings::get(self, &db)?, "attachment_keep_days");
+                if keep > 0 && now - self.pruned_at.load(Ordering::SeqCst) >= 3_600_000 {
+                    self.pruned_at.store(now, Ordering::SeqCst);
+                    crate::storage::drop_attachments(&db, keep, now)?;
+                }
+                Ok(())
+            })
         };
         let r = match r {
             Ok(_) => crate::outbox::process_outbox(self, now).await,

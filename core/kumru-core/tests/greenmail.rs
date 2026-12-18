@@ -292,6 +292,35 @@ async fn greenmail_http_uctan_uca() {
     deliver("Yeniden bağlandıktan sonra", "bağlantı yeniden kuruldu", None, &[]).await;
     until("yeniden başlatılan arka ucun postayı getirmesi", || local(&app, "Yeniden bağlandıktan sonra").is_some()).await;
 
+    // 11b) Eşitleme kümesi tek işlemdir: kümenin ortasında yazım hatası olursa küme geri alınır, sonraki eşitleme kaldığı yerden
+    // devam eder; FTS dizini ve sayaçlar postalarla tutarlı kalır; WAL açık (eşitleme sürerken okuma yazmayı beklemez).
+    let wal: String = app.db().query_row("PRAGMA journal_mode", [], |r| r.get(0)).unwrap();
+    assert_eq!(wal, "wal");
+    let counts = |app: &App| {
+        let db = app.db();
+        (int(&db, "SELECT COUNT(*) n FROM messages", []).unwrap(), int(&db, "SELECT COUNT(*) n FROM messages_fts", []).unwrap())
+    };
+    let before = counts(&app);
+    assert_eq!(before.0, before.1, "FTS satırı her postaya bir");
+    // Aynı bağlantıda geçici tetik: "Küme bozuk" yazılırken hata (kopma/disk hatası yerine).
+    app.db().execute_batch("CREATE TEMP TRIGGER kume_boz BEFORE INSERT ON messages WHEN NEW.subject = 'Küme bozuk' BEGIN SELECT RAISE(ABORT, 'test'); END;").unwrap();
+    let backend = app.backend(account_id).unwrap();
+    // Bozuk posta önce: sonraki postayı indiren her eşitleme (IDLE dahil) onu da aynı kümede alır.
+    deliver("Küme bozuk", "kümede hata", None, &[]).await;
+    deliver("Küme sonraki", "kümeyle geri alınmalı zebercet", None, &[]).await;
+    assert!(backend.sync_all(&app).await.is_err(), "tetik eşitlemeyi bozmalı");
+    assert!(local(&app, "Küme sonraki").is_none(), "hatalı kümedeki diğer posta da geri alındı");
+    assert_eq!(counts(&app), before, "yarım küme iz bırakmadı (posta ve FTS)");
+    app.db().execute_batch("DROP TRIGGER temp.kume_boz").unwrap();
+    backend.sync_all(&app).await.expect("hata giderilince eşitleme kaldığı yerden");
+    assert!(local(&app, "Küme bozuk").is_some() && local(&app, "Küme sonraki").is_some());
+    let after = counts(&app);
+    assert_eq!((after.0, after.1), (before.0 + 2, before.1 + 2));
+    let hit = s.get("/api/search?q=zebercet").await.json();
+    assert_eq!(hit["threads"].as_array().map(|a| a.len()), Some(1), "{hit}");
+    let inbox_total = s.get("/api/folders").await.json()["folders"].as_array().unwrap().iter().find(|f| f["role"] == "inbox").unwrap()["total"].as_i64().unwrap();
+    assert_eq!(inbox_total, int(&app.db(), "SELECT COUNT(*) n FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'inbox'", []).unwrap());
+
     // 12) Hesap silme ve kapatma.
     assert_eq!(s.req("DELETE", &format!("/api/accounts/{account_id}"), None).await.status, 200);
     assert_eq!(int(&app.db(), "SELECT COUNT(*) n FROM messages", []).unwrap(), 0);

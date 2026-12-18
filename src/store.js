@@ -5,7 +5,7 @@ import { tx } from './db.js';
 import { classify, ruleMatches } from './classify.js';
 import { analyzeHtml, renderHtml, htmlToText } from './html.js';
 import { parseListUnsubscribe } from './unsubscribe.js';
-import { parseQuery, pageSize } from './search.js';
+import { parseQuery, pageSize, FTS_FOLD, VIP_SQL } from './search.js';
 import { detectCode } from './otp.js';
 import { senderWarning } from './authcheck.js';
 import { parseIcs } from './ics.js';
@@ -57,7 +57,7 @@ export function screenFor(app, fromEmail, folderRole, date) {
   if (c?.screen === 'blocked') return 'blocked';
   const s = app.settings.get();
   if (folderRole !== 'inbox' || !s.screener || date < (s.screener_since || 0)) return null;
-  if (c?.screen === 'accepted' || c?.sent_to || myEmails(db).has(fromEmail)) return null;
+  if (c?.screen === 'accepted' || c?.sent_to || myEmails(db).has(fromEmail) || s.vip_senders.includes(fromEmail)) return null;
   return 'pending';
 }
 
@@ -66,7 +66,12 @@ export function userRules(db) {
 }
 
 /** Parses and stores one message. Returns the new message id (or existing id if already stored). */
-export async function ingest(app, { accountId, folderId, uid = null, raw, flags = new Set(), gmThrid = null, gmMsgid = null, lazy = false }) {
+export async function ingest(app, args) {
+  return (await prepareIngest(app, args))();
+}
+
+/** Ayrıştırma ve sınıflandırma (eşzamansız); dönen işlev yazımı yapar. Eşitleme bir partinin yazımlarını tek işlemde toplar. */
+export async function prepareIngest(app, { accountId, folderId, uid = null, raw, flags = new Set(), gmThrid = null, gmMsgid = null, lazy = false }) {
   const db = app.db;
   const parsed = await simpleParser(raw, { skipImageLinks: true, skipTextToHtml: true, skipTextLinks: true, skipHtmlToText: true });
   const h = rawHeaders(parsed);
@@ -91,12 +96,14 @@ export async function ingest(app, { accountId, folderId, uid = null, raw, flags 
   const { remote_images, trackers } = analyzeHtml(html);
   const unsub = h.get('list-unsubscribe') || null;
   const cls = classify({ from_email: from.email, subject: parsed.subject || '', text, headers: h, to, attachments: atts }, {
-    myEmails: myEmails(db), isContact: (e) => !!db.prepare('SELECT 1 FROM contacts WHERE email = ? AND (sent_to = 1 OR screen = \'accepted\')').get(e),
+    myEmails: myEmails(db), schoolDomains: app.settings.get().school_domains, isContact: (e) => !!db.prepare('SELECT 1 FROM contacts WHERE email = ? AND (sent_to = 1 OR screen = \'accepted\')').get(e),
   });
+  // Önemli gönderen (vip_senders): kural tabanlı sınıf ne derse desin Önemli; kullanıcı kuralı yine üstündür.
+  if (app.settings.get().vip_senders.includes(from.email)) cls.category = 'important';
   const rule = userRules(db).find((r) => r.category && ruleMatches(r, { from_email: from.email, subject: parsed.subject, text, to: [...to, ...cc] }));
-  if (rule) { cls.category = rule.category; cls.source = 'user_rule'; }
+  if (rule) { cls.category = rule.category; cls.source = 'user_rule'; if (cls.category !== 'important') cls.needs_reply = 0; }
 
-  return tx(db, () => {
+  return () => tx(db, () => {
     if (uid != null) {
       const ex = db.prepare('SELECT id FROM messages WHERE folder_id = ? AND uid = ?').get(folderId, uid);
       if (ex) return ex.id;
@@ -124,13 +131,19 @@ export async function ingest(app, { accountId, folderId, uid = null, raw, flags 
       db.prepare('INSERT INTO attachments (message_id, filename, mime, size, cid, inline, content, part) VALUES (?,?,?,?,?,?,?,?)')
         .run(id, a.filename, a.mime, a.size, a.cid, a.inline ? 1 : 0, a.content, a.part);
     }
-    db.prepare('INSERT INTO messages_fts (rowid, subject, sender, body) VALUES (?,?,?,?)').run(id, parsed.subject || '', `${from.name} ${from.email}`, text.slice(0, 100000));
+    db.prepare(`INSERT INTO messages_fts (rowid, subject, sender, body) VALUES (?, ${FTS_FOLD('?')}, ${FTS_FOLD('?')}, ${FTS_FOLD('?')})`).run(id, parsed.subject || '', `${from.name} ${from.email}`, text.slice(0, 100000));
     if (folder?.role === 'sent') {
       for (const a of [...to, ...cc]) db.prepare('INSERT INTO contacts (email, sent_to) VALUES (?, 1) ON CONFLICT(email) DO UPDATE SET sent_to = 1').run(a.email);
     }
     return id;
   });
 }
+
+/** Tam eşitlemeden sonra uzlaştırma (Gmail dışı; Gmail'in kendi hayalet temizliği var): taşınıp uid alamamış (moved_no_uid tablosu) yerel kopya,
+ *  aynı Message-ID'li sunucuda doğrulanmış (uid'li) kopya BAŞKA klasörde varsa bayattır (ör. aynı postaya eşzamanlı arşiv + çöp). Yanlış silinse de
+ *  posta sunucudaysa sonraki eşitleme onu yeniden indirir. Rust: store.rs STALE_COPIES (aynı metin). */
+export const STALE_COPIES = `SELECT g.id FROM messages g WHERE g.account_id = ? AND g.uid IS NULL AND g.msgid IS NOT NULL AND g.id IN (SELECT message_id FROM moved_no_uid)
+    AND EXISTS (SELECT 1 FROM messages o WHERE o.account_id = g.account_id AND o.msgid = g.msgid AND o.folder_id <> g.folder_id AND o.uid IS NOT NULL)`;
 
 export function deleteMessages(db, ids) {
   tx(db, () => {
@@ -154,9 +167,13 @@ const BOX = {
 };
 export const BOXES = [...Object.keys(BOX), 'folder'];
 
-export function listThreads(app, { box = 'inbox', folder_id, account_id, tab, q, cursor, limit = 50 }) {
+/** sort: 'date' (varsayılan) ya da 'relevance' (FTS bm25; metin parçası yoksa tarih). Alaka sırasında cursor "r<kaydırma>" biçimindedir. */
+export function listThreads(app, { box = 'inbox', folder_id, account_id, tab, q, cursor, limit = 50, sort = 'date' }) {
   const db = app.db;
+  sort ||= 'date';
+  if (!['date', 'relevance'].includes(sort)) throw Object.assign(new Error("sort 'date' ya da 'relevance' olmalı"), { status: 400, code: 'bad_request' });
   const where = [], params = [];
+  let cte = '', join = '', rel = false;
   if (box === 'folder') { where.push('m.folder_id = ?'); params.push(Number(folder_id)); }
   else if (BOX[box]) where.push(BOX[box]);
   else throw Object.assign(new Error('geçersiz box'), { status: 400, code: 'bad_request' });
@@ -165,23 +182,37 @@ export function listThreads(app, { box = 'inbox', folder_id, account_id, tab, q,
   if (q) {
     const p = parseQuery(q);
     where.push(...p.where); params.push(...p.params);
-    if (p.fts) { where.push('m.id IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)'); params.push(p.fts); }
+    if (p.fts && sort === 'relevance') {
+      // Konu ve gönderen eşleşmesi gövdeden ağır basar; konuşmanın en iyi postası sırayı belirler.
+      // MATERIALIZED: düzleştirilen alt sorguda bm25() kullanılamaz ("unable to use function bm25").
+      cte = 'WITH s AS MATERIALIZED (SELECT rowid AS rid, bm25(messages_fts, 3.0, 2.0, 1.0) AS score FROM messages_fts WHERE messages_fts MATCH ?) ';
+      join = 'JOIN s ON s.rid = m.id';
+      params.unshift(p.fts); rel = true;
+    } else if (p.fts) { where.push('m.id IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?)'); params.push(p.fts); }
   }
-  let having = '';
+  let having = '', offset = 0;
   const hp = [];
-  if (cursor) {
+  if (rel) offset = Math.max(0, Math.trunc(Number(String(cursor || 'r0').slice(1))) || 0);
+  else if (cursor) {
     const [k, i] = String(cursor).split(':').map(Number);
     if (Number.isFinite(k) && Number.isFinite(i)) { having = 'HAVING sort_key < ? OR (sort_key = ? AND tid < ?)'; hp.push(k, k, i); }
   }
   const lim = pageSize(limit);
-  const rows = db.prepare(`SELECT m.thread_id AS tid, MAX(COALESCE(m.woke_at, m.date), COALESCE((SELECT reminded_at FROM threads t WHERE t.id = m.thread_id), 0)) AS sort_key
-    FROM messages m JOIN folders f ON f.id = m.folder_id WHERE ${where.join(' AND ')}
-    GROUP BY m.thread_id ${having} ORDER BY sort_key DESC, tid DESC LIMIT ?`).all(...params, ...hp, lim + 1);
+  const rows = db.prepare(`${cte}SELECT m.thread_id AS tid, MAX(COALESCE(m.woke_at, m.date), COALESCE((SELECT reminded_at FROM threads t WHERE t.id = m.thread_id), 0)) AS sort_key${rel ? ', MIN(s.score) AS score' : ''}
+    FROM messages m JOIN folders f ON f.id = m.folder_id ${join} WHERE ${where.join(' AND ')}
+    GROUP BY m.thread_id ${having} ORDER BY ${rel ? 'score ASC, ' : ''}sort_key DESC, tid DESC LIMIT ? OFFSET ?`).all(...params, ...hp, lim + 1, offset);
   const more = rows.length > lim;
   const page = rows.slice(0, lim);
   const threads = page.map((r) => threadSummary(db, r.tid, box, r.sort_key));
   const last = page[page.length - 1];
-  return { threads, next_cursor: more && last ? `${last.sort_key}:${last.tid}` : null };
+  return { threads, next_cursor: more && last ? (rel ? `r${offset + lim}` : `${last.sort_key}:${last.tid}`) : null };
+}
+
+/** GET /api/search: listThreads (varsayılan box=all) + uygulanan süzgeçler ve metin parçaları. */
+export function search(app, query) {
+  const { fts, filters, terms } = parseQuery(query.q);
+  const res = listThreads(app, { box: 'all', ...query });
+  return { ...res, sort: query.sort === 'relevance' && fts ? 'relevance' : 'date', filters, terms };
 }
 
 function threadSummary(db, threadId, box, sortKey) {
@@ -203,21 +234,22 @@ function threadSummary(db, threadId, box, sortKey) {
     category: lead.category,
     // Yanıt bekliyor: son gelen posta soru soruyor, yanıtlanmamış ve konuşmada son sözü kullanıcı söylememiş.
     needs_reply: !!lead.needs_reply && !lead.answered && !myEmails(db).has(latest.from_email), snoozed_until: Math.max(0, ...uniq.map((m) => m.snoozed_until || 0)) || null,
-    woke: !!lead.woke_at, folder_roles: [...new Set(uniq.map((m) => m.role).filter(Boolean))],
+    woke: !!lead.woke_at, folder_roles: [...new Set(msgs.map((m) => m.role).filter(Boolean))],
     muted: !!t?.muted, reminded: !!t?.reminded_at,
+    vip: !!db.prepare(`SELECT 1 FROM messages WHERE thread_id = ? AND from_email IN ${VIP_SQL}`).get(threadId),
     // Doğrulama kodu: konuşmadaki en yeni kodlu posta ("Kodu kopyala"); arayüz eski kodu (ör. 1 saatten eski) göstermeyebilir.
     otp: coded ? { code: coded.otp, message_id: coded.id, date: coded.date } : null,
   };
 }
 
-// Same Message-ID in several folders (Gmail labels): keep one, prefer a non-archive copy.
+// Same Message-ID in several folders (Gmail labels): keep one, prefer the inbox copy, then a non-archive copy.
 function dedupe(msgs) {
   const byId = new Map(), out = [];
   for (const m of msgs) {
     if (!m.msgid) { out.push(m); continue; }
     const prev = byId.get(m.msgid);
     if (!prev) { byId.set(m.msgid, m); out.push(m); }
-    else if (prev.role === 'archive' && m.role !== 'archive') { out[out.indexOf(prev)] = m; byId.set(m.msgid, m); }
+    else if ((prev.role === 'archive' && m.role !== 'archive') || (m.role === 'inbox' && prev.role !== 'inbox')) { out[out.indexOf(prev)] = m; byId.set(m.msgid, m); }
   }
   return out;
 }
@@ -232,20 +264,27 @@ export function checkProxySig(app, url, sig) {
   return got.length === want.length && crypto.timingSafeEqual(got, want);
 }
 
+const AUTO_SUMMARY_CHARS = 1500;
+
 export function getThread(app, threadId, { remote = false, origin = '' } = {}) {
   const db = app.db;
   const all = db.prepare('SELECT m.*, f.role, f.path FROM messages m JOIN folders f ON f.id = m.folder_id WHERE m.thread_id = ? ORDER BY m.date ASC').all(threadId);
   if (!all.length) return null;
   const live = all.filter((m) => !['trash', 'spam'].includes(m.role));
   const msgs = dedupe(live.length ? live : all);
+  const thread = threadSummary(db, threadId, live.length ? 'inbox' : 'trash', null);
+  const s = app.settings.get();
   return {
-    thread: threadSummary(db, threadId, live.length ? 'inbox' : 'trash', null),
+    thread,
+    // Uzun okul postası: arayüz açılışta özeti kendiliğinden ister (AI ve ilgili özellikler açıksa).
+    auto_summary: !!s.ai_provider && s.ai_enabled && s.ai_features.summary && s.ai_features.auto_summary && thread.category === 'school'
+      && msgs.some((m) => (m.text || '').length >= AUTO_SUMMARY_CHARS),
     messages: msgs.map((m) => {
       const atts = db.prepare('SELECT id, filename, mime, size, cid, inline, content IS NULL AND part IS NOT NULL AS remote FROM attachments WHERE message_id = ?').all(m.id);
       const ics = atts.find((a) => !a.remote && (/^text\/calendar/i.test(a.mime) || /\.ics$/i.test(a.filename)));
       const mine = myEmails(db);
       const contact = db.prepare('SELECT show_images, screen FROM contacts WHERE email = ?').get(m.from_email);
-      const showImages = !!(remote || contact?.show_images);
+      const showImages = !!(remote || contact?.show_images || app.settings.get().images_auto);
       let html_view = null;
       if (m.html) {
         html_view = renderHtml(m.html, {
@@ -290,12 +329,23 @@ export function listFolders(app) {
   counts.outbox = db.prepare("SELECT COUNT(*) n FROM outbox WHERE status IN ('queued','failed')").get().n;
   counts.drafts = db.prepare('SELECT COUNT(*) n FROM drafts').get().n;
   counts.unread = unreadCount(db);
+  counts.badge = badgeCount(db, app.settings.get().badge_scope);
   return { folders: folders.map((f) => ({ ...f, synced: !!f.synced })), counts };
 }
 
 /** Gelen kutusundaki okunmamış konuşma sayısı (sekme başlığı ve uygulama simgesi rozeti için). */
 export function unreadCount(db) {
   return db.prepare(`SELECT COUNT(DISTINCT m.thread_id) n FROM messages m JOIN folders f ON f.id = m.folder_id WHERE ${BOX.inbox} AND m.seen = 0`).get().n;
+}
+
+/**
+ * Uygulama simgesi ve sekme rozeti (tek kaynak): gelen kutusundaki okunmamış konuşmalar; scope 'important' yalnız Önemli,
+ * 'inbox' bütün sekmeler, 'off' 0. Spam/çöp/arşiv (klasör), ertelenmiş, onay bekleyen/engellenmiş ve sessize alınmış konuşma sayılmaz.
+ */
+export function badgeCount(db, scope) {
+  if (scope === 'off') return 0;
+  return db.prepare(`SELECT COUNT(DISTINCT m.thread_id) n FROM messages m JOIN folders f ON f.id = m.folder_id JOIN threads t ON t.id = m.thread_id
+    WHERE f.role = 'inbox' AND m.seen = 0 AND m.snoozed_until IS NULL AND m.screen IS NULL AND t.muted = 0${scope === 'inbox' ? '' : " AND m.category = 'important'"}`).get().n;
 }
 
 // Alıcı önerisi: yazdığım kişiler (ağırlıklı) ve bana yazan gerçek kişiler; otomatik göndericiler ve onaysızlar hariç.
@@ -319,6 +369,44 @@ export function suggestContacts(db, q, limit) {
   const needle = fold(q);
   return [...found.values()].filter((c) => !needle || fold(`${c.name} ${c.email}`).includes(needle))
     .sort((a, b) => b.written - a.written || b.score - a.score || b.date - a.date).slice(0, pageSize(limit, 8, 20)).map(({ name, email }) => ({ name, email }));
+}
+
+/** Kişi kartı (GET /api/contacts/:email): yazışma sayıları ve tarihleri, önemli/engel durumu. Hiç iz yoksa null. */
+export function contactCard(app, email) {
+  const db = app.db, e = String(email || '').trim().toLowerCase();
+  const live = "COALESCE(f.role, '') NOT IN ('trash','spam')";
+  const got = db.prepare(`SELECT COUNT(DISTINCT COALESCE(m.msgid, m.id)) n, MIN(m.date) first, MAX(m.date) last FROM messages m JOIN folders f ON f.id = m.folder_id
+    WHERE m.from_email = ? AND ${live}`).get(e);
+  // Alıcı listeleri JSON metni olarak saklanır ({"name","email"} sırası motorlara göre değişebilir; "email":"..." parçası değişmez).
+  const needle = `"email":${JSON.stringify(e)}`;
+  const sent = db.prepare(`SELECT COUNT(DISTINCT COALESCE(m.msgid, m.id)) n, MIN(m.date) first, MAX(m.date) last FROM messages m JOIN folders f ON f.id = m.folder_id
+    WHERE f.role = 'sent' AND (instr(lower(m.to_json), ?) > 0 OR instr(lower(m.cc_json), ?) > 0)`).get(needle, needle);
+  const c = db.prepare('SELECT screen, show_images FROM contacts WHERE email = ?').get(e);
+  if (!got.n && !sent.n && !c) return null;
+  const firsts = [got.first, sent.first].filter((x) => x != null);
+  const name = db.prepare("SELECT from_name n FROM messages WHERE from_email = ? AND from_name <> '' ORDER BY date DESC LIMIT 1").get(e)?.n || '';
+  return {
+    email: e, name, vip: app.settings.get().vip_senders.includes(e), sender_status: c?.screen || null, images: !!c?.show_images,
+    received: got.n, sent: sent.n, first_date: firsts.length ? Math.min(...firsts) : null,
+    last_received: got.last ?? null, last_sent: sent.last ?? null,
+  };
+}
+
+/** "Listenin tamamını seç": sorgunun (box/tab/folder_id/account_id/q) konuşma kimlikleri, cursor'dan başlayarak en çok max tane;
+ *  next_cursor: kalanların devam imleci (yoksa null). İmleç sıra konumudur: eylem listeden düşürse de düşürmese de kalanlara ilerler. */
+export function threadIdsFor(app, query, max, cursor = null) {
+  if (!query || typeof query !== 'object' || Array.isArray(query)) throw Object.assign(new Error('query nesne olmalı'), { status: 400, code: 'bad_request' });
+  const p = {};
+  for (const k of ['box', 'tab', 'folder_id', 'account_id', 'q']) if (query[k] != null && query[k] !== '') p[k] = String(query[k]);
+  if (cursor != null && typeof cursor !== 'string') throw Object.assign(new Error('cursor metin olmalı'), { status: 400, code: 'bad_request' });
+  const ids = [];
+  // shortcut: sayfalar özetleriyle kurulur (kimlik için fazlası); binlerce konuşmada yavaşlarsa yalnız kimlik dönen sorgu yazılmalı.
+  do {
+    const r = listThreads(app, { ...p, cursor, limit: Math.min(200, max - ids.length) });
+    ids.push(...r.threads.map((t) => t.id));
+    cursor = r.next_cursor;
+  } while (cursor && ids.length < max);
+  return { ids, next_cursor: cursor };
 }
 
 export function messageRefs(db, messageId) {

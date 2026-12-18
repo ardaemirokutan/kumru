@@ -30,15 +30,15 @@ pub enum Reply {
 }
 
 const TABLE: &[(&str, &str)] = &[
-    ("GET", "/api/providers"), ("GET", "/api/settings"), ("PATCH", "/api/settings"),
+    ("GET", "/api/avatar"), ("GET", "/api/providers"), ("GET", "/api/settings"), ("PATCH", "/api/settings"),
     ("GET", "/api/accounts"), ("POST", "/api/accounts/test"), ("POST", "/api/accounts"), ("PATCH", "/api/accounts/:id"), ("DELETE", "/api/accounts/:id"), ("POST", "/api/accounts/:id/sync"),
-    ("GET", "/api/oauth/status"), ("POST", "/api/oauth/microsoft/start"), ("POST", "/api/oauth/google/start"), ("GET", "/api/oauth/flows/:id"), ("DELETE", "/api/oauth/flows/:id"),
-    ("GET", "/api/folders"), ("POST", "/api/folders/:id/older"),
+    ("GET", "/api/oauth/status"), ("POST", "/api/oauth/microsoft/start"), ("POST", "/api/oauth/google/start"), ("POST", "/api/oauth/google/exchange"), ("GET", "/api/oauth/flows/:id"), ("DELETE", "/api/oauth/flows/:id"),
+    ("GET", "/api/folders"), ("POST", "/api/folders/:id/older"), ("GET", "/api/search"), ("GET", "/api/storage"), ("POST", "/api/storage/clear"),
     ("GET", "/api/threads"), ("GET", "/api/threads/:id"), ("POST", "/api/actions"), ("POST", "/api/undo"), ("POST", "/api/snooze"), ("POST", "/api/categorize"),
     ("GET", "/api/attachments/:id"), ("POST", "/api/uploads"), ("DELETE", "/api/uploads/:id"),
     ("GET", "/api/compose/prefill"), ("GET", "/api/drafts"), ("POST", "/api/drafts"), ("PUT", "/api/drafts/:id"), ("DELETE", "/api/drafts/:id"),
     ("POST", "/api/send"), ("GET", "/api/outbox"), ("DELETE", "/api/outbox/:id"), ("POST", "/api/outbox/:id/retry"),
-    ("GET", "/api/contacts"), ("GET", "/api/screener"), ("POST", "/api/screener"), ("POST", "/api/senders/images"), ("POST", "/api/unsubscribe"),
+    ("GET", "/api/contacts"), ("GET", "/api/contacts/:email"), ("POST", "/api/calendar/respond"), ("GET", "/api/screener"), ("POST", "/api/screener"), ("POST", "/api/senders/images"), ("POST", "/api/unsubscribe"),
     ("GET", "/api/rules"), ("POST", "/api/rules/preview"), ("POST", "/api/rules"), ("PATCH", "/api/rules/:id"), ("PUT", "/api/rules/order"), ("DELETE", "/api/rules/:id"),
     ("GET", "/api/subscriptions"), ("POST", "/api/subscriptions/archive"), ("GET", "/api/attachments"), ("GET", "/api/messages/:id/eml"),
     ("POST", "/api/threads/mute"), ("POST", "/api/senders/block"), ("GET", "/api/reminders"), ("DELETE", "/api/reminders/:id"), ("POST", "/api/threads/remind/dismiss"),
@@ -47,6 +47,8 @@ const TABLE: &[(&str, &str)] = &[
     ("GET", "/api/searches"), ("POST", "/api/searches"), ("PATCH", "/api/searches/:id"), ("DELETE", "/api/searches/:id"),
     ("GET", "/api/ai/status"), ("POST", "/api/ai/test"), ("POST", "/api/ai/summary"), ("POST", "/api/ai/draft"), ("POST", "/api/ai/classify"), ("POST", "/api/ai/ask"),
     ("POST", "/api/ai/today"), ("POST", "/api/ai/rewrite"), ("POST", "/api/ai/translate"), ("POST", "/api/ai/rule"),
+    ("GET", "/api/ai/budget"), ("PATCH", "/api/ai/budget"), ("GET", "/api/ai/models"), ("POST", "/api/ai/openrouter/exchange"),
+    ("POST", "/api/push/pair-code"), ("GET", "/api/push/devices"), ("DELETE", "/api/push/devices/:id"),
 ];
 
 /// Kalıp yolla eşleşirse ":ad" parçalarının değerleri.
@@ -142,6 +144,11 @@ pub async fn handle(app: &Arc<App>, rq: &Req<'_>) -> Res<Reply> {
             let (name, raw) = extras::eml_of(app, id()?).await?;
             return Ok(download(&name, raw));
         }
+        ("DELETE", "/api/push/devices/:id") => crate::push::remove(app, p0).await?,
+        ("POST", "/api/push/pair-code") => crate::push::new_code(app, &rq.origin)?,
+        ("GET", "/api/push/devices") => crate::push::list(app)?,
+        ("GET", "/api/ai/budget") => crate::budget::status(app, &app.db())?,
+        ("PATCH", "/api/ai/budget") => crate::budget::set_limit(app, &app.db(), &json()?)?,
         ("POST", "/api/accounts/test") => accounts::test_account(app, &json()?).await?,
         ("POST", "/api/accounts") => json!({ "account": accounts::add_account(app, &json()?).await? }),
         ("PATCH", "/api/accounts/:id") => json!({ "account": accounts::update_account(app, p0, &json()?).await? }),
@@ -175,6 +182,8 @@ pub async fn handle(app: &Arc<App>, rq: &Req<'_>) -> Res<Reply> {
         ("POST", "/api/unsubscribe") => mail::unsubscribe(app, &json()?).await?,
         // AI uçları ağa çıkar: veritabanı kilidi istek boyunca tutulmaz.
         ("POST", "/api/ai/test") => ai::test(app, &json()?).await?,
+        ("GET", "/api/ai/models") => ai::models(app, rq.query.iter().find(|(k, _)| k == "provider").map(|(_, v)| v.as_str()).unwrap_or("")).await?,
+        ("POST", "/api/ai/openrouter/exchange") => ai::openrouter_exchange(app, &json()?).await?,
         ("POST", "/api/ai/summary") => ai::summarize(app, &json()?).await?,
         ("POST", "/api/ai/draft") => ai::draft_reply(app, &json()?).await?,
         ("POST", "/api/ai/classify") => ai::classify_messages(app, &J::Object(json()?)).await?,
@@ -192,7 +201,42 @@ pub async fn handle(app: &Arc<App>, rq: &Req<'_>) -> Res<Reply> {
         ("DELETE", "/api/oauth/flows/:id") => crate::oauth::cancel(app, p0)?,
         ("POST", "/api/oauth/microsoft/start") => crate::oauth::microsoft_start(app, &json()?).await?,
         ("GET", "/api/oauth/flows/:id") => crate::oauth::flow_status(app, p0).await?,
-        ("POST", "/api/actions") => mail::apply_action(app, &json()?, &LOUD).await?,
+        ("POST", "/api/oauth/google/exchange") => crate::oauth::google_exchange(app, &json()?).await?,
+        // Profil resmi: görsel ya da 404 (arayüz baş harfe düşer). SVG yalnız güvenli alt küme ve sandbox CSP ile.
+        ("GET", "/api/avatar") => {
+            let email = rq.query.iter().find(|(k, _)| k == "email").map(|(_, v)| v.as_str()).unwrap_or("");
+            let (typ, body) = crate::avatar::get(app, email).await?.ok_or_else(|| err(404, "not_found", "profil resmi yok"))?;
+            return Ok(Reply::Raw { body, headers: vec![
+                ("Content-Type", typ),
+                ("Cache-Control", "private, max-age=86400".into()),
+                ("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox".into()),
+            ] });
+        }
+        ("POST", "/api/actions") => {
+            let b = json()?;
+            match b.get("query") {
+                None => mail::apply_action(app, &b, &LOUD).await?,
+                // "Listenin tamamını seç": kimlikler sorgudan çözülür (en çok MAX_IDS konuşma); kalanlar için next_cursor "cursor" olarak geri verilir.
+                Some(query) => {
+                    if !g(&b, "thread_ids").is_null() || !g(&b, "message_ids").is_null() {
+                        return Err(bad("query ile thread_ids/message_ids birlikte verilmez"));
+                    }
+                    if !mail::ACTIONS.contains(&gs(&b, "action")) {
+                        return Err(bad("geçersiz action"));
+                    }
+                    let (ids, next) = store::thread_ids_for(app, &app.db(), query, MAX_IDS, g(&b, "cursor"))?;
+                    if ids.is_empty() {
+                        json!({ "ok": true, "affected": 0, "undo_token": null, "more": false, "next_cursor": null })
+                    } else {
+                        let body = json!({ "action": b["action"], "folder_id": g(&b, "folder_id"), "thread_ids": ids });
+                        let mut r = mail::apply_action(app, body.as_object().unwrap_or(&Obj::new()), &LOUD).await?;
+                        r["more"] = json!(next.is_some());
+                        r["next_cursor"] = json!(next);
+                        r
+                    }
+                }
+            }
+        }
         ("POST", "/api/undo") => mail::undo(app, &js_str(g(&json()?, "token"))).await?,
         ("POST", "/api/threads/mute") => mail::mute_threads(app, &json()?).await?,
         ("POST", "/api/rules") => {
@@ -265,9 +309,16 @@ fn sync_route(app: &Arc<App>, db: &Connection, rq: &Req, pat: &str, p: &[String]
         ("GET", "/api/accounts") => json!({ "accounts": accounts::list_accounts(app, db)? }),
 
 
-        ("GET", "/api/folders") => store::list_folders(db)?,
+        ("GET", "/api/folders") => {
+            let mut v = store::list_folders(db)?;
+            v["counts"]["badge"] = json!(store::badge(app, db)?);
+            v
+        }
 
         ("GET", "/api/threads") => store::list_threads(app, db, &qmap())?,
+        ("GET", "/api/search") => store::search(app, db, &qmap())?,
+        ("GET", "/api/storage") => crate::storage::info(app, db)?,
+        ("POST", "/api/storage/clear") => crate::storage::clear(app, db, &json()?)?,
         ("GET", "/api/threads/:id") => store::get_thread(app, db, id()?, q("images") == Some("1"), &rq.origin)?.ok_or_else(|| err(404, "not_found", "konuşma yok"))?,
         ("POST", "/api/snooze") => mail::snooze(app, db, &json()?)?,
         ("POST", "/api/categorize") => {
@@ -295,6 +346,8 @@ fn sync_route(app: &Arc<App>, db: &Connection, rq: &Req, pat: &str, p: &[String]
         ("DELETE", "/api/outbox/:id") => outbox::cancel_outbox(app, db, p0)?,
         ("POST", "/api/outbox/:id/retry") => outbox::retry_outbox(db, p0)?,
 
+        ("GET", "/api/contacts/:email") => json!({ "contact": store::contact_card(app, db, p.first().map(|s| s.as_str()).unwrap_or(""))?.ok_or_else(|| err(404, "not_found", "kişi yok"))? }),
+        ("POST", "/api/calendar/respond") => mail::respond_invite(app, db, &json()?)?,
         ("GET", "/api/contacts") => json!({ "contacts": store::suggest_contacts(db, q("q"), q("limit"))? }),
         ("GET", "/api/screener") => json!({ "senders": mail::screener_list(db)?,
             "blocked": rows(db, "SELECT email FROM contacts WHERE screen = 'blocked' ORDER BY email", [])?.iter().map(|r| r["email"].clone()).collect::<Vec<_>>() }),

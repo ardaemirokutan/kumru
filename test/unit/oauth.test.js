@@ -263,7 +263,7 @@ test('Google: PKCE S256 + state; yanlış ve yeniden kullanılan state reddedili
   const start = (await s.post('/api/oauth/google/start', { email: 'g@example.com' })).json;
   const u = new URL(start.auth_url), q = u.searchParams;
   assert.equal(u.origin + u.pathname, GO.auth);
-  assert.deepEqual([q.get('client_id'), q.get('response_type'), q.get('scope'), q.get('code_challenge_method'), q.get('login_hint')], ['g-istemci', 'code', 'https://mail.google.com/', 'S256', 'g@example.com']);
+  assert.deepEqual([q.get('client_id'), q.get('response_type'), q.get('scope'), q.get('code_challenge_method'), q.get('login_hint')], ['g-istemci', 'code', 'https://mail.google.com/ openid email https://www.googleapis.com/auth/contacts.readonly https://www.googleapis.com/auth/contacts.other.readonly', 'S256', 'g@example.com']);
   assert.equal(q.get('redirect_uri'), `${s.base}/oauth/google/callback`, 'yönlendirme adresi sunucunun kendi loopback adresi');
   assert.ok(q.get('state').length >= 43 && q.get('code_challenge').length === 43);
   assert.ok(!start.auth_url.includes('GOCSPX') && !JSON.stringify(start).includes('verifier'));

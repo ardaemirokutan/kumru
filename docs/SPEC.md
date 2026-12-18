@@ -86,3 +86,8 @@ OAuth (Gmail/Microsoft; bu yüzden Outlook.com ve Microsoft 365 şimdilik destek
 
 ## Kapsam dışı (v0.2)
 OAuth (Outlook/M365), App Store / Play Store mobil uygulaması (Apple geliştirici hesabı kararı kullanıcıda), PGP/S-MIME, JMAP, takvim/kişi eşitleme, çok kullanıcılı sunucu.
+
+## E. Google ile tek tuş giriş ve profil resimleri (v0.4; Arda onayladı, 2026-12-09)
+- Google ile giriş uygulama şifresi olmadan: hazır istemci kimliği ortamdan ya da veri klasöründeki `oauth.json`'dan okunur (depoya girmez); mobil uygulama iOS istemcisiyle PKCE kodu alır, motor değiştirir ve hesabı XOAUTH2 ile ekler (`docs/API.md` §3b).
+- Gönderen profil resimleri iki kaynaktan, Ayarlar'dan ayrı ayrı kapatılır: (a) Google kişileri, varsayılan açık, yalnız Google OAuth hesabında, zaten bağlı olunan Google'a gider; (b) şirket logosu (BIMI, yoksa site simgesi), varsayılan açık, ilk açılışta tek seferlik bilgilendirme gösterilir.
+- **İlke 4 / "seçilen sunucular dışında ağ isteği yok" kuralına bilinçli istisna (kullanıcı onayı: Arda, 2026-12-09, "ikisi birden"):** şirket logosu için gönderenin alan adına (DNS + https) istek atılır; bu, o alana postanın açıldığını sezdirebilir. Sınırlar: kişisel posta alanlarına istek yok, yalnız https, özel/yerel adres yok, boyut/süre/yönlendirme sınırı, sonuç önbellekte (alan başına en çok günde/haftada bir), SVG yalnız güvenli alt küme. Ayarlar'dan kapatılınca hiçbir istek atılmaz. Demo kipinde ağ yok.

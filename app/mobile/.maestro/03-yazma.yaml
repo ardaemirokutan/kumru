@@ -1,0 +1,21 @@
+# Yazma ekranını aç (üst çubuktaki Yeni posta; sistem pageSheet), metin yaz, taslağı kaydedip kapat.
+appId: dev.ardaemiro.kumru
+---
+- runFlow: ortak/ac.yaml
+- tapOn: "Yeni posta"
+- extendedWaitUntil:
+    visible: "Posta metni.*"   # ad yer tutucuyu da içerir
+    timeout: 10000
+# iOS 27 ilk klavyede "kaydırarak yaz" tanıtımı açar; alttaki alanları örter.
+- tapOn:
+    text: "Continue"
+    optional: true
+- takeScreenshot: ${TEMA}-09-yazma
+- tapOn: "Posta metni.*"
+- inputText: "Merhaba, cuma uygun."
+- takeScreenshot: ${TEMA}-10-yazma-metin
+- tapOn: "Taslağı kaydet ve kapat"
+- extendedWaitUntil:
+    visible: "Gelen Kutusu"
+    timeout: 10000
+- takeScreenshot: ${TEMA}-11-yazma-kapandi

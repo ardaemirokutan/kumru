@@ -3,6 +3,7 @@
 import { HttpError } from '../http-error.js';
 import { mockComplete } from './mock.js';
 
+export const OPENROUTER = 'https://openrouter.ai/api/v1';
 export const DEFAULT_MODEL = { anthropic: 'claude-haiku-5-5' };
 const TIMEOUT_MS = 90000;
 
@@ -64,6 +65,13 @@ function openai({ model, api_key, base_url }, fetchFn) {
   };
 }
 
+// OpenAI uyumlu uç, sabit adres. /models anahtarsız açık olduğundan sınama anahtarı gerçekten doğrulayan /key ucunu okur.
+function openrouter({ model, api_key }, fetchFn) {
+  if (!api_key) throw new HttpError(400, 'ai_config', 'OpenRouter için API anahtarı gerekli');
+  return { ...openai({ model, api_key, base_url: OPENROUTER }, fetchFn),
+    async test() { await call(fetchFn, `${OPENROUTER}/key`, { headers: { authorization: `Bearer ${api_key}` } }); return { ok: true }; } };
+}
+
 function ollama({ model, base_url }, fetchFn) {
   if (!model) throw new HttpError(400, 'ai_config', 'Ollama için model adı gerekli');
   const base = trimUrl(base_url || 'http://127.0.0.1:11434');
@@ -87,8 +95,22 @@ function ollama({ model, base_url }, fetchFn) {
 const mock = () => ({ local: false, complete: async (req) => mockComplete(req), test: async () => ({ ok: true }) });
 
 export function makeProvider(cfg, fetchFn = globalThis.fetch) {
-  const make = { anthropic, openai, ollama, mock }[cfg.provider];
+  const make = { anthropic, openai, openrouter, ollama, mock }[cfg.provider];
   if (!make) throw new HttpError(409, 'ai_not_configured', 'AI sağlayıcısı ayarlanmamış');
   if (cfg.provider === 'anthropic' && !cfg.api_key) throw new HttpError(400, 'ai_config', 'Anthropic için API anahtarı gerekli');
   return make(cfg, fetchFn);
+}
+
+/** Model listesi: openrouter anahtarsız; diğerleri yalnız anahtarla. [{id, name, context?, price_in?, price_out?}] (fiyat: USD / 1M token). */
+export async function listModels({ provider, api_key, base_url }, fetchFn = globalThis.fetch) {
+  const bearer = { authorization: `Bearer ${api_key}` };
+  if (provider === 'openrouter') {
+    const perM = (v) => { const n = Number(v) * 1e6; return Number.isFinite(n) && n >= 0 ? Math.round(n * 1e4) / 1e4 : null; }; // "-1" = dinamik fiyat
+    return ((await call(fetchFn, `${OPENROUTER}/models`, {})).data || []).filter((m) => typeof m.id === 'string')
+      .map((m) => ({ id: m.id, name: String(m.name || m.id), context: m.context_length ?? null, price_in: perM(m.pricing?.prompt), price_out: perM(m.pricing?.completion) }));
+  }
+  if (!api_key) return null;
+  const r = provider === 'anthropic' ? await call(fetchFn, 'https://api.anthropic.com/v1/models?limit=1000', { headers: { 'x-api-key': api_key, 'anthropic-version': '2026-10-21' } })
+    : provider === 'openai' && base_url ? await call(fetchFn, `${trimUrl(base_url)}/models`, { headers: bearer }) : null;
+  return r && (r.data || []).filter((m) => typeof m.id === 'string').map((m) => ({ id: m.id, name: String(m.display_name || m.id) }));
 }

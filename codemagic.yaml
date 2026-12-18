@@ -1,0 +1,119 @@
+# iOS simülatör testi (Codemagic, Mac mini M2). GitHub Actions ve EAS kotası kullanılmaz; yalnız REST API ile başlatılır:
+#   app/mobile/.maestro/codemagic.sh   (belirteç CODEMAGIC_TOKEN ortam değişkeninden; depoya yazılmaz)
+# Uygulama imzasız Release olarak (JS gömülü) simülatör için derlenir, demo posta kutusuyla (APP_DEMO=1, motorun --demo verisi,
+# ağ yok) açılır, Maestro akışları açık + koyu temada koşar. Çıktı test.zip: ekran görüntüleri, akış başına video, log, durum.txt.
+workflows:
+  kumru-ios-test:
+    name: Kumru iOS simülatör testi
+    instance_type: mac_mini_m2
+    max_build_duration: 75
+    environment:
+      xcode: latest
+      node: 22
+      vars:
+        APP_DEMO: "1"
+    scripts:
+      - name: Bağımlılıklar ve Rust motoru
+        working_directory: app/mobile
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          npm ci
+          bash scripts/motor.sh ios-sim
+      - name: Prebuild
+        working_directory: app/mobile
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          npx expo prebuild -p ios --no-install
+          # Test derlemesi OTA indirmesin (u.expo.dev'deki bir dalın JS'i gömülü JS'in yerine geçmesin).
+          PL=$(find ios -name Expo.plist -not -path "*/Pods/*" | head -1)
+          /usr/libexec/PlistBuddy -c "Set :EXUpdatesEnabled false" "$PL" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :EXUpdatesEnabled bool false" "$PL"
+          cd ios && pod install
+      - name: Derleme
+        working_directory: app/mobile/ios
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          WS=$(ls -d *.xcworkspace | head -1); SCHEME="${WS%.xcworkspace}"
+          xcodebuild -workspace "$WS" -scheme "$SCHEME" -configuration Release -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$CM_BUILD_DIR/dd" CODE_SIGNING_ALLOWED=NO build | tail -40
+          find "$CM_BUILD_DIR/dd/Build/Products" -maxdepth 2 -name "*.app" -type d | head -1 > /tmp/app_yolu
+          cat /tmp/app_yolu
+      - name: Simülatör ve Maestro
+        working_directory: app/mobile
+        script: |
+          #!/usr/bin/env bash
+          set -uo pipefail
+          bash .maestro/calistir.sh "$(cat /tmp/app_yolu)" "$CM_BUILD_DIR/out"
+          cd "$CM_BUILD_DIR/out" && zip -qr "$CM_BUILD_DIR/test.zip" .
+    artifacts:
+      - test.zip
+
+  # TestFlight (Apple Developer hesabı + App Store Connect kaydı gerekir; rehber: kumru-tasarim/testflight-adimlar.md).
+  # Değerler depoda YOK: Codemagic ortam grubu "kumru_appstore" şu değişkenleri taşır (secure olanlar gizli):
+  #   APP_STORE_CONNECT_ISSUER_ID, APP_STORE_CONNECT_KEY_IDENTIFIER, APP_STORE_CONNECT_PRIVATE_KEY (.p8 içeriği, secure),
+  #   CERTIFICATE_PRIVATE_KEY (RSA 2048 PEM, secure; dağıtım sertifikası bununla üretilir), APP_STORE_APPLICATION_ID (uygulamanın Apple ID'si).
+  # API anahtarı rolü: App Manager (docs.codemagic.io/yaml-code-signing/signing-ios, yaml-publishing/app-store-connect).
+  kumru-testflight:
+    name: Kumru TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+      node: 22
+      groups:
+        - kumru_appstore
+      vars:
+        BUNDLE_ID: dev.ardaemiro.kumru
+    scripts:
+      - name: Bağımlılıklar ve Rust motoru
+        working_directory: app/mobile
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          npm ci
+          bash scripts/motor.sh ios
+      - name: Prebuild
+        working_directory: app/mobile
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          npx expo prebuild -p ios --no-install
+          cd ios && pod install
+      - name: İmzalama dosyalarını al
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          keychain initialize
+          app-store-connect fetch-signing-files "$BUNDLE_ID" --type IOS_APP_STORE --create
+          keychain add-certificates
+      - name: Xcode projesine profilleri uygula
+        working_directory: app/mobile/ios
+        script: xcode-project use-profiles
+      - name: Derleme numarasını artır
+        working_directory: app/mobile/ios
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          SON=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLICATION_ID" | tail -1 | tr -dc '0-9')
+          YENI=$(( ${SON:-0} + 1 ))
+          PL=$(find . -maxdepth 2 -name Info.plist -not -path "./Pods/*" | head -1)
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $YENI" "$PL"
+          echo "Derleme numarası: $YENI"
+      - name: IPA derle
+        working_directory: app/mobile/ios
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          WS=$(ls -d *.xcworkspace | head -1)
+          xcode-project build-ipa --workspace "$WS" --scheme "${WS%.xcworkspace}"
+    artifacts:
+      - app/mobile/ios/build/ios/ipa/*.ipa
+    publishing:
+      app_store_connect:
+        api_key: $APP_STORE_CONNECT_PRIVATE_KEY
+        key_id: $APP_STORE_CONNECT_KEY_IDENTIFIER
+        issuer_id: $APP_STORE_CONNECT_ISSUER_ID
+        # Dahili (iç) grup hasAccessToAllBuilds ile her derlemeyi kendiliğinden alır; dış inceleme yok.
+        submit_to_testflight: false

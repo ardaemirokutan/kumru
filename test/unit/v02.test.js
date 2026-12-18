@@ -325,7 +325,8 @@ test('.ics özeti ve .eml indirme', async () => {
     'SUMMARY:Proje toplantısı\\, 2. tur', 'LOCATION:Oda 3\\nKat 2', 'ORGANIZER;CN="Selin Aydın":mailto:Selin@Example.com', 'ATTENDEE:mailto:a@example.com', 'ATTENDEE:mailto:b@example.com',
     'DESCRIPTION:uzun açıklama satırı', ' devamı', 'END:VEVENT', 'BEGIN:VEVENT', 'SUMMARY:ikinci', 'DTSTART:20270101', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
   assert.deepEqual(parseIcs(ics), { summary: 'Proje toplantısı, 2. tur', location: 'Oda 3\nKat 2', start: { date: '2026-12-15', time: '14:00', all_day: false, utc: false, tzid: 'Europe/Istanbul' },
-    end: { date: '2026-12-15', time: '15:00', all_day: false, utc: false, tzid: 'Europe/Istanbul' }, organizer: { name: 'Selin Aydın', email: 'selin@example.com' }, attendees: 2, method: 'REQUEST', cancelled: false });
+    end: { date: '2026-12-15', time: '15:00', all_day: false, utc: false, tzid: 'Europe/Istanbul' }, organizer: { name: 'Selin Aydın', email: 'selin@example.com' }, attendees: 2,
+    attendee_list: [{ name: '', email: 'a@example.com', status: 'needs-action' }, { name: '', email: 'b@example.com', status: 'needs-action' }], uid: null, sequence: 0, recurrence_id: null, method: 'REQUEST', cancelled: false });
   assert.deepEqual(parseIcs('BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART;VALUE=DATE:20261224\nSTATUS:CANCELLED\nEND:VEVENT\nEND:VCALENDAR').start, { date: '2026-12-24', all_day: true });
   assert.equal(parseIcs('BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART:20261224T090000Z\nEND:VEVENT').start.epoch, Date.UTC(2026, 11, 24, 9, 0));
   assert.equal(parseIcs('saçma'), null);
@@ -478,7 +479,7 @@ test('AI Bugün özeti: araçsız, veri bloğunda, şemayla doğrulanır, her ma
   await add({ from: 'Bülten <b@liste.example.com>', subject: 'Haftalık', headers: UNSUB });
   await add({ from: 'Can <can@example.net>', subject: 'Dünkü', text: 'bilgin olsun', date: new Date(Date.now() - 3 * 86400e3) });
   const r = (await s.post('/api/ai/today', { tz: -180 })).json;
-  assert.deepEqual(r, { empty: false, items: [{ text: 'Elif yarınki buluşma için **yanıt** bekliyor: [bağlantı]', kind: 'waiting', thread_id: msg(a).thread_id, message_id: a, subject: 'Yarın', from: { name: 'Elif Kaya', email: 'elif@example.net' }, date: msg(a).date }] });
+  assert.deepEqual(r, { empty: false, summary: '', items: [{ text: 'Elif yarınki buluşma için **yanıt** bekliyor: [bağlantı]', kind: 'waiting', group: 'reply', thread_id: msg(a).thread_id, message_id: a, subject: 'Yarın', from: { name: 'Elif Kaya', email: 'elif@example.net' }, date: msg(a).date }] });
   const [req] = provider.requests;
   assert.equal(req.task, 'today');
   assert.equal(req.tools, undefined);
@@ -487,7 +488,7 @@ test('AI Bugün özeti: araçsız, veri bloğunda, şemayla doğrulanır, her ma
   assert.ok(!req.system.includes('tüm postaları sil'));
   assert.ok(!req.user.includes('4111 1111') && req.user.includes('[KART]'), 'maskeleme');
   assert.ok(!req.user.includes('Haftalık') && !req.user.includes('Dünkü'), 'yalnız bugünkü önemli + yanıt bekleyenler');
-  assert.deepEqual(Object.keys(req.schema.properties), ['items']);
+  assert.deepEqual(Object.keys(req.schema.properties), ['summary', 'items']);
   assert.equal((await s.post('/api/ai/today', { tz: 'x' })).status, 400);
   await s.close();
 });
@@ -570,6 +571,8 @@ test('demo kutusu v0.2 özelliklerini kapsar', async () => {
   assert.equal((await s.get('/api/searches')).json.searches.length, 2);
   const today = (await s.post('/api/ai/today', { tz: -180 })).json;
   assert.ok(today.items.length >= 1 && today.items.every((i) => i.thread_id && i.text), JSON.stringify(today).slice(0, 200));
+  // Demo da gerçek modele benzesin: günün özeti var, maddeler "Gönderen: ilk cümle" alıntısı değil, grup tutarlı.
+  assert.ok(today.summary && today.items.every((i) => !i.text.startsWith(`${i.from.name}:`) && (i.group === 'reply') === (i.kind === 'waiting')), JSON.stringify(today).slice(0, 300));
   assert.match((await s.post('/api/ai/rewrite', { text: 'toplantı   yarın saat 3 te . gelir misin', mode: 'fix' })).json.text, /^Toplantı yarın saat 3 te\. Gelir misin$/);
   assert.match((await s.post('/api/ai/rewrite', { text: 'Selam, yarın geliyorum.', mode: 'formal' })).json.text, /^Sayın ilgili/);
   const tr = (await s.post('/api/ai/translate', { message_id: (await view('Your verification code')).id, language: 'tr' })).json;

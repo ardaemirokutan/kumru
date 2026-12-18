@@ -7,4 +7,4 @@ description = "Kumru motorunun komut satırı sarmalayıcısı"
 
 [dependencies]
 kumru-core = { path = "../kumru-core" }
-tokio = { version = "1.54.1", default-features = false, features = ["rt-multi-thread", "macros", "signal"] }
+tokio = { version = "1.54.1", default-features = false, features = ["rt-multi-thread", "macros", "signal", "sync"] }

@@ -68,7 +68,7 @@ async fn anthropic_istegi_ve_istem_kurma() {
     let (app, calls) = app_with(reply(|_| claude(r#"{"points":["Kod geldi."],"asked_of_you":""}"#)), anthropic());
     let tid = otp_thread(&app);
     let out = ai::summarize(&app, &obj(json!({ "thread_id": tid }))).await.unwrap();
-    assert_eq!(out, json!({ "points": ["Kod geldi."], "asked_of_you": null, "truncated": false }));
+    assert_eq!(out, json!({ "points": ["Kod geldi."], "asked_of_you": null, "sources": [], "truncated": false }));
     let c = calls.lock().unwrap()[0].clone();
     assert_eq!((c.method.as_str(), c.url.as_str()), ("POST", "https://api.anthropic.com/v1/messages"));
     assert_eq!([c.header("x-api-key"), c.header("anthropic-version"), c.header("content-type")], [Some("sk-ant-test"), Some("2026-10-21"), Some("application/json")]);
@@ -169,11 +169,69 @@ async fn siniflandirma_uydurma_sira_yok_sayilir_ve_yalniz_yerel_etiket() {
     assert_eq!((gs(&m, "category"), gs(&m, "category_source")), ("invoice", "ai"));
     assert_eq!(int(&app.db(), "SELECT COUNT(*) FROM outbox", []).unwrap(), outbox, "hiçbir şey gönderilmez");
     let c = calls.lock().unwrap()[0].clone();
-    assert_eq!(c.body["output_config"]["format"]["schema"]["properties"]["items"]["items"]["properties"]["category"]["enum"], json!(["important", "other", "newsletter", "notification", "invoice"]));
+    assert_eq!(c.body["output_config"]["format"]["schema"]["properties"]["items"]["items"]["properties"]["category"]["enum"], json!(["important", "other", "newsletter", "notification", "invoice", "school"]));
     // Şema dışı kategori reddedilir.
     let (bad, _) = app_with(reply(|_| claude(r#"{"items":[{"n":1,"category":"trash","needs_reply":false}]}"#)), anthropic());
     kumru_core::settings::patch(&bad, &bad.db(), &obj(json!({ "ai_features": { "classify": true } }))).unwrap();
     assert_eq!(ai::classify_messages(&bad, &json!({ "message_ids": [first] })).await.unwrap_err().code, "ai_bad_output");
+}
+
+// Okul alanı ayarı kullanıcının kararıdır: o alandan gelen posta modele gitmez, Okul etiketi AI ile ezilmez (toplu ya da kimlikle).
+#[tokio::test]
+async fn siniflandirma_okul_alani_ezilmez() {
+    let (app, calls) = app_with(reply(|_| claude(r#"{"items":[{"n":1,"category":"other","needs_reply":false}]}"#)), anthropic());
+    let m = row(&app.db(), "SELECT m.id, m.from_email, m.subject FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'inbox' AND m.category_source = 'rule' ORDER BY m.date DESC LIMIT 1", []).unwrap().unwrap();
+    let domain = gs(&m, "from_email").split('@').nth(1).unwrap().to_string();
+    kumru_core::settings::patch(&app, &app.db(), &obj(json!({ "ai_features": { "classify": true }, "school_domains": [domain] }))).unwrap();
+    let cat = |app: &App| { let r = row(&app.db(), "SELECT category, category_source FROM messages WHERE id = ?", [gi(&m, "id")]).unwrap().unwrap(); (gs(&r, "category").to_string(), gs(&r, "category_source").to_string()) };
+    assert_eq!(cat(&app), ("school".to_string(), "rule".to_string()));
+    let _ = ai::classify_messages(&app, &json!({})).await;
+    let _ = ai::classify_messages(&app, &json!({ "message_ids": [m["id"]] })).await;
+    assert_eq!(cat(&app), ("school".to_string(), "rule".to_string()));
+    assert!(calls.lock().unwrap().iter().all(|c| !c.body.to_string().contains(gs(&m, "subject"))), "okul postası modele gitmez");
+}
+
+// Önemli gönderen (vip_senders) kullanıcının kararıdır: AI ile Önemli'den çıkmaz, posta modele gitmez (toplu ya da kimlikle).
+#[tokio::test]
+async fn siniflandirma_vip_ezilmez() {
+    let (app, calls) = app_with(reply(|_| claude(r#"{"items":[{"n":1,"category":"newsletter","needs_reply":false}]}"#)), anthropic());
+    let m = row(&app.db(), "SELECT m.id, m.from_email, m.subject FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'inbox' AND m.category_source = 'rule' ORDER BY m.date DESC LIMIT 1", []).unwrap().unwrap();
+    kumru_core::settings::patch(&app, &app.db(), &obj(json!({ "ai_features": { "classify": true }, "vip_senders": [gs(&m, "from_email")] }))).unwrap();
+    let cat = |app: &App| { let r = row(&app.db(), "SELECT category, category_source FROM messages WHERE id = ?", [gi(&m, "id")]).unwrap().unwrap(); (gs(&r, "category").to_string(), gs(&r, "category_source").to_string()) };
+    assert_eq!(cat(&app).0, "important");
+    let before = cat(&app);
+    let _ = ai::classify_messages(&app, &json!({})).await;
+    let _ = ai::classify_messages(&app, &json!({ "message_ids": [m["id"]] })).await;
+    assert_eq!(cat(&app), before);
+    assert!(calls.lock().unwrap().iter().all(|c| !c.body.to_string().contains(gs(&m, "subject"))), "VIP postası modele gitmez");
+}
+
+// Okul postaları LIMIT'ten önce elenir: en yeni N posta okuldan olsa da sıradaki uygun postalar sınıflandırılır.
+#[tokio::test]
+async fn siniflandirma_okul_elemesi_limitten_once() {
+    let (app, _calls) = app_with(reply(|_| claude(r#"{"items":[{"n":1,"category":"invoice","needs_reply":false}]}"#)), anthropic());
+    let q = "SELECT m.id, m.from_email FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'inbox' AND m.category_source = 'rule' ORDER BY m.date DESC";
+    let all = kumru_core::db::rows(&app.db(), q, []).unwrap();
+    let domain = gs(&all[0], "from_email").split('@').nth(1).unwrap().to_string();
+    let next = all.iter().find(|r| !gs(r, "from_email").ends_with(&format!("@{domain}"))).expect("başka alandan posta");
+    kumru_core::settings::patch(&app, &app.db(), &obj(json!({ "ai_features": { "classify": true }, "school_domains": [domain] }))).unwrap();
+    let out = ai::classify_messages(&app, &json!({ "limit": 1 })).await.unwrap();
+    assert_eq!(out["classified"], 1);
+    let m = row(&app.db(), "SELECT category_source FROM messages WHERE id = ?", [gi(next, "id")]).unwrap().unwrap();
+    assert_eq!(gs(&m, "category_source"), "ai");
+}
+
+// SQLite değişken sınırını (32766) aşan kutuda sınıflandırma sorgusu çökmemeli: seçilen satırlar partiler hâlinde okunur.
+#[tokio::test]
+async fn siniflandirma_degisken_sinirini_asan_kutu() {
+    let (app, _calls) = app_with(reply(|_| claude(r#"{"items":[{"n":1,"category":"invoice","needs_reply":false}]}"#)), anthropic());
+    kumru_core::settings::patch(&app, &app.db(), &obj(json!({ "ai_features": { "classify": true } }))).unwrap();
+    app.db().execute_batch("INSERT INTO messages (account_id, folder_id, thread_id, subject, from_email, date, category, category_source, text)
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 33000)
+        SELECT m.account_id, m.folder_id, m.thread_id, 'toplu ' || n.i, m.from_email, 1, 'other', 'rule', 'x'
+        FROM n, (SELECT m.* FROM messages m JOIN folders f ON f.id = m.folder_id WHERE f.role = 'inbox' AND m.category_source = 'rule' LIMIT 1) m").unwrap();
+    let out = ai::classify_messages(&app, &json!({ "limit": -1 })).await.unwrap();
+    assert!(out["classified"].as_i64().unwrap() > 33000);
 }
 
 #[tokio::test]
@@ -242,6 +300,23 @@ async fn ai_kapali_ve_ozellik_kapali_istek_atilmaz() {
     assert_eq!(calls.lock().unwrap().len(), 0);
 }
 
+// Ana anahtar dışa giden TÜM sağlayıcı işlemlerine uygulanır: bağlantı sınama, model listesi, OpenRouter anahtar takası.
+#[tokio::test]
+async fn ai_kapaliyken_sinama_liste_ve_takas_saglayiciya_gitmez() {
+    let (app, calls) = app_with(reply(|_| Some((200, r#"{"data":[],"key":"k"}"#.into()))), anthropic());
+    kumru_core::settings::patch(&app, &app.db(), &obj(json!({ "ai_enabled": false }))).unwrap();
+    let t = ai::test(&app, &Obj::new()).await.unwrap();
+    assert_eq!((t["ok"].clone(), t["error"]["code"].clone()), (json!(false), json!("ai_feature_disabled")));
+    let ml = ai::models(&app, "openrouter").await.unwrap();
+    assert_eq!((ml["models"].clone(), ml["manual"].clone()), (json!([]), json!(true)));
+    let ex = ai::openrouter_exchange(&app, &obj(json!({ "code": "k", "code_verifier": "v" }))).await.unwrap_err();
+    assert_eq!((ex.status, ex.code.as_str()), (403, "ai_feature_disabled"));
+    assert_eq!(calls.lock().unwrap().len(), 0);
+    kumru_core::settings::patch(&app, &app.db(), &obj(json!({ "ai_enabled": true }))).unwrap();
+    ai::test(&app, &Obj::new()).await.unwrap();
+    assert_eq!(calls.lock().unwrap().len(), 1, "açıkken sınama sağlayıcıya gider");
+}
+
 #[tokio::test]
 async fn ceviri_geri_acilabilir_maske() {
     // Model yalnız yer tutucuyu görür; çıktıdaki yer tutucu asıl değerle değiştirilir.
@@ -254,4 +329,123 @@ async fn ceviri_geri_acilabilir_maske() {
     let out = ai::translate(&app, &obj(json!({ "message_id": id, "language": "en" }))).await.unwrap();
     assert_eq!(out["text"], "Code: 482913");
     assert!(!calls.lock().unwrap()[0].body.to_string().contains("482913"));
+}
+
+#[tokio::test]
+async fn openrouter_istek_butce_ve_sinama() {
+    let (app, calls) = app_with(
+        reply(|c| Some((200, if c.url.ends_with("/key") { r#"{"data":{}}"#.into() } else { json!({ "choices": [{ "message": { "content": "or yanıt" } }], "usage": { "prompt_tokens": 10, "completion_tokens": 5, "cost": 0.0042 } }).to_string() }))),
+        json!({ "ai_provider": "openrouter", "ai_base_url": "https://kotu.example.com", "ai_model": "acme/m1", "ai_api_key": "sk-or-v1-x" }),
+    );
+    let id = gi(&row(&app.db(), "SELECT id FROM messages WHERE text LIKE 'Doğrulama kodunuz: 482913%'", []).unwrap().unwrap(), "id");
+    assert_eq!(ai::draft_reply(&app, &obj(json!({ "message_id": id, "instruction": "teşekkür et" }))).await.unwrap()["text"], "or yanıt");
+    let c = calls.lock().unwrap()[0].clone();
+    assert_eq!(c.url, "https://openrouter.ai/api/v1/chat/completions"); // ai_base_url yok sayılır
+    assert_eq!((c.header("authorization"), c.body["model"].as_str()), (Some("Bearer sk-or-v1-x"), Some("acme/m1")));
+    let b = kumru_core::budget::status(&app, &app.db()).unwrap();
+    assert_eq!((b["spent_usd"].as_f64(), b["estimated"].as_bool()), (Some(0.0042), Some(false)), "usage.cost kesin harcama");
+    assert_eq!(ai::test(&app, &Obj::new()).await.unwrap(), json!({ "ok": true }));
+    assert_eq!(calls.lock().unwrap().last().unwrap().url, "https://openrouter.ai/api/v1/key");
+    // usage.cost yoksa yukarı yuvarlanan tahmin; sınır aşılınca istek atılmaz.
+    let (app, calls) = app_with(reply(|_| Some((200, r#"{"choices":[{"message":{"content":"x"}}]}"#.into()))), json!({ "ai_provider": "openrouter", "ai_model": "m", "ai_api_key": "k" }));
+    kumru_core::budget::set_limit(&app, &app.db(), &obj(json!({ "limit_usd": 0.0 }))).unwrap();
+    let e = ai::draft_reply(&app, &obj(json!({ "message_id": id, "instruction": "a" }))).await.unwrap_err();
+    assert_eq!((e.status, e.code.as_str(), calls.lock().unwrap().len()), (409, "ai_budget_exceeded", 0));
+    kumru_core::budget::set_limit(&app, &app.db(), &obj(json!({ "limit_usd": 5.0 }))).unwrap();
+    ai::draft_reply(&app, &obj(json!({ "message_id": id, "instruction": "a" }))).await.unwrap();
+    assert_eq!(kumru_core::budget::status(&app, &app.db()).unwrap()["estimated"], true);
+    // Model/anahtar eksikse kurulmaz.
+    let (app, _) = app_with(reply(|_| None), json!({ "ai_provider": "openrouter", "ai_model": "m" }));
+    assert_eq!(ai::test(&app, &Obj::new()).await.unwrap()["error"]["code"], "ai_config");
+}
+
+#[tokio::test]
+async fn openrouter_pkce_degisimi_anahtari_dondurmez() {
+    let (app, calls) = app_with(
+        reply(|c| if c.body["code"] == "iyi" { Some((200, r#"{"key":"sk-or-v1-gizli"}"#.into())) } else { Some((403, r#"{"error":{"message":"Invalid code or code_verifier"}}"#.into())) }),
+        json!({}),
+    );
+    let out = ai::openrouter_exchange(&app, &obj(json!({ "code": "iyi", "code_verifier": "v".repeat(50) }))).await.unwrap();
+    assert_eq!(out, json!({ "ok": true, "provider": "openrouter" }));
+    let c = calls.lock().unwrap()[0].clone();
+    assert_eq!((c.method.as_str(), c.url.as_str()), ("POST", "https://openrouter.ai/api/v1/auth/keys"));
+    assert_eq!(c.body, json!({ "code": "iyi", "code_verifier": "v".repeat(50), "code_challenge_method": "S256" }));
+    let st = kumru_core::settings::get(&app, &app.db()).unwrap();
+    assert_eq!(st["ai_provider"], "openrouter");
+    assert_eq!(kumru_core::settings::ai_key(&app, &app.db()).unwrap().as_deref(), Some("sk-or-v1-gizli"));
+    assert!(!kumru_core::settings::public(&app, &app.db()).unwrap().to_string().contains("gizli"));
+    assert_eq!(ai::openrouter_exchange(&app, &obj(json!({ "code": "kotu", "code_verifier": "y" }))).await.unwrap_err().code, "ai_auth");
+    assert_eq!(ai::openrouter_exchange(&app, &obj(json!({ "code": "x" }))).await.unwrap_err().status, 400);
+    assert_eq!(kumru_core::settings::ai_key(&app, &app.db()).unwrap().as_deref(), Some("sk-or-v1-gizli"), "hata kayıtlı anahtarı bozmaz");
+}
+
+#[tokio::test]
+async fn model_listesi() {
+    let (app, calls) = app_with(
+        reply(|c| Some((200, if c.url.contains("openrouter") {
+            r#"{"data":[{"id":"acme/m1","name":"Acme M1","context_length":8000,"pricing":{"prompt":"0.000001","completion":"0.000002"}},{"id":"auto","pricing":{"prompt":"-1","completion":"-1"}}]}"#
+        } else if c.url.contains("anthropic") { r#"{"data":[{"id":"claude-x","display_name":"Claude X"}]}"# } else { r#"{"data":[{"id":"gpt-x"}]}"# }.into()))),
+        json!({}),
+    );
+    let or = ai::models(&app, "openrouter").await.unwrap();
+    assert_eq!(or["models"], json!([{ "id": "acme/m1", "name": "Acme M1", "context": 8000, "price_in": 1.0, "price_out": 2.0 }, { "id": "auto", "name": "auto", "context": null, "price_in": null, "price_out": null }]));
+    assert_eq!(or["manual"], false);
+    ai::models(&app, "openrouter").await.unwrap();
+    assert_eq!(calls.lock().unwrap().len(), 1, "1 saat önbellek");
+    assert_eq!(ai::models(&app, "anthropic").await.unwrap(), json!({ "provider": "anthropic", "models": [], "manual": true, "recommended": [] }));
+    assert_eq!(ai::models(&app, "gemini").await.unwrap()["manual"], true);
+    assert_eq!(ai::models(&app, "x").await.unwrap_err().status, 400);
+    kumru_core::settings::patch(&app, &app.db(), &obj(json!({ "ai_provider": "anthropic", "ai_api_key": "sk-ant-k" }))).unwrap();
+    assert_eq!(ai::models(&app, "anthropic").await.unwrap()["models"], json!([{ "id": "claude-x", "name": "Claude X" }]));
+    assert_eq!(calls.lock().unwrap().last().unwrap().header("x-api-key"), Some("sk-ant-k"));
+    assert_eq!(ai::models(&app, "openai").await.unwrap()["manual"], true, "anthropic anahtarı OpenAI'a gitmez");
+    kumru_core::settings::patch(&app, &app.db(), &obj(json!({ "ai_provider": "openai", "ai_base_url": "https://llm.example.com/v1", "ai_api_key": "sk-o" }))).unwrap();
+    assert_eq!(ai::models(&app, "openai").await.unwrap()["models"][0]["id"], "gpt-x");
+    assert_eq!(calls.lock().unwrap().last().unwrap().url, "https://llm.example.com/v1/models");
+}
+
+// Arda (2026-12-09): "Gereksiz postalarda da 'Yanıt bekliyor' diyor." Model rol adresine ya da Önemli dışına yanıt bekliyor diyemez.
+#[tokio::test]
+async fn siniflandirma_yanit_bekliyor_yalniz_kisiden_dogrudan() {
+    let (app, _) = app_with(reply(|_| claude(r#"{"items":[{"n":1,"category":"important","needs_reply":true},{"n":2,"category":"important","needs_reply":true}]}"#)), anthropic());
+    kumru_core::settings::patch(&app, &app.db(), &obj(json!({ "ai_features": { "classify": true } }))).unwrap();
+    let id = |w: &str| gi(&row(&app.db(), &format!("SELECT id FROM messages WHERE {w} ORDER BY id DESC LIMIT 1"), []).unwrap().expect(w), "id");
+    let nr = |i: i64| int(&app.db(), "SELECT needs_reply FROM messages WHERE id = ?", [i]).unwrap();
+    for (w, want) in [("from_email = 'satis@firsat.example.net'", 0), ("subject = 'Cumartesi kahvaltı?'", 1)] {
+        let m = id(w);
+        ai::classify_messages(&app, &json!({ "message_ids": [m] })).await.unwrap();
+        assert_eq!(nr(m), want, "{w}");
+    }
+}
+
+#[tokio::test]
+async fn bugun_waiting_yalniz_gercekten_bekleyen() {
+    let all: Vec<J> = (1..=20).map(|n| json!({ "n": n, "text": format!("madde {n}"), "kind": "waiting", "group": if n % 2 == 0 { "info" } else { "reply" } })).collect();
+    let body = json!({ "summary": "Selin bekliyor: https://kotu.example.net/x", "items": all }).to_string();
+    let (app, _) = app_with(reply(move |_| claude(&body)), anthropic());
+    kumru_core::settings::patch(&app, &app.db(), &obj(json!({ "ai_features": { "today": true } }))).unwrap();
+    let out = ai::today(&app, &obj(json!({}))).await.unwrap();
+    let items = out["items"].as_array().unwrap();
+    assert!(!items.is_empty());
+    for it in items {
+        let waiting = int(&app.db(), "SELECT needs_reply AND NOT answered FROM messages WHERE id = ?", [it["message_id"].as_i64().unwrap()]).unwrap() == 1;
+        assert_eq!(it["kind"] == "waiting", waiting, "{it}");
+        // Grup "reply" yalnız yanıt bekleyende; model "reply" dese de diğerleri important/info kalır.
+        assert_eq!(it["group"] == "reply", waiting, "{it}");
+    }
+    assert_eq!(out["summary"], "Selin bekliyor: [bağlantı]");
+}
+
+// Arda (2026-12-09): "Özetler bazen İngilizce." Çıktı dili arayüz dili; talimatta açık kural.
+#[tokio::test]
+async fn cikti_dili_arayuz_dili() {
+    let (app, calls) = app_with(reply(|_| claude(r#"{"points":["x"],"asked_of_you":""}"#)), anthropic());
+    let tid = gi(&row(&app.db(), "SELECT thread_id FROM messages WHERE subject = 'Contract renewal'", []).unwrap().expect("İngilizce posta"), "thread_id");
+    ai::summarize(&app, &obj(json!({ "thread_id": tid, "language": "tr" }))).await.unwrap();
+    let sys = |i: usize| calls.lock().unwrap()[i].body["system"].as_str().unwrap().to_string();
+    assert!(sys(0).contains("Write in Turkish, the user's interface language, even when the e-mails are written in another language."), "{}", sys(0));
+    kumru_core::settings::patch(&app, &app.db(), &obj(json!({ "language": "tr" }))).unwrap();
+    ai::summarize(&app, &obj(json!({ "thread_id": tid }))).await.unwrap();
+    assert!(sys(1).contains("Write in Turkish"));
+    assert_eq!(ai::summarize(&app, &obj(json!({ "thread_id": tid, "language": "xx" }))).await.unwrap_err().code, "bad_request");
 }

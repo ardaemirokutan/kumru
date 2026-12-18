@@ -1,4 +1,22 @@
-# Kumru API sözleşmesi (v0.3)
+# Kumru API sözleşmesi (v0.4)
+
+## v0.7 motor (2026-12-15) - arayüz için özet
+Node ve Rust motorunda aynı; hepsi ekleme, eski arayüz bozulmaz. Şema değişmedi (yeni ayar `settings` tablosunda).
+- **Önemli göndericiler (VIP)** (§12, §6): ayar `vip_senders` (adres listesi); bu adreslerin postası Önemli'ye düşer (eskiler de), screener'a takılmaz, bildirimi her kapsamda (`off` hariç) gelir; yeni `notify_scope: "vip"` yalnız onları bildirir. Liste öğesinde `vip`, aramada `is:vip` (`is:önemli`).
+- **Kişi kartı** (§9): `GET /api/contacts/:email`.
+- **Takvim daveti** (§7): `calendar` içinde `attendee_list`, `uid`, `sequence`; davete yanıt `POST /api/calendar/respond`.
+- **Listenin tamamını seç** (§8): `POST /api/actions` kimlik yerine `query` alabilir; yanıtta `more`.
+
+## v0.6 motor (2026-12-10) - arayüz için özet
+Node ve Rust motorunda aynı; hepsi ekleme, eski arayüz bozulmaz. Davranışı değişen yer **[DAVRANIŞ]** ile işaretli.
+- **Arama** (§6): yeni `GET /api/search` (uygulanan süzgeçler + `sort=relevance`); `in:<klasör adı/yolu>`, `before:/after:` için `bugün`/`dün`/`hafta`; **[DAVRANIŞ]** tırnaklı ifade artık tam ifade (önek değil); Türkçe ı/İ ve büyük harf eşdeğerliği (`from:İREM` = `irem`, `isik` = `ışık`). Şema göçü 4 arama dizinini yeniden kurar.
+- **Senkron** (§4): hesap durumu zaten vardı (`status.state`, `status.error.{code,message}`, `status.last_sync`; elle eşitleme `POST /api/accounts/:id/sync`). **[DAVRANIŞ]** sunucuda `\Deleted` işaretli (silinmiş ama EXPUNGE edilmemiş) posta artık silinmiş sayılır: inmez, yerelden kalkar.
+- **Depolama** (§19): `GET /api/storage`, `POST /api/storage/clear`; ayar `attachment_keep_days`.
+- **Okul** (§6, §12): yeni kategori/sekme `school`; ayar `school_domains`; hesap nesnesinde `school_suggestion`; konuşma ayrıntısında `auto_summary`.
+- **Özet dayanakları** (§13): `POST /api/ai/summary` yanıtında `sources: [{point, message_id, quote, offset}]`.
+- **Rozet ve bildirim kuralları** (§3, §5, §12, §18): `counts.badge` + `badge` olayı (simge/sekme rozetinin tek kaynağı, ayar `badge_scope`);
+  ayarlar `notify_scope`, `quiet_hours`, `quiet_tz_offset`. **[DAVRANIŞ]** `new_mail` ve telefon push'u artık bu kurallara uyar (varsayılan eskisiyle aynı: yalnız Önemli); aynı konuşmadan 10 dk içinde art arda gelenler tek bildirim.
+- **AI anahtarları** (§12, §13): `ai_enabled` (AI tamamen kapalı ana anahtarı), `ai_features.auto_summary`; `GET /api/ai/status` içinde `enabled`.
 
 ## OAuth (v0.3) - arayüz için özet
 
@@ -8,6 +26,8 @@ Sihirbazı yazmak için bu bölüm yeterlidir. Geriye dönük uyumu bozan deği�
 - Hesap nesnesinde `auth`: `"password"` | `"oauth"`.
 - `GET /api/providers`: iki yeni ön ayar `outlook` (Outlook.com / Hotmail / Live) ve `microsoft365`; sağlayıcıda `oauth` (`"microsoft"` | `"google"` | yok) ve `oauth_only` (`true` ise şifre formu GÖSTERİLMEZ; `POST /api/accounts` bunlar için `400 oauth_only` döner). `gmail` artık `oauth: "google"` taşır ama şifre formu varsayılan kalır.
 - Ayarlar (§12): `oauth_microsoft_client_id`, `oauth_google_client_id` (düz metin, geri okunur), `oauth_google_client_secret` (yalnız yazılır; `null` siler), salt okunur `oauth_google_has_secret`. Depoda gömülü istemci kimliği yoktur: kullanıcı kendi kaydını açıp buraya girer.
+- Hazır Google istemcisi (v0.4): Ayarlar'da `oauth_google_client_id` boşsa motor kimliği ortamdan (`KUMRU_GOOGLE_CLIENT_ID`, isteğe bağlı `KUMRU_GOOGLE_CLIENT_SECRET`) ya da veri klasöründeki `oauth.json`'dan (`{"google": {"client_id": "...", "client_secret": "..."}}`) okur; değerler depoda yoktur, varsayılan boştur. O zaman `GET /api/oauth/status` içinde `google.available: true` olur ve kullanıcı kimlik girmeden "Google ile giriş" yapar. Hazır kimlik ve sır `GET /api/settings`'te görünmez (`oauth_google_client_id` boş kalır); Ayarlar'a girilen kimlik her zaman önce gelir.
+- Google kapsamı (v0.4): `https://mail.google.com/ openid email https://www.googleapis.com/auth/contacts.readonly https://www.googleapis.com/auth/contacts.other.readonly` (kişiler: profil resimleri, §"Profil resimleri"; `openid email`: mobil akışta adres). Her Google hesabı yetkilendirildiği istemci kimliğiyle yenilenir (sır yalnız o kimliğin bilinen sırrıysa gönderilir).
 
 **1. Önce durumu sorun: `GET /api/oauth/status`**
 ```json
@@ -48,6 +68,14 @@ Ekranda: `user_code` büyük ve kopyalanabilir, `verification_uri` yeni sekmede 
 ```
 `auth_url`'i **yeni sekmede** açın (`window.open(auth_url, '_blank', 'noopener')`; iframe/gömülü pencere olmaz, Google reddeder; masaüstü programında bu çağrı sistem tarayıcısını açar). Kullanıcı onaylayınca Google o sekmeyi Kumru'nun geri çağırma adresine yollar; sekmede "Giriş tamamlandı, bu sekmeyi kapatın" yazar. Sihirbaz bu sırada aynı `GET /api/oauth/flows/:flow_id` ucunu 2 saniyede bir sorar; durumlar yukarıdaki tabloyla aynıdır (`kind: "google"`, `interval` yok). Süre 10 dakikadır.
 
+**3b. Google: mobil uygulamadan tek tuş giriş (v0.4)**
+Mobil uygulama Google'ın iOS istemcisiyle (sırrı yoktur) yetkilendirme kodunu sistem tarayıcısında (ASWebAuthenticationSession) PKCE S256 ile kendisi alır: `https://accounts.google.com/o/oauth2/v2/auth?client_id=<id>&redirect_uri=com.googleusercontent.apps.<id'nin .apps... öncesi>:/oauth2redirect&response_type=code&scope=<yukarıdaki kapsam>&code_challenge=...&code_challenge_method=S256` (`login_hint` isteğe bağlı). Sonra kodu motora verir:
+`POST /api/oauth/google/exchange` gövde `{"code": "...", "code_verifier": "<43-128 karakter>", "redirect_uri": "com.googleusercontent.apps.123-abc:/oauth2redirect", "client_id": "123-abc.apps.googleusercontent.com"}` (yeniden giriş için ayrıca `"account_id": 3`) →
+```json
+{"flow_id": "x1...", "kind": "google", "state": "done", "expires_in": 600, "error": null, "account": {"id": 4, "auth": "oauth", "email": "ad@gmail.com", "...": "..."}, "reauthorized": false}
+```
+Motor kodu Google'ın sabit anahtar ucunda değiştirir, adresi `id_token`'dan okur (`aud` istemci kimliğine eşit olmalı), IMAP/SMTP'yi XOAUTH2 ile sınar ve hesabı ekler. Kullanıcı adres yazmaz. Yanıt yukarıdaki akış görünümüdür; `state: "error"` ise `error.message` gösterilir (tablodaki kodlar). Hatalar: `400 bad_request` (`client_id` Google biçiminde değil, `redirect_uri` o kimliğin tersine çevrilmiş şeması değil, `code`/`code_verifier` eksik), `502 oauth_failed` (Google kodu kabul etmedi ya da adres vermedi), `409 account_exists`, `409 account_mismatch` (yeniden girişte başka Google hesabı seçildi), `409 oauth_unavailable` (`reason: "demo"`). Bu uç Ayarlar'daki kimliğe bakmaz; masaüstü yönlendirmeli girişten (§3) bağımsızdır.
+
 **4. Yeniden giriş (hesap silinmez, yerel posta/kural/taslak korunur)**
 OAuth hesabında yenileme anahtarı reddedilirse (kullanıcı izni geri aldı, 90 gün kullanılmadı, Google "Testing" kipinde 7 gün) hesap `status.state: "auth_error"`, `status.error.code: "reauth_required"` olur (`auth_failed` da olabilir: sunucu geçerli anahtarı reddetti). `account.auth === "oauth"` ve `state === "auth_error"` ise "Şifreyi güncelle" yerine **"Yeniden giriş yap"** gösterin ve aynı başlatma ucunu `{"account_id": 3}` ile çağırın (`email`/`provider` verilmez; hangi uç: sağlayıcının `oauth` alanı). Akış aynı ekranlarla ilerler; `done` yanıtında `reauthorized: true`, `account.id` aynıdır ve bağlantı kendiliğinden yeniden kurulur. OAuth hesabında `PATCH /api/accounts/:id` ile `password` / `username` / `imap` / `smtp` gönderilemez (`400 oauth_account`); `name` ve `signature` değişir. Şifreli Gmail hesabı da `{"account_id"}` ile Google girişine geçirilebilir.
 
@@ -56,6 +84,12 @@ OAuth hesabında yenileme anahtarı reddedilirse (kullanıcı izni geri aldı, 9
 - `GET /oauth/google/callback?state=...&code=...` (dikkat: `/api` altında değil) **oturum çerezi ve Origin denetimi olmadan** çalışır, çünkü tarayıcı oraya Google'dan yönlendirilerek gelir (çerez `SameSite=Strict`). Yetki şunlardan gelir: (a) istek yalnız loopback soketinden, loopback `Host` adıyla ve vekil başlığı (`X-Forwarded-*`, `Forwarded`, `CF-Connecting-IP`) olmadan kabul edilir, yoksa `403 loopback_only`; (b) `state` 256 bit rastgele, tek kullanımlık (hatalı dönüşte de harcanır) ve 10 dakika ömürlüdür, yalnız oturumlu `start` çağrısına verilir; (c) PKCE S256 doğrulayıcısı sunucuda kalır. Yanıt, istekten hiçbir şey yansıtmayan sabit bir HTML sayfasıdır (200 tamam, 400 geçersiz/süresi dolmuş/reddedilmiş; `Cache-Control: no-store`). Arayüz bu adresi kendisi çağırmaz; servis çalışanı `/oauth/` altına dokunmaz (önbelleğe almaz).
 - Yönlendirme adresi istekten değil sunucunun kendi dinlediği adresten kurulur (`http://127.0.0.1:<port>/oauth/google/callback`; yalnız `::1` dinleniyorsa `http://[::1]:<port>/...`). Yetkilendirme ve anahtar uçları kodda sabittir; ayarlardan adres girilmez.
 
+
+## Profil resimleri (v0.4)
+
+`GET /api/avatar?email=ad@firma.com` → görsel baytları (`Content-Type` `image/png|jpeg|gif|webp|x-icon|svg+xml`, `Cache-Control: private, max-age=86400`, `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox`) ya da `404` (resim yok; arayüz baş harfi gösterir). Geçersiz adres `400`. Demo kipinde her zaman `404`, ağ yok. `<img src="/api/avatar?email=...">` ile kullanılır (oturum çerezi gider).
+
+Sıra: (1) `avatar_contacts` açık ve bağlı Google OAuth hesabı varsa People API (`people/me/connections` + `otherContacts`, günde bir kez, sayfalı) e-posta → fotoğraf; fotoğraf yalnız `*.googleusercontent.com`'dan, Google'ın varsayılan baş harf resmi kullanılmaz. (2) `avatar_logos` açıksa gönderen alanının BIMI kaydı (DNS TXT `default._bimi.<alan>`, `l=` yalnız https SVG, en çok 32 KB, yalnız şekil öğeleri: betik, olay özniteliği, `href`, dış `url()`, DOCTYPE/ENTITY varsa reddedilir), yoksa `https://<alan>/apple-touch-icon.png`, sonra `/favicon.ico` (en çok 256 KB, tür baytlardan anlaşılır). Kişisel posta alanlarına (gmail.com, outlook.com, icloud.com, yahoo, proton vb.) ve toplu gönderim servislerine logo isteği atılmaz. Her görsel isteği: yalnız https, özel/yerel adrese çözülen sunucu reddedilir, en çok 3 yönlendirme (her adım yeniden denetlenir, https'den çıkan izlenmez), 8 sn. Sonuç veri klasöründe `avatars/` altında önbelleklenir (bulunan 7 gün, bulunamayan 1 gün).
 
 ## v0.2'de değişenler (arayüz için özet)
 
@@ -169,7 +203,8 @@ Tarayıcı açılamayan ortamlar (`--no-open`, uzak sunucu): kullanıcı termina
 | `outbox` | `{"id": 3, "status": "queued" \| "sent" \| "failed" \| "cancelled", "error"?: "...", "rejected"?: ["yok@example.net"]}` | Gönderim kuyruğu değişti | "Gönderildi / Geri al" bildirimi, kuyruk rozetini yenile; `failed` ise nedeni gösterin (§9) |
 | `sync` | `{"account_id": 1, "state": "syncing" \| "idle" \| "error", "status": {"state", "error", "last_sync"}, "error"?: {"code", "message"}}` | Hesap eşitleme durumu | Hesap satırını `status` ile güncelleyin (§4 "Hesap durumu"); `state` v0.1 uyumu için duruyor |
 | `new_mail` (v0.2) | `{"message_id": 81, "thread_id": 64, "account_id": 1, "from": {"name": "Elif Kaya", "email": "elif@example.net"}, "subject": "Yarın?", "snippet": "Yarın buluşalım mı?", "date": 1796671690683, "category": "important"}` | Gelen kutusuna yeni, okunmamış, **Önemli** posta düştü (ilk eşitlemede, sessize alınmış konuşmada, kuralla arşivlenen/okunan postada ve `notify: false` iken yayılmaz) | İzin verilmişse tarayıcı/masaüstü bildirimi: başlık `from.name`, gövde `subject` (+ `snippet`); tıklanınca `thread_id` açılır. Metinler düz metindir |
-| `unread` (v0.2) | `{"count": 12}` | Gelen kutusundaki okunmamış konuşma sayısı değişti | Sekme başlığı `(12) Kumru`, uygulama simgesi rozeti (`navigator.setAppBadge`) |
+| `unread` (v0.2) | `{"count": 12}` | Gelen kutusundaki okunmamış konuşma sayısı değişti | Kenar çubuğu sayısı (rozet için `badge` kullanın) |
+| `badge` (v0.6) | `{"count": 3}` | Rozet sayısı (`counts.badge`) değişti; `badge_scope` değişince de | Sekme başlığı `(3) Kumru`, uygulama simgesi rozeti (`navigator.setAppBadge`) |
 | `reminder` (v0.2) | `{"thread_ids": [64]}` | "Yanıt gelmezse hatırlat" süresi doldu, yanıt gelmedi | Gelen kutusunu yenile (konuşma `reminded: true` ile başta) |
 | `attachment` (v0.2) | `{"id": 9, "state": "downloading", "received": 262144, "size": 5242880}` → `{"id": 9, "state": "ready", "size": 5242880}` ya da `{"id": 9, "state": "failed", "error": "attachment_gone"}` | Tembel ek posta sunucusundan indiriliyor (§7) | İlerleme çubuğu / hata; `ready` olunca ek `state: "ready"` olur |
 | `accounts` | `{}` | Hesap eklendi/silindi/değişti | `/api/accounts` ve `/api/folders` yenile |
@@ -240,7 +275,10 @@ Her hesap nesnesi ayrıca `status` taşır; hesap satırında gösterin, `sync` 
 | `offline` | Sunucuya ulaşılamıyor (`host_not_found`, `connect_failed`, `timeout`, `tls_error`) | "Bağlantı yok, yeniden denenecek". 5 sn'den 5 dk'ya uzayan aralıklarla kendiliğinden yeniden bağlanır |
 | `error` | Diğer hata; `error.code` ayrıca `over_quota` (sağlayıcı kotası) ya da `too_many_connections` (eşzamanlı bağlantı sınırı) olabilir | `error.message` gösterilebilir |
 
-`error` yoksa `null`, hiç eşitlenmediyse `last_sync` `null`. Demo'da her zaman `connected`. Kumru hesap başına **tek** IMAP bağlantısı kullanır.
+`error` yoksa `null`, hiç eşitlenmediyse `last_sync` `null` (ms; "son eşitleme" olarak gösterin). Elle eşitleme: `POST /api/accounts/:id/sync`.
+v0.6: sunucuda `\Deleted` işaretli (başka istemcide silinmiş, henüz EXPUNGE edilmemiş) posta silinmiş sayılır: indirilmez, yerel kopyası kalkar; yerelde silinen (çöpe taşınan) posta önce sunucuda taşınır, sonra yerelde, eşitlemede gelen kutusuna geri dönmez.
+
+Hesap nesnesinde v0.6 `school_suggestion`: hesap Microsoft 365 ya da `.edu`/`.k12` alanındaysa alan adı (ör. `"okul.example.com"`), değilse `null`. `school_domains` ayarında yoksa arayüz hesap eklendikten sonra "Bu okul hesabı mı? Postaları Okul sekmesine ayır" diye sorup onaylanırsa ayara ekler. Demo'da her zaman `connected`. Kumru hesap başına **tek** IMAP bağlantısı kullanır.
 
 ### `GET /api/accounts` → `{"accounts": [<hesap>, ...]}`
 ### `PATCH /api/accounts/:id` → `{"account": <hesap>}`
@@ -265,7 +303,7 @@ Her hesap nesnesi ayrıca `status` taşır; hesap satırında gösterin, `sync` 
   }
 }
 ```
-`counts.unread` (v0.2): gelen kutusundaki toplam okunmamış konuşma (sekme başlığı ve simge rozeti; değişince `unread` olayı gelir). Gmail hesabında "Tüm Postalar" (`role: "archive"`) yalnız başka klasörde olmayan postaları sayar; etiket klasörleri `synced: false` gelir ve içerikleri indirilmez. `counts.inbox`: sekme başına **okunmamış konuşma** sayısı (olmayan sekme anahtarı 0 sayılır). `screener`: onay bekleyen gönderici sayısı. `outbox`: kuyruktaki + başarısız gönderimler. `name` sunucudaki addır; rolü olan klasörlerin adını arayüz kendi dilinde göstermelidir.
+`counts.unread` (v0.2): gelen kutusundaki toplam okunmamış konuşma (değişince `unread` olayı gelir). `counts.badge` (v0.6): **simge ve sekme rozetinin tek kaynağı** (değişince `badge` olayı): gelen kutusundaki okunmamış konuşmalar, `badge_scope` `important` ise yalnız Önemli, `inbox` ise hepsi, `off` ise 0; spam, çöp, arşiv, ertelenmiş, onay bekleyen, engellenmiş ve sessize alınmış konuşma hiç sayılmaz. Gmail hesabında "Tüm Postalar" (`role: "archive"`) yalnız başka klasörde olmayan postaları sayar; etiket klasörleri `synced: false` gelir ve içerikleri indirilmez. `counts.inbox`: sekme başına **okunmamış konuşma** sayısı (olmayan sekme anahtarı 0 sayılır). `screener`: onay bekleyen gönderici sayısı. `outbox`: kuyruktaki + başarısız gönderimler. `name` sunucudaki addır; rolü olan klasörlerin adını arayüz kendi dilinde göstermelidir.
 
 ### `POST /api/folders/:id/older` - daha eski postaları indir
 İstek: `{"count": 500}` (isteğe bağlı; varsayılan `sync_limit` ayarı). Yanıt: `{"loaded": 120}` (0 = daha eski posta yok). İlk eşitleme klasör başına son `sync_limit` (500) postayı alır; liste sonuna gelindiğinde "daha eskileri getir" düğmesi bunu çağırır.
@@ -294,15 +332,16 @@ Yanıt:
      "date": 1796667497000, "sort_date": 1796667497000,
      "category": "important", "needs_reply": true,
      "snoozed_until": null, "woke": false, "folder_roles": ["inbox", "sent"],
-     "muted": false, "reminded": false, "otp": null}
+     "muted": false, "reminded": false, "otp": null, "vip": false}
   ],
   "next_cursor": "1796401690000:19"
 }
 ```
 - Sıra: en yeni üstte (`sort_date`; ertelemeden dönenler dönüş anına göre başa gelir ve `woke: true` taşır).
 - `next_cursor` `null` ise son sayfadır. Sonsuz kaydırmada aynı parametreler + `cursor` ile çağırın.
-- `needs_reply`: "yanıt bekliyor" işareti: son gelen posta bir kişiden ve soru içeriyor, yanıtlanmamış ve konuşmada son postayı kullanıcı yazmamış. `count`: konuşmadaki posta sayısı. `folder_roles`: konuşmanın postalarının bulunduğu klasör rolleri.
+- `needs_reply`: "yanıt bekliyor" işareti: son gelen posta Önemli; bir kişiden (otomatik/no-reply/bülten başlıklı ya da rol adresi, ör. `satis@`, `destek@`, `bilgi@`, `siparis@` değil); kullanıcı **Kime**'de (yalnız Bilgi'de değil); takvim daveti değil (`Davet:`/`Invitation:` konusu ya da `.ics` eki); alıntı dışı metinde gerçek soru/istek var (bağlantılardaki `?` sayılmaz; "lütfen", "could you" gibi istekler sayılır); yanıtlanmamış ve konuşmada son postayı kullanıcı yazmamış. AI sınıflandırması bu işareti yalnız bu koşulları sağlayan postaya koyabilir; Bugün özetinde `kind: "waiting"` de yalnız böyle postada çıkar. `count`: konuşmadaki posta sayısı. `folder_roles`: konuşmanın postalarının bulunduğu klasör rolleri.
 - v0.2 alanları: `otp` → `null` ya da `{"code": "482913", "message_id": 58, "date": 1796660890000}`: konuşmadaki en yeni doğrulama kodu (yerelde, AI'sız algılanır). Satırda "Kodu kopyala" düğmesi gösterin (`navigator.clipboard.writeText(code)`); eski kodu (ör. `date` 1 saatten eski) göstermemek arayüzün kararıdır. `muted`: konuşma sessize alınmış (§17.3). `reminded`: "yanıt gelmedi" hatırlatması doldu; konuşma gelen kutusunda en başta durur ("Yanıt gelmedi" rozeti; kapatmak için §17.6).
+- `vip` (v0.7): konuşmada önemli göndericiden (`vip_senders`, §12) posta var. Satırda yıldız/rozet için.
 - `box=inbox` ertelenmiş, onay bekleyen (screener) ve reddedilmiş göndericilerin postalarını **içermez**. `box=all` çöp ve spam dışındaki her şeydir.
 - Yerel taslaklar ayrı uçtadır (`/api/drafts`); `box=drafts` yalnız sunucudaki Taslaklar klasörünü gösterir.
 
@@ -314,11 +353,28 @@ Boşlukla ayrılan her parça VE ile birleşir. Düz sözcükler gönderen, konu
 | `from:elif`, `to:can`, `subject:fatura`, `subject:"q4 raporu"` | Alanda geçen metin |
 | `has:attachment` (ya da `has:ek`) | Eki olanlar |
 | `is:unread`, `is:read`, `is:starred` (Türkçe: `okunmamış`, `okunmuş`, `yıldızlı`) | Durum |
+| `is:vip` (ya da `is:önemli`, v0.7) | Önemli göndericilerden (`vip_senders`) gelenler |
 | `in:inbox` / `sent` / `drafts` / `archive` / `trash` / `spam` | Klasör rolü |
 | `category:invoice` | Kategori |
-| `after:2026-12-01`, `before:2026-12-31` | Tarih (yerel gün) |
+| `after:2026-12-01`, `before:2026-12-31` | Tarih (yerel gün). v0.6: `bugün`/`today`, `dün`/`yesterday`, `hafta`/`week` (yerel gün başı; `hafta` = 7 gün önce). Örnek: `after:hafta`, `before:bugün` |
+| `in:"Okul/Duyurular"`, `in:Duyurular` (v0.6) | Rol değilse klasör yolu ya da adı (tam eşleşme, büyük/küçük harf duyarsız) |
+
+v0.6:
+- **Tırnaklı ifade** (`"son ödeme"`) sözcük sırasıyla **tam** aranır (önek değil); tırnaksız sözcükler önek olarak.
+- **Türkçe eşdeğerlik:** düz sözcüklerde ve `from:`/`to:`/`subject:`/`in:` değerlerinde `ı`=`i`=`I`=`İ`; `from:` vb. alanlarda `Ç/Ğ/Ö/Ş/Ü` büyük-küçük eşittir. FTS ayrıca aksan duyarsızdır (`cagri` = `Çağrı`).
+- Yeni gelen posta eşitlemede yazıldığı anda arama dizinindedir (ayrı dizinleme adımı yok).
+- `category:school` (Okul sekmesi) de geçerlidir.
 
 Örnek: `GET /api/threads?box=all&q=from%3Asepetim%20has%3Aattachment%20fatura`
+
+### `GET /api/search` (v0.6)
+`/api/threads` ile aynı parametreler (varsayılan `box=all`) + `sort`: `date` (varsayılan, en yeni üstte) ya da `relevance` (bm25: konu ve gönderen eşleşmesi gövdeden ağır basar; metin parçası yoksa tarih sırası). Geçersiz `sort` → `400`.
+```json
+{"threads": [<liste öğesi>], "next_cursor": "r50", "sort": "relevance",
+ "filters": [{"key": "from", "value": "elif"}, {"key": "after", "value": "hafta"}], "terms": ["kapora", "son ödeme"]}
+```
+- `filters`: uygulanan süzgeçler (yazıldığı gibi); tanınmayan ya da geçersiz süzgeç (`in:` hariç; ör. `after:yarın`) metin parçası sayılır ve `terms`'te görünür. Arayüz bunları "süzgeç çipi" olarak gösterebilir.
+- `sort=relevance` iken `next_cursor` `r<sayı>` biçimindedir (kaydırma); aynı parametrelerle `cursor` olarak geri verin.
 
 ## 7. Konuşma ayrıntısı ve e-posta HTML'ini güvenli gösterme
 
@@ -328,6 +384,7 @@ Parametre: `images=1` → bu görüntülemede uzak görseller vekil üzerinden a
 ```json
 {
   "thread": {"id": 19, "...": "liste öğesiyle aynı alanlar"},
+  "auto_summary": false,
   "messages": [
     {"id": 25, "account_id": 1, "folder_id": 1, "folder_role": "inbox", "msgid": "<demo-foto@example.com>",
      "from": {"name": "Mehmet Öz", "email": "mehmet@example.net"},
@@ -388,14 +445,24 @@ Kullanıcının kendi adresinden geliyormuş gibi görünen **gelen** postada da
 {"summary": "Ürün yol haritası toplantısı", "location": "Toplantı odası 2 (3. kat)",
  "start": {"date": "2026-12-11", "time": "11:00", "all_day": false, "utc": true, "tzid": null, "epoch": 1796986800000},
  "end": {"date": "2026-12-11", "time": "12:00", "all_day": false, "utc": true, "tzid": null, "epoch": 1796990400000},
- "organizer": {"name": "Selin Aydın", "email": "selin@sirket.example.com"}, "attendees": 2, "method": "REQUEST", "cancelled": false}
+ "organizer": {"name": "Selin Aydın", "email": "selin@sirket.example.com"}, "attendees": 2,
+ "attendee_list": [{"name": "Deniz", "email": "deniz@example.com", "status": "needs-action"}, {"name": "", "email": "can@example.net", "status": "accepted"}],
+ "uid": "abc-123@takvim.example.com", "sequence": 0, "recurrence_id": null, "method": "REQUEST", "cancelled": false}
 ```
-`start.utc: true` ise `epoch` kesin andır: kullanıcının saat dilimine çevirip gösterin. `utc: false` ise `date`/`time` etkinliğin kendi yerel saatidir (`tzid` doluysa yanına yazın, ör. "14:00 (Europe/Istanbul)"); sunucu saat dilimi çevirmez. Tüm gün etkinlikte yalnız `{"date", "all_day": true}` gelir. `end`, `location`, `organizer` `null` olabilir. `cancelled: true` ise "İptal edildi" yazın. Yalnız özet gösterilir; davete yanıt gönderme yoktur. Yinelenen etkinliklerde yalnız ilk tarih gelir.
+`start.utc: true` ise `epoch` kesin andır: kullanıcının saat dilimine çevirip gösterin. `utc: false` ise `date`/`time` etkinliğin kendi yerel saatidir (`tzid` doluysa yanına yazın, ör. "14:00 (Europe/Istanbul)"); sunucu saat dilimi çevirmez. Tüm gün etkinlikte yalnız `{"date", "all_day": true}` gelir. `end`, `location`, `organizer` `null` olabilir. `cancelled: true` ise "İptal edildi" yazın. v0.7: `attendee_list` katılımcılar (en çok 50; `attendees` toplam sayıdır), `status` davetteki yanıt durumu (`needs-action`, `accepted`, `tentative`, `declined`, küçük harf; davet gönderildiği andaki durumdur, sonradan güncellenmez). `uid` (yoksa `null`) ve `sequence` (yoksa 0) yanıt için. `recurrence_id` (v0.7): yinelenen toplantının tek örneğine davetse `{"value": "20261227T100000", "tzid": "Europe/Istanbul" | null, "value_type": "DATE" | "DATE-TIME" | null}`, değilse `null`; yanıt yalnız o örneğe gider ("bu örnek" diye gösterilebilir). Yinelenen etkinliklerde yalnız ilk tarih gelir.
+
+##### `POST /api/calendar/respond` - davete yanıt (v0.7)
+İstek: `{"message_id": 25, "response": "accepted" | "tentative" | "declined"}`. Yalnız kullanıcı düğmeye basınca çağrılır. Düğmeleri `calendar.method === "REQUEST"`, `cancelled: false`, `uid` ve `organizer.email` doluyken gösterin.
+Yanıt: `{"ok": true, "response": "accepted", "outbox_id": 9, "to": "selin@sirket.example.com", "subject": "Kabul edildi: Ürün yol haritası toplantısı", "send_at": 1796671700683}`.
+Düzenleyene (`organizer`) `METHOD:REPLY` içeren `invite.ics` ekli (`text/calendar; method=REPLY`; kuyruk/taslakta `attachment_files[].mime` da böyle görünür) bir posta, olağan geri alma süresiyle (§9 `undo_send_seconds`) kuyruğa girer; "Geri al" için `DELETE /api/outbox/:id` (taslağa döner). Konu `language` ayarı `en` ise İngilizce (`Accepted`/`Tentative`/`Declined`), değilse Türkçe (`Kabul edildi`/`Belki`/`Reddedildi`). Gidince asıl posta `answered` olur. Kullanıcının takvimine etkinlik eklenmez (Kumru takvim tutmaz). Hatalar: `400 bad_request` (`response` bu üç metinden biri değil), `404 not_found`, `400 no_invite` (postada yanıtlanabilir davet yok: `.ics` yok/indirilmemiş, `METHOD:REQUEST` değil, iptal edilmiş, `UID` ya da düzenleyen yok).
 
 #### Büyük ekler (tembel indirme, v0.2)
 `attachment_lazy_bytes` ayarından (varsayılan 1 MB) büyük ekler ilk eşitlemede indirilmez; ek nesnesi `state: "remote"` ile gelir. Kullanıcı eki açınca/indirince `GET /api/attachments/:id` eki posta sunucusundan çeker, yerelde saklar ve döndürür (sonraki isteklerde hazırdır). İndirme sürerken `attachment` olayları yayılır (§3). Hatalar: `409 attachment_unavailable` (posta az önce taşındı, eşitlemeden sonra yeniden deneyin), `502 attachment_download_failed` (sunucuya ulaşılamadı ya da ek sunucudan silinmiş). `state: "remote"` olan gömülü görseller (`inline: true`) `html_view` içinde gösterilmez. İletilen (`forward_attachment_ids`) uzak ekler gönderim sırasında kendiliğinden indirilir.
 
 Konuşma açılınca okundu yapmak için arayüz `POST /api/actions {"action": "read", ...}` çağırmalıdır; sunucu kendiliğinden işaretlemez. Okundu bilgisi (read receipt) hiçbir zaman gönderilmez.
+
+#### Otomatik özet (`auto_summary`, v0.6)
+`true` ise arayüz konuşma açılınca `POST /api/ai/summary`'yi kendiliğinden çağırıp özeti açık gösterir. Koşul: AI ayarlı ve `ai_enabled`, `ai_features.summary` ve `ai_features.auto_summary` açık, konuşmanın sekmesi `school` ve en az bir postası 1500 karakterden uzun.
 
 ### E-posta HTML'i NASIL gösterilir (zorunlu kurallar)
 
@@ -440,6 +507,8 @@ Yalnız `html_view` içindeki hazır adreslerle kullanılır; arayüz bu adresi 
 | `spam` / `not_spam` | Spam'e taşır / gelen kutusuna geri alır |
 | `inbox` | Gelen kutusuna taşır (arşivden çıkar) |
 | `move` | `"folder_id": 7` klasörüne taşır (aynı hesabın klasörü olmalı) |
+
+**Listenin tamamını seç (v0.7):** kimlik yerine `query` verilebilir: `{"action": "read", "query": {"box": "inbox", "tab": "newsletter"}}`. `query` alanları `GET /api/threads` parametreleriyle aynıdır (`box`, `tab`, `folder_id`, `account_id`, `q`); eşleşen konuşmalardan en çok 1000'i işlenir. Yanıt olağan yanıta ek olarak `"more": true | false` ve `"next_cursor": "..." | null` taşır; `more: true` ise kalanlar için aynı istek `"cursor": <next_cursor>` eklenerek yeniden gönderilir. İmleç liste sırasındaki konumdur: eylem konuşmaları listeden düşürse de (arşiv) düşürmese de (okundu, yıldız) kalanlara ilerler, aynı konuşmalar yeniden seçilmez. Her çağrı kendi `undo_token`'ını döner. `move` için hedef üst düzeyde `folder_id` ile verilir (`query.folder_id` kaynak klasördür): `{"action": "move", "query": {"box": "inbox", "tab": "newsletter"}, "folder_id": 7}`. Eşleşen yoksa `{"ok": true, "affected": 0, "undo_token": null, "more": false, "next_cursor": null}`. `query` ile `thread_ids`/`message_ids` birlikte verilirse, `query` nesne değilse, `cursor` metin değilse ya da `box` geçersizse `400`.
 
 Yanıt:
 ```json
@@ -521,6 +590,14 @@ Alıcı kutusuna yazarken öneri için. Önce kullanıcının kendisinin posta y
 {"contacts": [{"name": "Elif Kaya", "email": "elif@example.net"}]}
 ```
 
+### `GET /api/contacts/:email` - kişi kartı (v0.7)
+Adres URL kodlanır (`/api/contacts/elif%40example.net`); büyük/küçük harf duyarsız.
+```json
+{"contact": {"email": "elif@example.net", "name": "Elif Kaya", "vip": false, "sender_status": null, "images": false,
+  "received": 12, "sent": 4, "first_date": 1790000000000, "last_received": 1796671690683, "last_sent": 1796600000000}}
+```
+`received`: bu adresten gelen posta (çöp/spam hariç; Gmail etiket kopyaları bir sayılır). `sent`: Gönderilenler'deki, Kime/Bilgi'de bu adres olan posta. `name`: en son postadaki görünen ad (yoksa `""`). `sender_status`: postadaki alanla aynı (`accepted`, `blocked` ya da `null`). `images`: "görselleri hep göster" (§11). `vip`: `vip_senders` içinde mi (değiştirmek için `PATCH /api/settings`). Tarihler yoksa `null`. Hiç postası ve kaydı olmayan adres `404 not_found`. Yazışmaların listesi için `GET /api/search?q=from:<adres>`.
+
 ## 10. Erteleme (snooze)
 
 ### `POST /api/snooze`
@@ -562,9 +639,10 @@ Hatalar: `400 no_unsubscribe`, `no_one_click`, `no_mailto`; `502 blocked_address
 ```json
 {"language": "auto", "theme": "auto", "undo_send_seconds": 10,
  "screener": false, "screener_asked": false, "screener_since": 0, "sync_limit": 500,
- "attachment_lazy_bytes": 1048576, "notify": true,
+ "attachment_lazy_bytes": 1048576, "notify": true, "images_auto": false,
  "ai_provider": null, "ai_model": "", "ai_base_url": "", "ai_mask": true,
- "ai_features": {"summary": true, "draft": true, "classify": false, "ask": true, "rules": true, "today": true, "rewrite": true, "translate": true},
+ "ai_enabled": true, "attachment_keep_days": 0, "school_domains": [], "vip_senders": [],
+ "ai_features": {"summary": true, "auto_summary": true, "draft": true, "classify": false, "ask": true, "rules": true, "today": true, "rewrite": true, "translate": true},
  "ai_has_key": false,
  "oauth_microsoft_client_id": "", "oauth_google_client_id": "", "oauth_google_has_secret": false}
 ```
@@ -575,15 +653,28 @@ Hatalar: `400 no_unsubscribe`, `no_one_click`, `no_mailto`; `502 blocked_address
 | `undo_send_seconds` | 0-120 |
 | `sync_limit` | 10-5000 (klasör başına ilk eşitlemede indirilen posta) |
 | `attachment_lazy_bytes` (v0.2) | 0-104857600. Bundan büyük ekler istenince indirilir (§7); `0` = bütün ekler hemen indirilir |
+| `images_auto` | Varsayılan `false`. `true` ise uzak görseller her postada, bir kerelik/gönderici izni beklenmeden görsel vekili üzerinden yüklenir (`images_shown: true`); gönderen postayı açtığını görebilir |
 | `notify` (v0.2) | `false` ise sunucu `new_mail` olayı yaymaz (yeni Önemli posta bildirimi kapalı). Tarayıcı bildirim iznini arayüz ayrıca ister |
-| `ai_provider` | `null` (AI kapalı), `anthropic`, `openai` (OpenAI uyumlu uç), `ollama`, `mock` (demo) |
-| `ai_model` | Boşsa Anthropic'te `claude-haiku-5-5`; `openai` ve `ollama` için zorunlu |
+| `notify_scope` (v0.6) | Varsayılan `important`. Hangi yeni postalar bildirilir (tarayıcı `new_mail` ve telefon push'u ortak): `important` yalnız Önemli, `vip` (v0.7) yalnız önemli göndericiler (`vip_senders`), `approved` yalnız onaylı göndericiler (screener'da kabul edilen ya da kullanıcının yazdığı adres; kategori fark etmez), `school` Önemli + Okul, `all` gelen kutusuna düşen hepsi, `off` hiçbiri. Engellenen, onay bekleyen ve sessize alınmış konuşma hiçbir kapsamda bildirilmez; aynı konuşmadan 10 dk içinde art arda gelenler tek bildirim olur |
+| `vip_senders` (v0.7) | Varsayılan `[]`. Önemli göndericiler (e-posta adresi listesi, en çok 500; boşluk ve büyük harf temizlenir, tekrar atılır). Bu adreslerden gelen posta Önemli sekmesine düşer (eklenince var olan postaları da taşınır ve onay bekleyenler gelen kutusuna girer, engellenenler engelli kalır; sonradan eklenen `school_domains` bu göndericileri Okul'a taşımaz; elle verilen ya da kullanıcı kuralının kategorisine dokunulmaz; listeden çıkarılanın eski postaları Önemli'de kalır), screener açıkken onay beklemez ve `notify_scope` `off` değilse her kapsamda bildirilir. Liste öğesinde `vip: true`, aramada `is:vip` |
+| `quiet_hours` (v0.6) | Varsayılan `""` (kapalı). `"SS:DD-SS:DD"` (gece yarısını aşabilir, ör. `"23:00-07:00"`): bu aralıkta bildirim gitmez (posta gelir, rozet sayar) |
+| `quiet_tz_offset` (v0.6) | Varsayılan `-180` (Türkiye). Sessiz saatlerin saat dilimi, JS `Date.getTimezoneOffset()` değeri (-840..840); arayüz `quiet_hours` ile birlikte cihazınkini yazar |
+| `badge_scope` (v0.6) | Varsayılan `important`. Rozet kapsamı: `important`, `inbox`, `off` (§5 `counts.badge`) |
+| `ai_provider` | `null` (AI kapalı), `anthropic`, `openai` (OpenAI uyumlu uç), `openrouter` (adres sabit `https://openrouter.ai/api/v1`, `ai_base_url` yok sayılır), `ollama`, `mock` (demo) |
+| `ai_model` | Boşsa Anthropic'te `claude-haiku-5-5`; `openai`, `openrouter` ve `ollama` için zorunlu |
 | `ai_base_url` | `openai` için zorunlu (ör. `https://sunucu/v1`); `ollama` için isteğe bağlı (varsayılan `http://127.0.0.1:11434`) |
 | `ai_mask` | Bulut modele gitmeden önce kod/kart/IBAN/telefon/TC kimlik maskeleme (Ollama'da uygulanmaz) |
 | `ai_features` | Her AI özelliği tek tek; `classify` = yeni postaların **kendiliğinden** sınıflandırılması (varsayılan kapalı). v0.2: `today` (Bugün özeti), `rewrite` (metin dönüştürme), `translate` (posta çevirisi) |
 | `ai_has_key` | Salt okunur: kayıtlı API anahtarı var mı |
 | `oauth_microsoft_client_id`, `oauth_google_client_id` (v0.3) | Kullanıcının kendi OAuth istemci kimliği (harf, rakam, `.`, `-`, `_`; en çok 200). Boş metin siler. Gizli değildir, geri okunur |
 | `oauth_google_has_secret` (v0.3) | Salt okunur: Google istemci sırrı kayıtlı mı |
+| `avatar_contacts` (v0.4) | Varsayılan `true`. Gönderen profil resmi Google kişilerinden (yalnız Google OAuth hesabı varsa) |
+| `avatar_logos` (v0.4) | Varsayılan `true`. Gönderen alanının şirket logosu (BIMI, yoksa site simgesi) |
+| `ai_enabled` (v0.6) | Varsayılan `true`. `false` = **AI tamamen kapalı**: sağlayıcı ayarlı olsa da hiçbir AI isteği yapılmaz (kendiliğinden sınıflandırma dahil), AI uçları `403 ai_feature_disabled`, `GET /api/ai/status` `configured: false` |
+| `ai_features.auto_summary` (v0.6) | Varsayılan `true`. Uzun okul postasında özetin kendiliğinden istenmesi (§7 `auto_summary`). Özellik adları ve arayüz karşılığı: `today` Bugün, `summary` Özet, `auto_summary` Otomatik özet, `draft` Yanıt önerisi, `classify` Sınıflandırma, `translate` Çeviri, `ask` Sor, `rules` Düz dille kural, `rewrite` Metni dönüştür |
+| `school_domains` (v0.6) | Varsayılan `[]`. Okul postası alan adları (en çok 50; `@` ve büyük harf temizlenir). Bu alanlardan (ve alt alanlarından) gelen posta `school` sekmesine düşer; eklenince var olan postalar da taşınır (elle verilen kategoriye dokunulmaz; listeden çıkarılan alanın eski postaları Okul'da kalır). Alan adı yoksa da konuda e-Okul / veli bilgilendirme / okul duyurusu / veli toplantısı / karne geçen posta `school` olur |
+| `attachment_keep_days` (v0.6) | 0-3650, varsayılan `0` (hep sakla). `>0` ise motor saatte bir, postası bu kadar günden eski ve **yeniden indirilebilir** eklerin içeriğini yerelden siler (§19); posta silinmez |
+| `avatar_logos_notice` (v0.4) | Varsayılan `false`. Arayüz şirket logosu bilgilendirmesini bir kez gösterip `true` yapar |
 
 ### `PATCH /api/settings`
 Yalnız değişen alanlar gönderilir; yanıt ayarların tamamıdır. `ai_features` kısmi verilebilir (`{"ai_features": {"summary": false}}`). Bilinmeyen alan ya da yanlış tür `400`.
@@ -607,26 +698,47 @@ AI hataları (hepsi §1 biçiminde): `409 ai_not_configured`, `403 ai_feature_di
 
 ### `GET /api/ai/status`
 ```json
-{"configured": true, "provider": "anthropic", "model": "claude-haiku-5-5", "local": false, "mask": true,
+{"configured": true, "enabled": true, "provider": "anthropic", "model": "claude-haiku-5-5", "local": false, "mask": true,
  "features": {"summary": true, "draft": true, "classify": false, "ask": true, "rules": true}}
 ```
-`configured: false` iken `features` içindeki her şey `false` gelir. `local: true` (Ollama) ise posta makineden çıkmaz; arayüz bunu ayarlarda belirtebilir.
+`configured: false` iken `features` içindeki her şey `false` gelir. v0.6: `enabled` = `ai_enabled` ayarı; `false` iken sağlayıcı ayarlı olsa da `configured: false`. `local: true` (Ollama) ise posta makineden çıkmaz; arayüz bunu ayarlarda belirtebilir.
 
 ### `POST /api/ai/test` - sağlayıcıyı sına
 Ayarlar ekranındaki "Bağlantıyı sına" düğmesi. Kaydetmeden denemek için alanlar gövdede verilebilir; verilmeyen alan kayıtlı ayardan alınır:
 ```json
 {"provider": "openai", "base_url": "https://llm.example.com/v1", "model": "m1", "api_key": "sk-..."}
 ```
-Yanıt her zaman 200: `{"ok": true}` ya da `{"ok": false, "error": {"code": "ai_auth", "message": "invalid x-api-key"}}`. Sınama ücretsiz bir uç okur (model listesi), metin üretmez. Demo modunda hiçbir sunucuya gidilmez, yanıt `{"ok": true, "demo": true}` olur. Kayıtlı bir anahtar varken `provider` ya da `base_url` değiştirilip `api_key` verilmezse `ai_key_required` döner (kayıtlı anahtar başka adrese gönderilmez).
+Yanıt her zaman 200: `{"ok": true}` ya da `{"ok": false, "error": {"code": "ai_auth", "message": "invalid x-api-key"}}`. Sınama ücretsiz bir uç okur (model listesi), metin üretmez. Demo modunda hiçbir sunucuya gidilmez, yanıt `{"ok": true, "demo": true}` olur. `ai_enabled: false` iken de sağlayıcıya gidilmez: `{"ok": false, "error": {"code": "ai_feature_disabled", ...}}` (model listesi boş + `manual: true`, OpenRouter anahtar takası `403 ai_feature_disabled`). Kayıtlı bir anahtar varken `provider` ya da `base_url` değiştirilip `api_key` verilmezse `ai_key_required` döner (kayıtlı anahtar başka adrese gönderilmez).
+
+### `GET /api/ai/models?provider=` - model listesi (v0.5)
+`provider`: `openrouter`, `anthropic`, `openai`, `gemini` (başkası `400`). Ağ isteğini **motor** yapar (telefon doğrudan çekmez; yalnız seçilen AI sunucusuna gidilir).
+```json
+{"provider": "openrouter", "manual": false, "recommended": [],
+ "models": [{"id": "acme/m1", "name": "Acme M1", "context": 8000, "price_in": 1, "price_out": 2}]}
+```
+- `openrouter`: anahtarsız, herkese açık liste; 1 saat önbellekte. `price_in`/`price_out` USD / 1M token; dinamik fiyatlı modellerde `null`.
+- `anthropic`, `openai`: yalnız o sağlayıcı **kayıtlı** sağlayıcıysa ve anahtarı varsa (kayıtlı anahtar başka sağlayıcıya gitmez; `openai` için kayıtlı `ai_base_url` + `/models`). Model: `{id, name}`. Anahtar yoksa ve `gemini` için (henüz sağlayıcı değil) `{"models": [], "manual": true}`: arayüz model adını elle yazdırır.
+- `recommended`: şimdilik hep boş (doğrulanmış öneri listesi yok). Demo'da hep boş + `manual: true`. Sağlayıcı hatası `502 ai_auth` / `ai_unreachable` / ...
+
+### `POST /api/ai/openrouter/exchange` - OpenRouter oturum açma (PKCE, v0.5)
+Arayüz/uygulama `https://openrouter.ai/auth?callback_url=...&code_challenge=...&code_challenge_method=S256` ile kullanıcıyı gönderir, dönüşteki `code` ile bunu çağırır:
+```json
+{"code": "<callback ?code=>", "code_verifier": "<üretilen doğrulayıcı>"}
+```
+Motor `POST https://openrouter.ai/api/v1/auth/keys` (`code`, `code_verifier`, `code_challenge_method: "S256"`) çağırır, dönen `key`'i `ai_api_key` olarak **şifreli** kaydeder ve `ai_provider`'ı `openrouter` yapar (model `ai_model` ile ayrıca seçilir). Yanıt: `{"ok": true, "provider": "openrouter"}`; **anahtar dönmez** (`ai_has_key` true olur). Hatalar: `400 bad_request` (alan eksik), `502 ai_auth` (kod/doğrulayıcı yanlış ya da süresi dolmuş: kod 10 dk geçerli), `502 ai_unreachable`. Demo'da `{"ok": true, "demo": true}` ve hiçbir şey kaydedilmez.
 
 ### `POST /api/ai/summary` - konuşma özeti (kullanıcı isteyince)
-İstek: `{"thread_id": 6}`
+İstek: `{"thread_id": 6, "language": "tr"}`
 ```json
 {"points": ["Can, Şubat'ta 3 gece Kapadokya gezisi öneriyor.", "Kahvaltı dahil otel ve balon turu seçildi.", "Kapora cumaya kadar gönderilmeli."],
  "asked_of_you": "Kişi başı 1.000 TL kaporayı cumaya kadar göndermen isteniyor.",
+ "sources": [{"point": 3, "message_id": 12, "quote": "Kaporayı cumaya kadar gönderebilir misin?", "offset": 84}],
  "truncated": false}
 ```
+`sources` (v0.6): maddelerin postadaki dayanakları. `point`: `points` içindeki sıra (1'den). `quote`: postanın `text` alanındaki **birebir** metin (satır sonları dahil), `offset`: o metinde başlangıç konumu (UTF-16 birimi; JS `text.slice(offset, offset + quote.length)`). Model alıntısı postada (boşluk farkı dışında) birebir yoksa sunucu atar; dayanağı olmayan maddeyi arayüz "kaynak bulunamadı" diye işaretleyebilir. Madde tıklanınca ilgili posta açılıp alıntı vurgulanmalı ("orijinali göster"). Model talimatı: alıntı verilemeyen madde yazılmaz. En çok 6 kaynak.
 `points`: 1-3 kısa madde. `asked_of_you`: "senden istenen" ya da `null`. `truncated: true` ise konuşma çok uzundu ve yalnız son postalar özetlendi (arayüz bunu belirtmeli).
+
+**Çıktı dili** (summary, draft, ask, today): istekteki isteğe bağlı `"language"` (arayüz dili; §13 rewrite ile aynı dil kodları, geçersizse `400`), yoksa `language` ayarı `tr`/`en`. Model talimatı bu dili açıkça ister: posta İngilizce olsa bile Türkçe arayüzde Türkçe yazılır. İkisi de yoksa (ayar `auto`, istekte dil yok) içeriğin dili kullanılır. Arayüzler her istekte kendi dilini gönderir. draft'ta `instruction` verilmişse yanıt talimatın dilindedir.
 
 ### `POST /api/ai/draft` - taslak yanıt
 İstek: `{"message_id": 62, "instruction": "kabul et, saat 10 olsun"}` ya da hazır niyet: `{"message_id": 62, "intent": "accept" | "decline" | "later"}` (ikisi birlikte de olur; en az biri zorunlu).
@@ -638,7 +750,7 @@ Arayüz önce `GET /api/compose/prefill?mode=reply&message_id=62` ile pencereyi 
 Yanıt: `{"classified": 30, "changed": 4}`. Yalnız yerel kategori ve "yanıt bekliyor" işaretini değiştirir (`category_source: "ai"`); kullanıcının elle ya da kuralla verdiği kategoriye dokunmaz. Değişiklik varsa `mail` olayı gelir. `ai_features.classify` açıksa sunucu son 3 günün yeni postaları için bunu kendiliğinden yapar.
 
 ### `POST /api/ai/ask` - gelen kutuna sor
-İstek: `{"question": "Elektrik faturası ne kadar ve ne zaman ödenecek?"}`
+İstek: `{"question": "Elektrik faturası ne kadar ve ne zaman ödenecek?", "language": "tr"}`
 ```json
 {"answer": "Kasım faturanız 842,15 TL, son ödeme tarihi 20 Aralık.", "no_results": false,
  "sources": [{"message_id": 31, "thread_id": 27, "subject": "Kasım ayı faturanız: 842,15 TL", "from": {"name": "Ege Enerji", "email": "efatura@enerji.example.com"}, "date": 1796455690000}]}
@@ -655,14 +767,14 @@ Sunucu önce yerel aramayla en çok 8 aday posta bulur, modele yalnız onları v
 Hiçbir şey kaydedilmez. Arayüz kuralı ve "N postayı etkiler" önizlemesini gösterir; kullanıcı onaylarsa `POST /api/rules` çağrılır.
 
 ### `POST /api/ai/today` - "Bugün" özeti (v0.2, kullanıcı isteyince)
-İstek: `{"tz": -180}` (`new Date().getTimezoneOffset()`; "bugün"ün başlangıcı buna göre hesaplanır, verilmezse UTC).
+İstek: `{"tz": -180, "language": "tr"}` (`new Date().getTimezoneOffset()`; "bugün"ün başlangıcı buna göre hesaplanır, verilmezse UTC).
 ```json
-{"empty": false, "items": [
-  {"text": "Selin sunum için yarın öğlene kadar son onayını bekliyor.", "kind": "waiting", "thread_id": 20, "message_id": 61,
+{"empty": false, "summary": "Selin ve Elif yanıtını bekliyor; sözleşme için son gün 20 Aralık.", "items": [
+  {"text": "Sunum için yarın öğlene kadar son onayını bekliyor.", "kind": "waiting", "group": "reply", "thread_id": 20, "message_id": 61,
    "subject": "Q4 raporu taslağı", "from": {"name": "Selin Aydın", "email": "selin@sirket.example.com"}, "date": 1796667497000}
 ]}
 ```
-Girdi: bugün gelen Önemli postalar + son 14 günün yanıt bekleyen postaları (en çok 20 konuşma). `kind`: `waiting` (yanıt bekliyor), `date` (tarih/son gün içeriyor), `important`. En çok 8 madde; her madde tıklanınca `thread_id` açılır. Aday posta yoksa model çağrılmaz: `{"items": [], "empty": true}`. Hiçbir şeyi değiştirmez.
+Girdi: bugün gelen Önemli postalar + son 14 günün yanıt bekleyen postaları (en çok 20 konuşma). `summary`: günün bir iki cümlelik özeti (selam/tarih yok; model vermezse `""`). `text`: maddenin modelin kendi sözüyle tek cümlelik özü (alıntı değil, gönderen adıyla başlamaz; arayüz adı ayrıca gösterir). `kind`: `waiting` (yanıt bekliyor), `date` (tarih/son gün içeriyor), `important`. `group` (arayüzde gruplama): `reply` yalnız `kind` `waiting` ise (motorun yanıt bekliyor kuralı), diğerleri `important` (eylem ister) ya da `info` (yalnız bilgi için). En çok 8 madde; her madde tıklanınca `thread_id` açılır. Aday posta yoksa model çağrılmaz: `{"items": [], "empty": true}`. Hiçbir şeyi değiştirmez.
 
 ### `POST /api/ai/rewrite` - yazarken metni dönüştür (v0.2)
 İstek: `{"text": "toplantı yarın 3te gelirmisin", "mode": "fix"}`; `mode`: `shorten` (kısalt), `formal` (resmileştir), `friendly` (samimileştir), `fix` (yazımı düzelt), `translate` (çevir; `"language"` zorunlu).
@@ -788,4 +900,95 @@ curl -s -c cj -H "Origin: $B" -H 'content-type: application/json' -d '{"key":"<a
 curl -s -b cj "$B/api/threads?box=inbox&limit=3"
 curl -s -b cj "$B/api/threads/6"
 curl -s -b cj -H "Origin: $B" -H 'content-type: application/json' -d '{"thread_id":6}' $B/api/ai/summary
+```
+
+## 18. Telefon eşleştirme, push bildirimi, AI harcama sınırı (yalnız Rust motoru)
+
+Node motoru bu uçlara `501 not_implemented` döner. Yeni hata kodları: `401 bad_pair_code`, `400 consent_required`, `400 sealed_required`, `400 bad_sealed`, `403 lan_only`,
+`401 stale_request`, `401 replayed_request`, `409 too_many_devices`, `409 ai_budget_exceeded`. Telefon tarafında (sunucu dönmez) `bad_server_sig`: sunucu kimliği doğrulanamadı. Yeni SSE olayı: `ai_budget` `{"exceeded": true, "limit_usd": 2, "spent_usd": 2.01}`.
+
+Amaç: telefon kapalıyken de yeni **Önemli** posta bildirimi (v0.6: hangi postaların gideceği `notify_scope` / `quiet_hours` ayarlarıyla, §12). Ev sunucusu eşleşen hesapları izler (olağan hesap olarak eklenir, IMAP IDLE; IDLE koparsa üstel beklemeyle yeniden bağlanır, kopukken gelen kutusu 2 dk'da bir yoklanır; ölçülen gecikme GreenMail'de yeni posta -> Expo isteği ~0,55 sn, `tests/bildirim_greenmail.rs`)
+ve yeni Önemli postada Expo Push API'ye (`https://exp.host/--/api/v2/push/send`, başka adrese değil) istek atar. Bildirim, `notify`
+ayarından (tarayıcı/masaüstü bildirimi) bağımsızdır; koşullar `new_mail` olayıyla aynıdır (kapsam, sessiz saatler, konuşma toplama dahil) (sessize alınmış, kuralla arşivlenen/okunan,
+screener'daki postada gitmez). Cihaz başına dakikada en çok 5 bildirim (fazlası düşer), aynı posta bir cihaza bir kez. Expo
+`DeviceNotRegistered` derse cihaz pasif olur (`active: false`); telefon yeni belirteçle `PATCH /api/pair` yapınca yeniden etkinleşir.
+Cihaz kayıtları (belirteç dahil) diskte şifreli durur; belirteç, cihaz sırrı ve hesap bilgisi hiçbir yanıtta ve günlükte görünmez.
+
+### 18.1 Arayüz (oturumlu)
+- `POST /api/push/pair-code` → `{"code": "K7MZ2QXA", "expires_at": 1796671690683, "server": "http://192.168.1.20:8094", "fingerprint": "1A2B 3C4D 5E6F 7A8B 9C0D", "qr": "{\"kumru_pair\":1,\"server\":\"...\",\"code\":\"K7MZ2QXA\",\"key\":\"<43 karakter base64url>\",\"id\":\"<43 karakter base64url>\"}"}`.
+  Kod 8 harf, **5 dakika**, tek kullanımlık; yeni kod öncekini geçersiz kılar; 5 hatalı denemede silinir. `key` 32 baytlık rastgele
+  eşleştirme sırrıdır (base64url, dolgusuz); **yalnız QR'da** bulunur (arayüz onu metin olarak göstermez), kodla birlikte tek kullanımdan sonra silinir. `server` isteğin geldiği adrestir:
+  arayüz yerel ağ adresiyle açılmış olmalı: `server` yalnız `http(s)://<10/8 | 172.16/12 | 192.168/16 | 169.254/16 | 127/8 | [::1] | [fc00::/7] | [fe80::/10] | *.local>[:port]`
+  olabilir, değilse `403 lan_only` (tünel/alan adı adresiyle kod üretilmez). Telefon aynı kuralı QR'da uygular: yerel olmayan adresli QR reddedilir
+  (kötü niyetli QR hesap kimliklerini internetteki bir sunucuya gönderemez).
+  **Sunucu kimliği:** sunucu ilk kullanımda kalıcı bir Ed25519 anahtarı üretir (`settings.push_identity_enc`, diskte şifreli). `id` açık anahtarın
+  32 baytıdır (base64url); `fingerprint` açık anahtarın ilk 10 baytı, BÜYÜK onaltılık 4'lü gruplar. Arayüz `qr` metnini QR olarak ve `fingerprint`'i
+  yanında gösterir; telefon onay ekranında sunucu adresini ve QR'daki `id`'den hesapladığı parmak izini gösterir (kullanıcı karşılaştırır).
+- `GET /api/push/devices` → `{"devices": [{"id": "9f2c...", "name": "iPhone", "accounts": [1, 3], "privacy": "sender_subject", "active": true, "created_at": 1796671690683}]}`
+- `DELETE /api/push/devices/:id` → `{"ok": true}`. Eşleştirmeyle eklenmiş ve başka cihazın izlemediği hesaplar (yerel postalarıyla) silinir.
+
+### 18.2 Telefon (`/api/pair`, çerez ve Origin istemez)
+Yalnız yerel ağdan: kaynak adres özel/bağlantı-yerel/loopback olmalı ve istek vekil başlığı (`X-Forwarded-*`, `Forwarded`, `CF-*`)
+taşımamalı; aksi `403 lan_only`. Gövde en çok 256 KB.
+- `POST /api/pair`. Bağlantı düz HTTP olduğundan hassas alanlar **şifreli zarfta** (`sealed`) gider; düz gövdede `accounts`, `copy_ai`,
+  `credentials_consent` ya da `ai` varsa `400 sealed_required`.
+  ```json
+  {"code": "K7MZ2QXA", "expo_token": "ExponentPushToken[xxxx]", "name": "iPhone", "privacy": "sender_subject",
+   "sealed": {"nonce": "<12 bayt base64url>", "data": "<şifreli metin + 16 bayt etiket, base64url>"}}
+  ```
+  Zarfın düz metni (UTF-8 JSON): `{"credentials_consent": true, "accounts": [<POST /api/accounts gövdesi>, ...], "copy_ai": true}`.
+  **Zarf biçimi (telefon bunu uygular):**
+  - Anahtar: `K = HKDF-SHA256(IKM = QR'daki key'in 32 baytı, salt = "kumru-pair-v1", info = "request" | "response", L = 32)` (RFC 5869).
+    İstek `info = "request"`, yanıt `info = "response"` ile türetilen anahtarı kullanır.
+  - Şifre: AES-256-GCM, her zarfta yeni rastgele 12 baytlık nonce, 16 bayt etiket şifreli metnin sonuna eklenir.
+    Ek doğrulanmış veri (AAD): kodun BÜYÜK harfli ASCII hâli (ör. `K7MZ2QXA`).
+  - Kodlama: `nonce` ve `data` base64url, dolgusuz. Rust motorunda hazır işlevler: `kumru_core::push::{pair_key, seal, open}`.
+  - Zarf çözülemezse (yanlış sır, kod ya da bozuk veri) `400 bad_sealed`; kod bu noktada tüketilmiştir, yeni kod gerekir.
+
+  `privacy`: `sender_subject` (varsayılan; başlık gönderen adı, gövde konu) ya da `minimal` (başlık "Kumru", gövde "Yeni önemli posta").
+  `accounts` (en çok 10) yalnız zarfta ve `credentials_consent: true` ile (`400 consent_required`); her biri sunucuda sınanıp eklenir,
+  aynı adres zaten ekliyse ona bağlanır. Şimdilik yalnız şifreli (uygulama şifresi) hesaplar; OAuth hesapları aktarılamaz.
+  `copy_ai: true` ise sunucudaki AI ayarı (anahtar dahil) yanıt zarfında döner, telefon kendi `PATCH /api/settings` ile kaydeder.
+  Yanıt (zarflı istek): `{"device_id": "9f2c...", "summary": {"ok": 1, "failed": 1}, "server_id": "<id>", "sig": "<imza>", "sealed": {"nonce", "data"}}` (düz kısımda yalnız sayılar);
+  yanıt zarfının düz metni `{"device_secret": "<sakla>", "accounts": [{"ok": true, "account_id": 3, "created": true}, {"ok": false, "error": {"code": "connection_failed", "message": "..."}}], "ai": null | {"provider", "model", "base_url", "api_key"}}`
+  (`accounts` istekteki sırayla).
+  **Sunucu imzası:** `sig` = base64url(Ed25519(kimlik anahtarı, `"kumru-pair-v1\npair\n" + KOD + "\n" + device_id`)), `\n` tek satır sonu baytı.
+  Telefon `server_id`'nin QR'daki `id` ile aynı olduğunu ve imzayı doğrular, değilse eşleşmeyi kullanmaz; `server_id`'yi saklar (TOFU) ve
+  sonraki yanıtları onunla doğrular.
+  **Elle girilen kod (QR yok, sır yok):** yalnız düz eşleşme (hesap ve AI aktarımı kapalı); yanıt `{"device_id", "device_secret", "summary": {"ok": 0, "failed": 0}}`
+  düz döner (`server_id` ve `sig` de). Risk: aynı ağdaki dinleyici bu cihaz sırrını görebilir (bildirim gizlilik ayarını değiştirebilir ya da eşleşmeyi kaldırabilir);
+  sunucuda hesap ya da AI anahtarı açığa çıkmaz. Böyle eşleşen cihaz hesap izlemez (hesap aktarımı zarf ister).
+  Gövde geçersizse kod harcanmaz. Hatalar: `401 bad_pair_code`, `429 too_many_attempts`, `409 too_many_devices` (en çok 10).
+- **İmzalı istek (PATCH/DELETE).** Cihaz sırrı ağda gitmez; her istek imzalanır:
+  `Authorization: Kumru-HMAC <device_id>.<ms>.<nonce>.<imza>`; `ms` Unix milisaniye, `nonce` her istekte yeni 16 rastgele bayt (base64url, 16-64 karakter),
+  `imza` = base64url(HMAC-SHA256(anahtar = device_secret'in UTF-8 baytları, `YÖNTEM + "\n/api/pair\n" + ms + "\n" + nonce + "\n" + hex(SHA-256(ham gövde))`)).
+  Boş gövdenin özeti boş dizenin SHA-256'sıdır. Hatalar: imza yok/yanlış/eski `Bearer`/bilinmeyen cihaz `401 unauthorized`; sunucu saatinden ±5 dakikadan
+  fazla sapma `401 stale_request`; aynı cihazdan aynı nonce ikinci kez `401 replayed_request` (nonce'lar 10 dk bellekte tutulur; yeniden başlatmada unutulur).
+  Bu değişiklikten önce (Bearer ile) eşleşmiş cihazların kaydında sır yoktur: yeniden eşleştirme gerekir.
+  Yanıtta `sig` = base64url(Ed25519(kimlik anahtarı, `"kumru-pair-v1\nresp\n" + YÖNTEM + "\n" + nonce`)); telefon saklı `server_id` ile doğrular.
+- `PATCH /api/pair` gövdesi `{"sealed": {"nonce", "data"}}`: zarf 18.2'deki biçimde, anahtar `HKDF-SHA256(IKM = device_secret'in UTF-8 baytları,
+  salt = "kumru-pair-v1", info = "device")`, AAD = isteğin `nonce`'u. Düz metni `{"privacy": "minimal"}` ve/veya `{"expo_token": "..."}`.
+  Düz gövdede `expo_token` `400 sealed_required`; düz `{"privacy": ...}` de kabul edilir. → `{"ok": true, "device": {...}, "sig": "..."}`.
+- `DELETE /api/pair` (gövdesiz, imzalı) → `{"ok": true, "sig": "..."}`: eşleşme kaldırılır (bkz. 18.1 DELETE).
+
+### 18.3 Aylık AI harcama sınırı
+Her motorda (sunucu, masaüstü, telefon) bulut AI çağrılarından (Anthropic, OpenAI uyumlu) önce denetlenir; Ollama ve sahte sağlayıcı sayılmaz.
+Sınır aşılınca AI uçları `409 ai_budget_exceeded` döner (kendiliğinden sınıflandırma da durur), aşıldığı anda bir kez `ai_budget` olayı yayılır.
+Ay UTC takvim ayıdır. Maliyet sağlayıcının bildirdiği token sayısı × model fiyatıyla hesaplanır; token bilgisi yoksa (karakter/3) ya da
+modelin fiyatı bilinmiyorsa (OpenAI uyumlu uçlar dahil; OpenRouter'da yanıttaki `usage.cost` (USD) varsa o kesin harcama sayılır, yoksa aynı yukarı tahmin) bilinen en yüksek fiyatla yukarı tahmin edilir ve `estimated: true` olur (arayüz "tahmini" yazar).
+- `GET /api/ai/budget` → `{"limit_usd": 2, "month": "2026-12", "spent_usd": 0.0132, "estimated": false, "exceeded": false}`
+- `PATCH /api/ai/budget` `{"limit_usd": 5}` (0-1000; varsayılan 2) → aynı biçim.
+
+## 19. Depolama (v0.6)
+
+### `GET /api/storage`
+```json
+{"database": 52428800, "attachments": 41943040, "attachments_removable": 31457280, "cache": 204800}
+```
+Bayt. `database`: veritabanı sayfaları (ekler dahil; WAL dosyası hariç). `attachments`: yerelde saklanan ek içerikleri. `attachments_removable`: bunlardan posta sunucusundan **yeniden indirilebilen** kısım (IMAP parça numarası bilinen ekler: ilk eşitlemede `attachment_lazy_bytes`'ı aştığı için atlanıp sonra açılanlar; küçük ekler ve yerel/demo ekleri sayılmaz). `cache`: profil resmi önbelleği (görsel vekili sunucuda önbellek tutmaz).
+
+### `POST /api/storage/clear`
+İstek: `{"cache": true}` ve/veya `{"attachments_older_than_days": 30}` (0-3650; 0 = yaştan bağımsız tümü). En az biri zorunlu (`400`). **Posta silinmez**; yalnız yeniden indirilebilir önbellek: profil resimleri ve postası N günden eski yeniden indirilebilir eklerin içeriği. Temizlenen ek konuşmada `state: "remote"` olur, açılınca yeniden indirilir (§7). Ek temizlendiyse veritabanı sıkıştırılır (VACUUM; büyük kutuda birkaç saniye sürebilir) ve `mail` olayı gelir.
+```json
+{"ok": true, "cache_bytes": 204800, "attachments_cleared": 12, "attachment_bytes": 31457280, "storage": {"database": 20971520, "...": "GET /api/storage ile aynı"}}
 ```

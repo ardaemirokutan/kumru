@@ -1,0 +1,9 @@
+# scripts/motor.sh çıktıları (her derlemede yeniden üretilir)
+build/
+ios/libkumru_ffi.a
+ios/kumru.h
+ios/rust-libs.txt
+ios/cargo.log
+android/rust/
+android/.cxx/
+android/build/

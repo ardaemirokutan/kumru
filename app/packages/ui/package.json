@@ -1,0 +1,65 @@
+{
+  "name": "@kumru/ui",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Kumru ekranları, gezinme, tasarım tokenları ve API istemcisi (React Native)",
+  "license": "MIT",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "react-native": "src/index.ts",
+  "scripts": {
+    "test": "jest",
+    "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "@react-native-clipboard/clipboard": "*",
+    "react": "*",
+    "react-native": "*",
+    "react-native-svg": "*",
+    "react-native-webview": "*",
+    "react-native-reanimated": "*",
+    "react-native-worklets": "*",
+    "react-native-gesture-handler": "*",
+    "expo-haptics": "*",
+    "expo-blur": "*",
+    "react-native-screens": "*"
+  },
+  "peerDependenciesMeta": {
+    "expo-blur": { "optional": true },
+    "react-native-reanimated": { "optional": true },
+    "react-native-worklets": { "optional": true },
+    "react-native-gesture-handler": { "optional": true },
+    "expo-haptics": { "optional": true },
+    "react-native-screens": { "optional": true }
+  },
+  "devDependencies": {
+    "expo-haptics": "~58.0.8",
+    "expo-blur": "~58.0.6",
+    "react-native-gesture-handler": "~3.3.0",
+    "react-native-reanimated": "4.7.1",
+    "react-native-worklets": "0.13.0",
+    "react-native-screens": "4.31.0",
+    "@babel/core": "^8.1.5",
+    "@babel/preset-env": "^8.1.5",
+    "@babel/preset-react": "^8.1.5",
+    "@babel/preset-typescript": "^8.1.5",
+    "@react-native-clipboard/clipboard": "^1.17.2",
+    "@testing-library/dom": "^10.4.0",
+    "@testing-library/react": "^16.3.3",
+    "@types/jest": "^30.0.0",
+    "@types/react": "^19.3.3",
+    "babel-jest": "^30.5.2",
+    "jest": "^30.5.2",
+    "jest-environment-jsdom": "^30.5.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-native": "^0.88.2",
+    "react-native-svg": "^15.16.2",
+    "react-native-web": "^0.21.4",
+    "react-native-webview": "^14.0.1",
+    "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "@kumru/ui-ayarlar": "*"
+  }
+}

@@ -52,13 +52,14 @@ fn html_yeniden_yazimi_ve_duz_metin() {
 #[test]
 fn arama_suzgecleri() {
     check("query", |i| {
-        let p = search::parse_query(s(i));
+        let p = search::parse_query(s(i), 0);
         let params: Vec<J> = p.params.iter().map(|x| match x {
             rusqlite::types::Value::Integer(n) => json!(n),
             rusqlite::types::Value::Text(t) => json!(t),
             _ => J::Null,
         }).collect();
-        json!({ "fts": p.fts, "where": p.where_, "params": params })
+        let filters: Vec<J> = p.filters.iter().map(|(k, v)| json!({ "key": k, "value": v })).collect();
+        json!({ "fts": p.fts, "where": p.where_, "params": params, "filters": filters, "terms": p.terms })
     });
     check("question", |i| json!(search::question_to_fts(s(i))));
     check("page", |i| json!(search::page_size(i[0].as_str(), i[1].as_i64().unwrap_or(0), i[2].as_i64().unwrap_or(0))));
@@ -112,7 +113,7 @@ fn kurallar_ve_siniflandirma() {
     check("classify_cases", |i| {
         let headers: HashMap<String, String> = i["headers"].as_object().map(|h| h.iter().map(|(k, v)| (k.clone(), s(v).to_string())).collect()).unwrap_or_default();
         let (to, names) = (strs(&i["to"]), i["attachments"].as_array().map(|a| a.iter().map(|x| s(&x["filename"]).to_string()).collect::<Vec<_>>()).unwrap_or_default());
-        let (cat, nr) = classify::classify(&classify::ClassifyIn { from_email: s(&i["from_email"]), subject: s(&i["subject"]), text: s(&i["text"]), headers: &headers, to: &to, attachment_names: &names },
+        let (cat, nr) = classify::classify(&classify::ClassifyIn { from_email: s(&i["from_email"]), subject: s(&i["subject"]), text: s(&i["text"]), headers: &headers, to: &to, attachment_names: &names, school_domains: &[] },
             &|e| e == "deniz@example.com", &|e| e == "elif@example.net");
         json!({ "category": cat, "needs_reply": nr as i64 })
     });

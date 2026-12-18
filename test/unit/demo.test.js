@@ -48,6 +48,11 @@ test('okuma uçları: sağlayıcılar, klasörler, listeler, konuşma ayrıntıs
   const img = (await ok(s.get(`/api/threads/${nl.id}?images=1`))).messages[0].html_view.match(/src="([^"]+\/img\?[^"]+)"/)[1].replaceAll('&amp;', '&');
   const got = await fetch(img);
   assert.deepEqual([got.status, got.headers.get('content-type')], [200, 'image/png']); // demo: ağa çıkmadan yer tutucu
+  assert.equal((await ok(s.get('/api/settings'))).images_auto, false);
+  await ok(s.req('PATCH', '/api/settings', { images_auto: true }));
+  const auto = (await ok(s.get(`/api/threads/${nl.id}`))).messages[0];
+  assert.ok(auto.images_shown && /src="[^"]+\/img\?[^"]+"/.test(auto.html_view) && !auto.html_view.includes('src="https://img.example.com')); // vekilli
+  await ok(s.req('PATCH', '/api/settings', { images_auto: false }));
   assert.equal((await s.get('/api/threads/99999')).status, 404);
   assert.equal((await s.get('/api/yok')).status, 404);
   assert.equal((await s.req('DELETE', '/api/threads')).status, 405);
